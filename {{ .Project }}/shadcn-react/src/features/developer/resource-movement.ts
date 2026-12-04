@@ -54,22 +54,29 @@ export function moveResource(
   const original = catalog.resource_catalog.resources;
   const scope = key.split(':')[0]!;
   const oldParent = original[key]!.parent ?? '';
-  // Freeze each owner's displayed order before keys or ownership change.
-  for (const [owner, node] of Object.entries(rc.resources)) {
-    if (owner.startsWith(`${scope}:`) && node.kind === 'directory')
-      node.child_order = resourceChildren(rc, owner, scope);
-  }
-  const changedParent = (original[key]!.parent ?? '') !== destination.parent;
-  const changes: ResourceKeyChange[] = [];
-  const resourceKeys: Record<string, string> = {};
-  const featureKeys: Record<string, string> = {};
+  const changedParent = oldParent !== destination.parent;
+  const subtree: string[] = [];
   if (changedParent) {
-    const subtree: string[] = [];
     const collect = (id: string) => {
       subtree.push(id);
       for (const [child, node] of Object.entries(original)) if (node.parent === id) collect(child);
     };
     collect(key);
+  }
+  const affectedDirectories = new Set([oldParent, destination.parent, ...subtree]);
+  // Freeze affected or already-ordered directories before keys or ownership change.
+  for (const [owner, node] of Object.entries(rc.resources)) {
+    if (
+      owner.startsWith(`${scope}:`) &&
+      node.kind === 'directory' &&
+      (node.child_order !== undefined || affectedDirectories.has(owner))
+    )
+      node.child_order = resourceChildren(rc, owner, scope);
+  }
+  const changes: ResourceKeyChange[] = [];
+  const resourceKeys: Record<string, string> = {};
+  const featureKeys: Record<string, string> = {};
+  if (changedParent) {
     const occupied = new Set(Object.keys(original));
     for (const from of subtree) {
       const parent = from === key ? destination.parent : resourceKeys[original[from]!.parent!]!;

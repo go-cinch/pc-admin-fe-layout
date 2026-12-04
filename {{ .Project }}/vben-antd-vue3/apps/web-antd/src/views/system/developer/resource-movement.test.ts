@@ -80,6 +80,24 @@ describe('resource tree movement', () => {
     expect(value).toEqual(before);
   });
 
+  it('does not materialize child_order on unrelated directories without explicit ordering', () => {
+    const value = catalog();
+    Object.assign(value.resource_catalog.resources, {
+      'admin:peer': { kind: 'directory', sort: 20 },
+      'admin:peer:users': {
+        kind: 'resource',
+        parent: 'admin:peer',
+        sort: 0,
+      },
+    });
+    const result = moveResource(value, 'admin:system:user', {
+      parent: 'admin:audit',
+    });
+    expect(
+      result.document.resource_catalog.resources['admin:peer']?.child_order,
+    ).toBeUndefined();
+  });
+
   it('numbers key collisions and respects names reserved by unpublished migrations', () => {
     const value = catalog();
     value.resource_catalog.resources['admin:audit:user'] = {

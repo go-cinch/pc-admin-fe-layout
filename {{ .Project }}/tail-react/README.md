@@ -51,7 +51,7 @@ npm run build
 npm run dev -- --host 127.0.0.1 --strictPort
 ```
 
-The independent Playwright suite is named `tail-react`. From the E2E repository, set `E2E_BASE_URL` to the frontend address and configure the deployment's test flags, then run `make -C tests/tail-react concurrency WORKERS=3`.
+The independent Playwright suite is named `tail-react`. From the E2E repository, set `E2E_BASE_URL` to the frontend address and configure the deployment's test flags, then run `make -C tests/tail-react concurrency E2E_WORKERS=3`.
 
 ## Installation
 
