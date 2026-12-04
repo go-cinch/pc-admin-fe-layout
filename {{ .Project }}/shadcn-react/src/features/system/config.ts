@@ -185,3 +185,28 @@ export const resourceConfigs: Record<ResourceKind, ResourceConfig> = {
 export function isResourceKind(value: string): value is ResourceKind {
   return value !== 'whitelist' && value in resourceConfigs;
 }
+
+export function normalizeFilterDraft(
+  resource: ResourceKind,
+  draft: Record<string, string>
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(draft)
+      .map(([key, value]): [string, string] => {
+        if (
+          resourceConfigs[resource].filters.find((field) => field.key === key)?.type !==
+          'multi-text'
+        )
+          return [key, value.trim()];
+        const tokens = value
+          .split(/[,，\n]/)
+          .map((v) => v.trim())
+          .filter(Boolean);
+        return [
+          key,
+          [...new Set(key === 'code' ? tokens.map((v) => v.toUpperCase()) : tokens)].join(',')
+        ];
+      })
+      .filter(([, value]) => value !== '')
+  );
+}

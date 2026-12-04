@@ -1,16 +1,20 @@
 'use client';
 
+import { footerLink } from '@/features/preferences/model';
 import { useCopyright } from '@/features/preferences/copyright-context';
 
 export function AppFooter({ className = '' }: { className?: string }) {
-  const { preferences } = useCopyright();
-  if (!preferences.enabled) return null;
+  const { preferences, footerEnabled } = useCopyright();
+  if (!footerEnabled || !preferences.enabled) return null;
   return (
-    <footer className={`py-4 text-center text-xs text-muted-foreground ${className}`}>
-      Copyright © {preferences.date}{' '}
+    <footer
+      data-layout-region='footer'
+      className={`py-4 text-center text-xs text-muted-foreground ${className}`}
+    >
+      Copyright © {preferences.date || new Date().getFullYear()}{' '}
       <a
         className='underline-offset-4 hover:text-foreground hover:underline'
-        href={preferences.companyLink}
+        href={footerLink(preferences.companyLink)}
         rel='noreferrer'
         target='_blank'
       >
@@ -22,7 +26,7 @@ export function AppFooter({ className = '' }: { className?: string }) {
           ·{' '}
           <a
             className='underline-offset-4 hover:text-foreground hover:underline'
-            href={preferences.icpLink || undefined}
+            href={footerLink(preferences.icpLink)}
             rel='noreferrer'
             target={preferences.icpLink ? '_blank' : undefined}
           >

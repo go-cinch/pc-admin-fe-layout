@@ -6,7 +6,7 @@ export const dashboardRoutes: AppRouteRecord = {
   component: '/index/index',
   meta: {
     title: 'menus.dashboard.title',
-    icon: 'ri:dashboard-line',
+    icon: 'lucide:layout-dashboard',
     roles: ['*', '/dashboard/overview']
   },
   children: [
@@ -16,7 +16,7 @@ export const dashboardRoutes: AppRouteRecord = {
       component: '/dashboard/analysis',
       meta: {
         title: 'menus.dashboard.overview',
-        icon: 'ri:line-chart-line',
+        icon: 'lucide:chart-area',
         roles: ['*', '/dashboard/overview'],
         fixedTab: true
       }

@@ -38,7 +38,7 @@
       </Transition>
     </RouterView>
 
-    <CopyrightText v-if="!isFullPage" class="py-5 text-center text-sm text-g-500" />
+    <CopyrightText v-if="!isFullPage && desktopOptions.showFooter" class="py-5 text-center text-sm text-g-500" />
 
     <!-- 全屏页面切换过渡遮罩（用于提升页面切换视觉体验） -->
     <Teleport to="body">
@@ -55,6 +55,7 @@
   import { useAutoLayoutHeight } from '@/hooks/core/useLayoutHeight'
   import { useSettingStore } from '@/store/modules/setting'
   import { useWorktabStore } from '@/store/modules/worktab'
+  import { desktopOptions } from '@/store/art-preferences'
   import CopyrightText from '@/components/common/CopyrightText.vue'
 
   defineOptions({ name: 'ArtPageContent' })

@@ -1,6 +1,6 @@
 import type { Msg } from '@/api/msg'
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 
 import { useUserStore } from '@/store/modules/user'
 
@@ -15,7 +15,7 @@ import { markMessageRead } from '@/utils/message-read-policy'
 const PAGE_SIZE = 10
 type Filter = 'all' | 'notice' | 'read' | 'system' | 'unread'
 
-export function useInboxFeed() {
+export function useInboxFeed(messageId: Ref<number | undefined> = ref()) {
   const store = useUserStore()
   const { hasButton } = usePermissions()
   const canControl = (control: string) => hasButton(`admin:btn:msg:inbox:${control}`, '/msg/inbox')
@@ -79,6 +79,7 @@ export function useInboxFeed() {
   ])
   function params() {
     return {
+      ...(messageId.value === undefined ? {} : { id: messageId.value }),
       ...(query.value ? { q: query.value } : {}),
       ...(['notice', 'system'].includes(filter.value) ? { type: filter.value } : {}),
       ...(['read', 'unread'].includes(filter.value) ? { read: filter.value === 'read' } : {})
@@ -304,6 +305,13 @@ export function useInboxFeed() {
       busy.value = false
     }
   }
+  async function openFocusedMessage() {
+    const id = messageId.value
+    await refresh(true)
+    if (disposed || messageId.value !== id || id === undefined) return
+    const focused = rows.value.find((row) => row.id === id)
+    if (focused) await toggle(focused)
+  }
   function mark(row: Msg) {
     if (!canControl('mark-read')) return
     return mutate(() => markMessageRead(row, () => canControl('mark-read'), msgApi.read))
@@ -385,9 +393,8 @@ export function useInboxFeed() {
       selected.value = []
     }
   })
-  watch(filter, () => {
-    void refresh(true)
-  })
+  watch(filter, () => void refresh(true))
+  watch(messageId, () => void openFocusedMessage())
   watch(
     () => store.language,
     () => {
@@ -416,7 +423,7 @@ export function useInboxFeed() {
   )
   onMounted(() => {
     visitMessages(Number(user.userInfo?.userId))
-    void refresh(true)
+    void openFocusedMessage()
     window.addEventListener('cinch-msg-changed', changed)
     document.addEventListener('visibilitychange', poll)
     timer = setInterval(poll, 30_000)

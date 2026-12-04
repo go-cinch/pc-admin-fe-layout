@@ -34,6 +34,7 @@ i18n.use(initReactI18next).init({
   fallbackLng,
   defaultNS,
   ns: ["common"],
+  react: { bindI18nStore: "added" },
   // Catalog identifiers contain colons; the app has one translation namespace.
   nsSeparator: false,
   interpolation: {

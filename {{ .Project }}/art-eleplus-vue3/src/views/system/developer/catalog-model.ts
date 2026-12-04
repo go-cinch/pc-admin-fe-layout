@@ -509,6 +509,32 @@ export function catalogPath(path: string, params = false) {
         (!/[{}:]/.test(part) || (params && /^\{[a-z][a-z0-9_-]*\}$/.test(part)))
     )
 }
+
+// An open editor replaces its saved node when checking route ownership.
+export function menuPathConflicts(catalog: Catalog, edit?: { scope: string; draft: ResourceEditor }) {
+  const firstOwner = new Map<string, string>()
+  const conflicts = new Map<string, string>()
+  function visit(scope: string, key: string, path: string) {
+    if (!path) return
+    const route = `${scope}:${path}`
+    const owner = firstOwner.get(route)
+    if (owner === undefined) firstOwner.set(route, key)
+    else {
+      conflicts.set(key, owner)
+      conflicts.set(owner, key)
+    }
+  }
+  for (const [resource, node] of Object.entries(catalog.resource_catalog.resources)) {
+    if (resource === edit?.draft.original) continue
+    const [scope = ''] = resource.split(':', 1)
+    for (const [key, entry] of Object.entries(node.entries ?? {})) visit(scope, key, entry.path)
+  }
+  if (edit) {
+    for (const entry of edit.draft.entries) visit(edit.scope, entry.key, entry.path)
+  }
+  return conflicts
+}
+
 // Unconfigured resources are valid local drafts. Mirror the remaining catalog
 // structural rules for actionable local errors. The server
 // remains authoritative, including validation of defaults and language adapters.
@@ -567,6 +593,7 @@ export function validate(c: Catalog): Problem[] {
   const features = c.resource_catalog.buttons
   const owners = new Set<string>()
   const entries = new Set<string>()
+  const conflictingPaths = menuPathConflicts(c)
   for (const [key, resource] of Object.entries(resources)) {
     const p = ['resource_catalog', 'resources', key]
     const parts = key.split(':')
@@ -649,6 +676,8 @@ export function validate(c: Catalog): Problem[] {
             entry.parent_menu_key === entryKey))
       )
         add([...p, 'entries', entryKey])
+      if (conflictingPaths.has(entryKey))
+        add([...p, 'entries', entryKey, 'path'], 'duplicateMenuPath')
       entries.add(entryKey)
     }
     for (const [op, binding] of Object.entries(resource.operations ?? {})) {

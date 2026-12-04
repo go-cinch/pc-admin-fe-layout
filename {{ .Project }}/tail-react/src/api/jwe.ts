@@ -1,4 +1,8 @@
 type CredentialPurpose =
+  | "totp_setup"
+  | "sensitive"
+  | "email_unbind"
+  | "email_bind"
   | "login"
   | "register"
   | "password_change"
@@ -13,6 +17,10 @@ export interface CredentialChallenge {
 
 const credentialTypes: Record<CredentialPurpose, string> = {
   login: "login+jwe",
+  sensitive: "sensitive+jwe",
+  email_unbind: "email-unbind+jwe",
+  email_bind: "email-bind+jwe",
+  totp_setup: "totp-setup+jwe",
   register: "register+jwe",
   password_change: "password+jwe",
   password_reset: "password-reset+jwe",

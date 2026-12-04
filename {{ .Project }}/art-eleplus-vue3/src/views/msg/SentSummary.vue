@@ -11,6 +11,10 @@
     error = ref(false),
     timezone = useAdminTimezone()
   const text = (key: string) => $t(`pc.msg.${key}`)
+  const distributions = [
+    ['type', 'notice', 'system'],
+    ['scope', 'all', 'targeted']
+  ] as const
   let generation = 0,
     active = true,
     timer: ReturnType<typeof setInterval>
@@ -31,8 +35,11 @@
       if (run === generation) loading.value = false
     }
   }
-  function count(key: string) {
-    return Number((data.value?.counts as unknown as Record<string, number>)?.[key] ?? 0)
+  function count(key: 'notice' | 'system' | 'all' | 'targeted') {
+    return data.value?.counts[key] ?? 0
+  }
+  function percent(key: 'notice' | 'system' | 'all' | 'targeted') {
+    return data.value?.total ? Math.round((100 * count(key)) / data.value.total) : 0
   }
   watch(() => [props.allowed, props.revision], load, { immediate: true })
   onMounted(() => {
@@ -70,15 +77,12 @@
     ><ElCard shadow="never"
       ><h2>{{ text('publishedCount') }}</h2
       ><strong>{{ loading || error ? '—' : (data?.total ?? 0) }}</strong
-      ><p
-        >{{ text('latestPublished') }}:
-        {{ adminDate(data?.counts.latest_published_at, timezone) }}</p
-      ></ElCard
+      ><p class="summary-note">
+        <span>{{ text('latestPublished') }}</span>
+        <span>{{ adminDate(data?.counts.latest_published_at, timezone) }}</span>
+      </p></ElCard
     ><ElCard
-      v-for="[label, first, second] in [
-        ['type', 'notice', 'system'],
-        ['scope', 'all', 'targeted']
-      ]"
+      v-for="[label, first, second] in distributions"
       :key="label"
       shadow="never"
       ><h2>{{ text(label) }}</h2
@@ -94,10 +98,14 @@
             [second]: count(second)
           })
         "
-        ><i :style="{ width: `${data?.total ? (100 * count(first)) / data.total : 0}%` }" /><i
-          :style="{
-            width: `${data?.total ? (100 * count(second)) / data.total : 0}%`
-          }" /></div></ElCard
+        ><i :style="{ width: `${percent(first)}%` }" />
+        <i :style="{ width: `${percent(second)}%` }" />
+      </div>
+      <p v-if="label === 'type'" class="summary-note">
+        <span>{{ text(first) }} {{ percent(first) }}%</span>
+        <span>{{ text(second) }} {{ percent(second) }}%</span>
+      </p>
+    </ElCard
   ></div>
 </template>
 <style scoped>
@@ -125,7 +133,7 @@
   .distribution-values {
     display: flex;
     align-items: baseline;
-    gap: 12px;
+    gap: 8px;
   }
   .distribution {
     display: flex;
@@ -133,7 +141,14 @@
     overflow: hidden;
     border-radius: 4px;
     background: var(--el-fill-color);
-    margin-top: 16px;
+    margin-top: 4px;
+  }
+  .summary-note {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 12px;
+    margin: 10px 0 0;
   }
   .distribution i:first-child {
     background: var(--el-color-primary);

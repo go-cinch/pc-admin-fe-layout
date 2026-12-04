@@ -11,10 +11,17 @@ export function fetchLogin(params: Api.Auth.LoginParams) {
 }
 
 export async function fetchGetUserInfo(): Promise<Api.Auth.UserInfo> {
+  const { useUserStore } = await import('@/store/modules/user')
+  const token = useUserStore().accessToken
   const user = await getAuthInfo()
+  if (token !== useUserStore().accessToken) throw new Error('Session changed')
   if (user.scope !== 'admin') throw new Error('Invalid permission scope')
+  if (user.ui_preferences) {
+    const { applyAccountPreferences } = await import('@/store/art-preferences')
+    if (token !== useUserStore().accessToken) throw new Error('Session changed')
+    applyAccountPreferences(String(user.id), user.ui_preferences.art_pc, user.metadata)
+  }
   const permission = user.permission
-  void import('@/locales/catalog').then((m) => m.refreshI18nCatalog())
   const menus = [
     ...new Set(
       (permission?.menus ?? [])
@@ -28,7 +35,6 @@ export async function fetchGetUserInfo(): Promise<Api.Auth.UserInfo> {
     )
   ]
   if (permission.permission_scope === '*') menus.push('*')
-  if (!menus.includes('/dashboard/overview')) menus.push('/dashboard/overview')
   const buttons = [...new Set((permission?.menus ?? []).flatMap((menu) => menu.btns ?? []))]
   if (permission.permission_scope === '*') buttons.push('*')
   // Compatibility aliases let the existing Art screens use the same scoped grants.
@@ -44,7 +50,8 @@ export async function fetchGetUserInfo(): Promise<Api.Auth.UserInfo> {
     permission,
     buttons,
     code: user.code,
-    email: '',
+    email: user.email ?? '',
+    emailVerifiedAt: user.email_verified_at,
     menus,
     role: user.role,
     roles: menus,

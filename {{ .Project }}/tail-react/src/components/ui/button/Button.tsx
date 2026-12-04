@@ -7,7 +7,7 @@ interface ButtonProps {
   "data-testid"?: string;
   type?: "button" | "submit" | "reset";
   children: ReactNode; // Button text or content
-  size?: "sm" | "md"; // Button size
+  size?: "compact" | "sm" | "md";
   variant?: "primary" | "outline" | "danger"; // Button variant
   startIcon?: ReactNode; // Icon before the text
   endIcon?: ReactNode; // Icon after the text
@@ -33,6 +33,7 @@ const Button: React.FC<ButtonProps> = ({
 }) => {
   // Size Classes
   const sizeClasses = {
+    compact: "h-8 rounded-md px-3.5 text-sm",
     sm: "px-4 py-3 text-sm",
     md: "px-5 py-3.5 text-sm",
   };
@@ -54,7 +55,7 @@ const Button: React.FC<ButtonProps> = ({
       aria-label={ariaLabel}
       aria-keyshortcuts={ariaKeyShortcuts}
       onKeyDown={onKeyDown}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg font-medium transition ${className} ${
+      className={`inline-flex items-center justify-center gap-2 font-medium transition ${size === "compact" ? "" : "rounded-lg"} ${className} ${
         sizeClasses[size]
       } ${variantClasses[variant]} ${
         disabled ? "cursor-not-allowed opacity-50" : ""

@@ -61,6 +61,10 @@ export const navGroups: NavGroup[] = [
         items: []
       },
       {
+        title: 'Mail templates / 邮件模板',
+        url: '/system/mail-template', icon: 'forms', items: []
+      },
+      {
         title: 'Messages / 消息',
         url: '/system/msg',
         icon: 'notification',

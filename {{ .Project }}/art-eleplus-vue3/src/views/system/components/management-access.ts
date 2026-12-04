@@ -1,4 +1,4 @@
-import { canDeleteAssignedRecord, canManageDefinition } from './assignment-policy'
+import { canManageDefinition } from './assignment-policy'
 
 export interface ManagementAccess {
   hasButton: (key: string, path?: string) => boolean
@@ -8,16 +8,7 @@ export interface ManagementAccess {
 }
 
 export function hasManagementControl(resource: string, control: string, access: ManagementAccess) {
-  const operation = (
-    { create: 'create', edit: 'update', delete: 'delete', 'delete-selected': 'delete' } as Record<
-      string,
-      string
-    >
-  )[control]
-  return (
-    (resource !== 'action' || !operation || access.canManagePermission('action', operation)) &&
-    access.hasButton(`admin:btn:system:${resource}:${control}`, `/system/${resource}`)
-  )
+  return access.hasButton(`admin:btn:system:${resource}:${control}`, `/system/${resource}`)
 }
 
 export function canManageResourceRecord(
@@ -44,7 +35,6 @@ export function canRemoveManagementRecord(
 ) {
   return (
     hasManagementControl(resource, control, access) &&
-    canManageResourceRecord(resource, record, access) &&
-    canDeleteAssignedRecord(resource, record, access.canManagePermission(resource, 'delete'))
+    canManageResourceRecord(resource, record, access)
   )
 }

@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import * as React from 'react';
 
 interface SliderCaptchaProps {
-  purpose: 'login' | 'register';
+  purpose: 'login' | 'register' | 'email_login';
   username: string;
   onUsernameResolved?: (username: string) => void;
   onVerified: (proof: string) => void;
@@ -35,12 +35,19 @@ export function SliderCaptcha({
 }: SliderCaptchaProps) {
   const { pick } = useLocale();
   const trackRef = React.useRef<HTMLDivElement>(null);
+  const mounted = React.useRef(true);
   const dragRef = React.useRef<DragState | null>(null);
   const valueRef = React.useRef(0);
   const [value, setValue] = React.useState(0);
   const [verified, setVerified] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const updateValue = React.useCallback((next: number) => {
     const normalized = Math.max(0, Math.min(100, next));
@@ -135,7 +142,7 @@ export function SliderCaptcha({
 
   async function completeDrag(drag: DragState) {
     if (drag.distance < drag.width * 0.95 || valueRef.current < 95) {
-      reset(pick('Please drag the slider to the end', '请将滑块拖到最右侧'));
+      reset(pick('Drag the slider all the way to the right', '请将滑块拖到最右侧'));
       return;
     }
 
@@ -143,6 +150,7 @@ export function SliderCaptcha({
     setError('');
     try {
       const challenge = await drag.challenge;
+      if (!mounted.current) return;
       const duration = Math.max(1, Math.round(performance.now() - drag.started));
       const tracks = [...drag.tracks, { t: duration, x: drag.width }];
       const result = await request<{ proof: string }>(
@@ -161,13 +169,20 @@ export function SliderCaptcha({
         },
         false
       );
-      onVerified(result.proof);
+      if (!mounted.current) return;
       setVerified(true);
       updateValue(100);
+      onVerified(result.proof);
     } catch {
-      reset(pick('Verification failed, please try again', '验证失败，请重试'));
+      if (mounted.current)
+        reset(
+          pick(
+            'Verification failed. Drag a little slower to the far right and try again',
+            '验证失败，请稍慢地拖到最右侧后重试'
+          )
+        );
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -222,7 +237,7 @@ export function SliderCaptcha({
   }
 
   return (
-    <div className='space-y-1'>
+    <div className='relative'>
       <div
         ref={trackRef}
         role='slider'
@@ -234,39 +249,47 @@ export function SliderCaptcha({
         aria-busy={busy}
         tabIndex={verified ? -1 : 0}
         className={cn(
-          'relative h-11 w-full touch-none select-none overflow-hidden rounded-md border bg-muted/50 outline-none',
-          !busy && !verified && 'cursor-grab active:cursor-grabbing',
+          'relative h-10 w-full touch-none overflow-hidden rounded-md border bg-muted/50 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring',
           verified && 'border-emerald-500/50 bg-emerald-500/10'
         )}
-        onPointerDown={beginDrag}
-        onPointerMove={moveDrag}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
         onKeyDown={handleKeyDown}
       >
         <div
           className={cn('absolute inset-y-0 left-0 bg-primary/15', verified && 'bg-emerald-500/20')}
-          style={{ width: `calc(${value}% + ${THUMB_WIDTH / 2}px)` }}
+          style={{ width: `calc(${value}% + ${(0.5 - value / 100) * THUMB_WIDTH}px)` }}
         />
         <div className='pointer-events-none absolute inset-0 flex items-center justify-center px-12 text-xs text-muted-foreground'>
           {verified
-            ? pick('Verification complete', '验证完成')
+            ? pick('Passed', '验证通过')
             : busy
-              ? pick('Verifying…', '验证中…')
-              : pick('Drag the slider to verify', '拖动滑块完成验证')}
+              ? pick('Verifying…', '正在校验…')
+              : pick('Drag the slider', '请按住滑块拖动')}
         </div>
         <div
+          data-slot='slider-handle'
           className={cn(
-            'pointer-events-none absolute top-0 flex h-full w-11 items-center justify-center rounded-sm border bg-background shadow-sm',
+            'absolute top-0 flex h-full w-11 items-center justify-center bg-background shadow-md',
+            !busy && !verified && 'cursor-grab active:cursor-grabbing',
+            value > 0 && !verified && 'rounded-md',
             verified && 'text-emerald-600'
           )}
           style={{ left: `calc(${value}% - ${(value / 100) * THUMB_WIDTH}px)` }}
+          onPointerDown={beginDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={(event) => {
+            if (dragRef.current?.pointerId === event.pointerId) reset();
+          }}
         >
-          {verified ? <IconCheck className='size-5' /> : <IconChevronsRight className='size-5' />}
+          {verified ? (
+            <IconCheck className='size-4' aria-hidden='true' />
+          ) : (
+            <IconChevronsRight className='size-4 text-foreground/60' aria-hidden='true' />
+          )}
         </div>
       </div>
       {error && (
-        <p role='alert' className='text-xs text-destructive'>
+        <p role='alert' className='absolute mt-1 text-sm leading-5 text-destructive'>
           {error}
         </p>
       )}

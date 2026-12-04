@@ -16,8 +16,6 @@ on:
           - art-eleplus-vue3
           - shadcn-react
           - tail-react
-          - tdesign-vue3-h5
-          - ant-design-h5
 
 concurrency:
   group: sync-admin-frontends-to-demos
@@ -29,8 +27,6 @@ env:
   # Commit referenced by the immutable Scaffold v0.13.1 release tag.
   SCAFFOLD_COMMIT_SHA: a9385db9a94f5a6322998b14ae21d6d2a8819bd4
   PNPM_VERSION: 11.16.0
-  VITE_GLOB_API_URL: https://entry.go-cinch.top/api/auth
-  VITE_GLOB_AUTH_API_URL: https://entry.go-cinch.top/api/auth
 
 jobs:
   changes:
@@ -60,8 +56,6 @@ jobs:
               {"name": "art-eleplus-vue3"},
               {"name": "shadcn-react"},
               {"name": "tail-react"},
-              {"name": "tdesign-vue3-h5"},
-              {"name": "ant-design-h5"},
           ]
           with open(os.environ["GITHUB_EVENT_PATH"]) as source:
               event = json.load(source)
@@ -192,10 +186,6 @@ jobs:
             tail-react)
               npm ci
               npm run build
-              ;;
-            tdesign-vue3-h5|ant-design-h5)
-              pnpm install --frozen-lockfile
-              pnpm run build
               ;;
           esac
 

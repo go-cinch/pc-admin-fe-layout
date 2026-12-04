@@ -1,5 +1,6 @@
 'use client';
 
+import { usePublicOptions } from '../public-options';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,17 +15,22 @@ import { toast } from 'sonner';
 import { AuthShell } from './sign-in-view';
 import { SliderCaptcha } from './slider-captcha';
 import { isValidPassword, isValidUsername } from '../validation';
+import { AuthPasswordInput, PasswordStrength } from './auth-password-input';
 
 export default function SignUpViewPage() {
   const router = useRouter();
+  const options = usePublicOptions();
+  React.useEffect(() => {
+    if (options !== undefined && options?.registration_enabled !== true)
+      router.replace('/auth/login' + window.location.search);
+  }, [options, router]);
   const [username, setUsername] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [confirm, setConfirm] = React.useState('');
   const { pick } = useLocale();
-  const [proof, setProof] = React.useState('');
+  const [pendingVerification, setPendingVerification] = React.useState(false);
   const [available, setAvailable] = React.useState<boolean>();
   const [busy, setBusy] = React.useState(false);
-  const [sliderAttempt, setSliderAttempt] = React.useState(0);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   React.useEffect(() => {
     if (!isValidUsername(username.trim())) return;
@@ -51,6 +57,7 @@ export default function SignUpViewPage() {
   }, [username]);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (busy || pendingVerification) return;
     const nextErrors: Record<string, string> = {};
     if (!isValidUsername(username.trim()))
       nextErrors.username = pick('Username is required', '请输入用户名');
@@ -58,8 +65,6 @@ export default function SignUpViewPage() {
       nextErrors.password = pick('Password is required', '请输入密码');
     if (password.trim() !== confirm.trim() || !confirm.trim())
       nextErrors.confirm = pick('Passwords do not match', '两次输入的密码不一致');
-    if (!proof)
-      nextErrors.verification = pick('Please complete slider verification', '请完成滑块验证');
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       requestAnimationFrame(() => document.getElementById(Object.keys(nextErrors)[0])?.focus());
@@ -75,43 +80,52 @@ export default function SignUpViewPage() {
       );
       if (!availability.available) {
         setAvailable(false);
-        toast.error(pick('Username is already used', '用户名已被使用'));
         return;
       }
-      await register({ username: username.trim(), password, slider_proof: proof });
-      stageRegistrationLogin({ username, password });
-      toast.success(pick('Registration submitted', '注册申请已提交'));
-      router.push('/auth/login');
+      setPendingVerification(true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : pick('Registration failed', '注册失败'));
-      setProof('');
-      setSliderAttempt((value) => value + 1);
     } finally {
       setBusy(false);
     }
   }
+  async function complete(proof: string) {
+    if (busy || !pendingVerification) return;
+    setBusy(true);
+    try {
+      await register({ username: username.trim(), password, slider_proof: proof });
+      stageRegistrationLogin({ username, password });
+      toast.success(pick('Registration submitted', '注册申请已提交'));
+      router.push('/auth/login' + window.location.search);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : pick('Registration failed', '注册失败'));
+    } finally {
+      setPendingVerification(false);
+      setBusy(false);
+    }
+  }
+  if (options?.registration_enabled !== true) return null;
   return (
-    <AuthShell
-      title={pick('Create account', '创建账号')}
-      description={pick('Register a Go Cinch account', '注册 Go Cinch 账号')}
-    >
-      <form noValidate onSubmit={submit} className='space-y-4'>
+    <AuthShell title={pick('Create an account 🚀', '创建账号 🚀')}>
+      <form noValidate onSubmit={submit} className='space-y-6'>
         <div className='space-y-2'>
-          <Label htmlFor='username'>
+          <Label htmlFor='username' className='sr-only'>
             {pick('Username', '用户名')}
-            <span className='ml-1 text-destructive'>*</span>
           </Label>
           <Input
             id='username'
             name='username'
+            className='h-11'
+            placeholder={pick('Username', '用户名')}
+            autoComplete='username'
+            disabled={busy}
             value={username}
             aria-invalid={Boolean(errors.username)}
             onChange={(e) => {
               setUsername(e.target.value);
               setErrors((old) => ({ ...old, username: '' }));
-              setProof('');
+              setPendingVerification(false);
               setAvailable(undefined);
-              setSliderAttempt((value) => value + 1);
             }}
           />
           {errors.username && (
@@ -123,26 +137,29 @@ export default function SignUpViewPage() {
             <p className={cn('text-xs', available ? 'text-emerald-600' : 'text-destructive')}>
               {available
                 ? pick('Username is available', '用户名可用')
-                : pick('Username is already used', '用户名已被使用')}
+                : pick('Username already exists', '用户名已存在')}
             </p>
           )}
         </div>
         <div className='space-y-2'>
-          <Label htmlFor='password'>
+          <Label htmlFor='password' className='sr-only'>
             {pick('Password', '密码')}
-            <span className='ml-1 text-destructive'>*</span>
           </Label>
-          <Input
+          <AuthPasswordInput
             id='password'
             name='password'
-            type='password'
+            placeholder={pick('Password', '密码')}
+            autoComplete='new-password'
+            disabled={busy}
             value={password}
             aria-invalid={Boolean(errors.password)}
             onChange={(e) => {
               setPassword(e.target.value);
+              setPendingVerification(false);
               setErrors((old) => ({ ...old, password: '' }));
             }}
           />
+          <PasswordStrength password={password} />
           {errors.password && (
             <p role='alert' className='text-xs text-destructive'>
               {errors.password}
@@ -150,17 +167,20 @@ export default function SignUpViewPage() {
           )}
         </div>
         <div className='space-y-2'>
-          <Label htmlFor='confirm'>
+          <Label htmlFor='confirm' className='sr-only'>
             {pick('Confirm password', '确认密码')}
-            <span className='ml-1 text-destructive'>*</span>
           </Label>
-          <Input
+          <AuthPasswordInput
             id='confirm'
-            type='password'
+            name='confirmPassword'
+            placeholder={pick('Confirm password', '确认密码')}
+            autoComplete='new-password'
+            disabled={busy}
             value={confirm}
             aria-invalid={Boolean(errors.confirm)}
             onChange={(e) => {
               setConfirm(e.target.value);
+              setPendingVerification(false);
               setErrors((old) => ({ ...old, confirm: '' }));
             }}
           />
@@ -170,27 +190,20 @@ export default function SignUpViewPage() {
             </p>
           )}
         </div>
-        <SliderCaptcha
-          key={sliderAttempt}
-          purpose='register'
-          username={username}
-          onUsernameResolved={setUsername}
-          onVerified={(value) => {
-            setProof(value);
-            setErrors((old) => ({ ...old, verification: '' }));
-          }}
-        />
-        {errors.verification && (
-          <p role='alert' className='text-xs text-destructive'>
-            {errors.verification}
-          </p>
+        {pendingVerification ? (
+          <SliderCaptcha
+            purpose='register'
+            username={username}
+            onVerified={(proof) => void complete(proof)}
+          />
+        ) : (
+          <Button type='submit' aria-label='register' className='h-11 w-full' disabled={busy}>
+            {pick('Sign up', '注册')}
+          </Button>
         )}
-        <Button type='submit' className='w-full' disabled={busy || available === false}>
-          {busy ? pick('Creating…', '创建中…') : pick('Create account', '创建账号')}
-        </Button>
         <p className='text-center text-sm text-muted-foreground'>
           {pick('Already registered?', '已有账号？')}{' '}
-          <Link className='text-primary underline' href='/auth/login'>
+          <Link className='text-primary hover:underline' href='/auth/login'>
             {pick('Sign in', '登录')}
           </Link>
         </p>

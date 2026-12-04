@@ -50,6 +50,8 @@ export function useBreadcrumbs() {
       audit: t('audit'),
       login: t('auditLogin'),
       operation: t('auditOperation'),
+      'mail-template': t('mailTemplate'),
+      inbox: t('inbox'),
       msg: t('messages')
     };
     return segments.map((segment, index) => {

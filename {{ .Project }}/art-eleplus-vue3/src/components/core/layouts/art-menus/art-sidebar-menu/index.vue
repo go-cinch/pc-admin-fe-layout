@@ -3,7 +3,10 @@
   <div
     class="layout-sidebar"
     v-if="showLeftMenu || isDualMenu"
-    :class="{ 'no-border': menuList.length === 0 }"
+    :class="{
+      'no-border': menuList.length === 0,
+      'sidebar-hover-overlay': sidebarOpen && !menuOpen
+    }"
   >
     <!-- 双列菜单（左侧） -->
     <div
@@ -69,11 +72,13 @@
     <div
       v-show="menuList.length > 0"
       class="menu-left"
-      :class="`menu-left-${getMenuTheme.theme} menu-left-${!menuOpen ? 'close' : 'open'}`"
+      :class="`menu-left-${getMenuTheme.theme} menu-left-${!sidebarOpen ? 'close' : 'open'}`"
       :style="{
         background: getMenuTheme.background,
         width: isDualMenuCollapsed ? MENU_CLOSE_WIDTH : undefined
       }"
+      @mouseenter="expandOnPointer"
+      @mouseleave="collapseAfterPointer"
     >
       <!-- Logo、系统名称 -->
       <div
@@ -90,7 +95,7 @@
           :class="{ 'is-dual-menu-name': isDualMenu }"
           :style="{
             color: getMenuTheme.systemNameColor,
-            opacity: !menuOpen ? 0 : 1
+            opacity: !sidebarOpen ? 0 : 1
           }"
         >
           {{ AppConfig.systemInfo.name }}
@@ -99,7 +104,7 @@
       <ElScrollbar :style="scrollbarStyle">
         <ElMenu
           :class="'el-menu-' + getMenuTheme.theme"
-          :collapse="!menuOpen"
+          :collapse="!sidebarOpen"
           :default-active="routerPath"
           :text-color="getMenuTheme.textColor"
           :unique-opened="uniqueOpened"
@@ -117,6 +122,46 @@
           />
         </ElMenu>
       </ElScrollbar>
+
+      <div
+        v-if="
+          showDesktopControls &&
+          (desktopOptions.sidebarCollapseButton || desktopOptions.sidebarPinButton)
+        "
+        class="sidebar-footer"
+      >
+        <ArtIconButton
+          v-if="desktopOptions.sidebarCollapseButton"
+          class="sidebar-footer-collapse"
+          :icon="sidebarOpen ? 'lucide:chevrons-left' : 'lucide:chevrons-right'"
+          :title="$t('setting.sidebarControls.toggle')"
+          :aria-label="$t('setting.sidebarControls.toggle')"
+          :aria-pressed="!sidebarOpen"
+          data-layout-action="toggle-sidebar-collapse"
+          @click="toggleFooterCollapse"
+        />
+        <ArtIconButton
+          v-if="sidebarOpen && desktopOptions.sidebarPinButton"
+          class="sidebar-footer-pin"
+          :icon="desktopOptions.sidebarPinned ? 'lucide:pin' : 'lucide:pin-off'"
+          :title="
+            $t(
+              desktopOptions.sidebarPinned
+                ? 'setting.sidebarControls.unpin'
+                : 'setting.sidebarControls.pin'
+            )
+          "
+          :aria-label="
+            $t(
+              desktopOptions.sidebarPinned
+                ? 'setting.sidebarControls.unpin'
+                : 'setting.sidebarControls.pin'
+            )
+          "
+          :aria-pressed="desktopOptions.sidebarPinned"
+          @click="toggleSidebarPin"
+        />
+      </div>
 
       <!-- 双列菜单右侧折叠按钮 -->
       <div class="dual-menu-collapse-btn" v-if="isDualMenu" @click="toggleMenuVisibility">
@@ -140,6 +185,7 @@
 
 <script setup lang="ts">
   import AppConfig from '@/config'
+  import { desktopOptions } from '@/store/art-preferences'
   import { useSettingStore } from '@/store/modules/setting'
   import { MenuTypeEnum, MenuWidth } from '@/enums/appEnum'
   import { useMenuStore } from '@/store/modules/menu'
@@ -166,6 +212,7 @@
   const defaultOpenedMenus = ref<string[]>([])
   const isMobileMode = ref(false)
   const showMobileModal = ref(false)
+  const hoverExpanded = ref(false)
 
   // 使用 VueUse 的窗口尺寸监听
   const { width } = useWindowSize()
@@ -184,6 +231,34 @@
 
   // 移动端屏幕判断（使用 computed 避免重复计算）
   const isMobileScreen = computed(() => width.value < MOBILE_BREAKPOINT)
+  const showDesktopControls = computed(() => showLeftMenu.value && !isMobileScreen.value)
+  const sidebarOpen = computed(
+    () =>
+      menuOpen.value ||
+      (showDesktopControls.value && !desktopOptions.sidebarPinned && hoverExpanded.value)
+  )
+
+  function expandOnPointer() {
+    if (showDesktopControls.value && !desktopOptions.sidebarPinned) hoverExpanded.value = true
+  }
+
+  function collapseAfterPointer() {
+    hoverExpanded.value = false
+    if (showDesktopControls.value && !desktopOptions.sidebarPinned && menuOpen.value)
+      settingStore.setMenuOpen(false)
+  }
+
+  function toggleFooterCollapse() {
+    const nextOpen = !sidebarOpen.value
+    hoverExpanded.value = false
+    settingStore.setMenuOpen(nextOpen)
+  }
+
+  function toggleSidebarPin() {
+    desktopOptions.sidebarPinned = !desktopOptions.sidebarPinned
+    hoverExpanded.value = !desktopOptions.sidebarPinned
+    settingStore.setMenuOpen(desktopOptions.sidebarPinned)
+  }
 
   // 路由相关
   const firstLevelMenuPath = computed(() => route.matched[0]?.path)
@@ -238,7 +313,11 @@
 
     return {
       transform: 'translateY(0)',
-      height: 'calc(100% - 60px)',
+      height:
+        showDesktopControls.value &&
+        (desktopOptions.sidebarCollapseButton || desktopOptions.sidebarPinButton)
+          ? 'calc(100% - 100px)'
+          : 'calc(100% - 60px)',
       transition: 'transform 0.3s ease'
     }
   })
@@ -360,6 +439,41 @@
 
 <style lang="scss" scoped>
   @use './style';
+
+  .sidebar-hover-overlay {
+    position: relative;
+    width: calc(v-bind(menuclosewidth) + 1px);
+
+    .menu-left {
+      position: absolute;
+      inset-inline-start: 0;
+      width: v-bind(menuopenwidth);
+      z-index: 70;
+      border-inline-end: 1px solid var(--art-card-border);
+      box-shadow: var(--el-box-shadow-light);
+    }
+  }
+
+  .sidebar-footer {
+    position: absolute;
+    right: 10px;
+    bottom: 8px;
+    left: 10px;
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    z-index: 1;
+  }
+
+  .sidebar-footer :deep(button) {
+    width: 28px;
+    height: 28px;
+    font-size: 16px;
+  }
+
+  .sidebar-footer-pin {
+    margin-inline-start: auto;
+  }
 </style>
 
 <style lang="scss">

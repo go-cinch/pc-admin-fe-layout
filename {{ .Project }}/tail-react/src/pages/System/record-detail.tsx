@@ -1,6 +1,7 @@
 "use client";
 import PermissionEditor from "./PermissionEditor";
 import { type ActionConfig, type UserPermissionSource } from "@/api/system";
+import { PencilIcon } from "@/icons";
 import { useTranslation } from "react-i18next";
 import { useEffect, useState, type ReactNode } from "react";
 import {
@@ -21,17 +22,23 @@ import {
 } from "@/utils/admin/model";
 export default function RecordDetail({
   resource,
+  entity,
   record,
   onClose,
   onEdit,
+  canEditRecord,
+  actions,
   renderValue,
   canViewMembers = true,
 }: {
   resource: AdminResource;
+  entity: string;
   canViewMembers?: boolean;
   record?: AdminRecord;
   onClose: () => void;
   onEdit?: (record: AdminRecord) => void;
+  canEditRecord?: (record: AdminRecord) => boolean;
+  actions?: (record: AdminRecord) => ReactNode;
   renderValue: (key: string, value: unknown, record: AdminRecord) => ReactNode;
 }) {
   const text = useAdminText();
@@ -63,13 +70,16 @@ export default function RecordDetail({
   return (
     <AdminDrawer
       open={!!record}
-      title={text("system-cards.recordDetails")}
+      title={text("system-editor.detailTitle", { entity })}
+      recordHeading={{ entity, id: record?.id, compact: resource === "dictionary" }}
       onClose={onClose}
       footer={
         <>
           <AButton onClick={onClose}>{text("system-cards.backToList")}</AButton>
-          {data && onEdit && (
-            <AButton active onClick={() => onEdit(data)}>
+          {data && !loading && !error && actions?.(data)}
+          {data && onEdit && (canEditRecord?.(data) ?? true) && (
+            <AButton active disabled={loading || error} onClick={() => onEdit(data)}>
+              <PencilIcon aria-hidden="true" className="size-4" />
               {text("system.common.edit")}
             </AButton>
           )}
@@ -92,8 +102,7 @@ export default function RecordDetail({
         data && (
           <div className="space-y-5" data-testid="record-detail">
             <div>
-              <h3 className="text-xl font-semibold">{recordName(data)}</h3>
-              <span className={mutedClass}>#{data.id}</span>
+              <h3 className="font-semibold">{text("system-editor.basic")}</h3>
             </div>
             <dl className="grid gap-3 sm:grid-cols-2">
               {Object.entries(data)
@@ -107,6 +116,7 @@ export default function RecordDetail({
                       "member_count",
                       "member_preview",
                       "permission_sources",
+                      "role_summary",
                       "config",
                       "names",
                     ].includes(key),
@@ -122,6 +132,7 @@ export default function RecordDetail({
                         adminDate(value, timezone)
                       ) : ["value", "metadata"].includes(key) ? (
                         <pre
+                          aria-label={text(fieldKey(key))}
                           tabIndex={0}
                           className="max-h-64 overflow-auto rounded border p-3 text-xs break-words whitespace-pre-wrap"
                         >
@@ -145,7 +156,7 @@ export default function RecordDetail({
               <summary className="cursor-pointer">
                 {text("system-cards.rawRecord")}
               </summary>
-              <pre className="mt-3 max-h-64 overflow-auto rounded border border-gray-200 p-3 text-xs break-words whitespace-pre-wrap dark:border-gray-700">
+              <pre aria-label={text("system-cards.rawRecord")} className="mt-3 max-h-64 overflow-auto rounded border border-gray-200 p-3 text-xs break-words whitespace-pre-wrap dark:border-gray-700">
                 {JSON.stringify(data, null, 2)}
               </pre>
             </details>
@@ -194,7 +205,7 @@ export function PermissionPreview({ record }: { record: AdminRecord }) {
   const chosen = source === 'merged' ? (sources.length ? sources.flatMap(source => source.actions ?? []) : actions) : (source === 'direct' && !sources.length ? actions : sources.filter(item => item.kind === source).flatMap(source => source.actions ?? []));
   return <section className="space-y-4" aria-label={t('catalogUI.details')}>
     <h3 className="font-semibold">{t('catalogUI.details')}</h3>
-    {(sources.length > 0 || 'username' in record) && <div className="flex flex-wrap gap-2">{['direct','role','group','merged'].map(key => <AButton key={key} active={source === key} onClick={() => setSource(key)}>{t(`catalogUI.${key}`)}</AButton>)}</div>}
+    {(sources.length > 0 || 'username' in record) && <div data-testid="permission-source-filter" className="flex flex-wrap gap-2">{['direct','role','group','merged'].map(key => <AButton testId={`permission-source-${key}`} key={key} active={source === key} onClick={() => setSource(key)}>{t(`catalogUI.${key}`)}</AButton>)}</div>}
     {['role','group'].includes(source) && visibleSources.length > 0 && <p className="text-sm text-gray-500 dark:text-gray-400">{visibleSources.map(item => item.name).join(' · ')}</p>}
     <PermissionEditor key={`${record.id}-${source}`} codes={codes} readOnly actions={chosen.map(action => ({code: String(action.code),word:String(action.word),config:action.config as ActionConfig | undefined}))} onChange={() => {}} />
   </section>;
@@ -271,7 +282,7 @@ export function MemberList({
       ) : (
         <div aria-busy={loading} className="min-h-24 space-y-2">
           {rows.map((member) => (
-            <div
+            <article
               key={member.id}
               className="flex items-center justify-between gap-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700"
             >
@@ -280,7 +291,7 @@ export function MemberList({
                   removed.includes(member.id) ? "line-through opacity-50" : ""
                 }
               >
-                {recordName(member)} · {String(member.code ?? "")}
+                <strong>{recordName(member)}</strong> · {String(member.code ?? "")}
               </span>
               {onRemove && (
                 <AButton
@@ -299,7 +310,7 @@ export function MemberList({
                   )}
                 </AButton>
               )}
-            </div>
+            </article>
           ))}
           {!loading && !rows.length && <p>{text("system-cards.noMembers")}</p>}
         </div>

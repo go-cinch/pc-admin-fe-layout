@@ -15,7 +15,7 @@
     message
   } from '@/components/catalog/element-adapter'
   import { $t, refreshI18nCatalog } from '@/locales'
-  import { catalogDefaultLocale, catalogGroupNames, catalogLanguages } from '@/locales/catalog'
+  import { catalogDefaultLocale, catalogGroupNames, catalogLanguages, ensureI18nCatalog } from '@/locales/catalog'
   import { isValidActionGroup } from './action-config'
   import {
     ActionGroupCatalogError,
@@ -78,7 +78,7 @@
     { immediate: true }
   )
   onMounted(async () => {
-    if (!props.document) await refreshI18nCatalog()
+    if (!props.document) await ensureI18nCatalog()
     if (!languages.value.length) failed.value = 'groupCatalogUnavailable'
     initialNames = props.originalWord
       ? props.document
@@ -115,7 +115,7 @@
           names,
           model.value.isDefault ?? false
         )
-      else await savePermissionGroup(word, names, props.originalWord)
+      else await savePermissionGroup(word, names, props.originalWord, initialNames)
       emit('saved', word, document, model.value.type ?? 0)
       message.success(
         $t(

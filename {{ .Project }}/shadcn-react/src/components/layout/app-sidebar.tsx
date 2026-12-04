@@ -4,14 +4,13 @@ import { useCatalogLabels } from '@/features/permissions/catalog-context';
 import type { PermissionNavigation } from '@/features/auth/api';
 import { Icons } from '@/components/icons';
 import { GoCinchLogo } from '@/components/go-cinch-logo';
+import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
   Sidebar,
   SidebarContent,
@@ -22,91 +21,149 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSub,
-  SidebarRail
+  SidebarRail,
+  useSidebar
 } from '@/components/ui/sidebar';
 import { useAuth } from '@/features/auth/auth-context';
 import { useLocale } from '@/features/i18n/locale-context';
+import { usePreferences } from '@/features/preferences/context';
+import { cn } from '@/lib/utils';
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import * as React from 'react';
+import { navigationGroupIcons, pageIcons } from './navigation-icons';
+import { useSidebarHover } from './layout-frame';
 
 const systemItems = [
-  { key: 'users', path: '/system/user', menu: '/system/user', icon: Icons.users },
+  { key: 'users', path: '/system/user', menu: '/system/user', icon: pageIcons['/system/user'] },
   {
     key: 'roles',
     path: '/system/role',
     menu: '/system/role',
-    icon: Icons.shieldCheck
+    icon: pageIcons['/system/role']
   },
   {
     key: 'groups',
     path: '/system/user-group',
     menu: '/system/user-group',
-    icon: Icons.usersGroup
+    icon: pageIcons['/system/user-group']
   },
   {
     key: 'actions',
     path: '/system/action',
     menu: '/system/action',
-    icon: Icons.key
+    icon: pageIcons['/system/action']
   },
   {
     key: 'dictionaries',
     path: '/system/dictionary',
     menu: '/system/dictionary',
-    icon: Icons.book2
+    icon: pageIcons['/system/dictionary']
   },
-  { key: 'developer', path: '/system/developer', menu: '/system/developer', icon: Icons.code },
+  {
+    key: 'developer',
+    path: '/system/developer',
+    menu: '/system/developer',
+    icon: pageIcons['/system/developer']
+  },
   {
     key: 'messages',
     path: '/system/msg',
     menu: '/system/msg',
-    icon: Icons.notification
+    icon: pageIcons['/system/msg']
   }
 ] as const;
+
+const groupTitleKeys = {
+  'admin:dashboard': 'dashboard',
+  'admin:system': 'system',
+  'admin:audit': 'audit'
+} as const;
 
 export default function AppSidebar() {
   const { label } = useCatalogLabels();
   const pathname = usePathname();
   const auth = useAuth();
-  const { t } = useLocale();
+  const { t, pick } = useLocale();
+  const { state, toggleSidebar, isMobile } = useSidebar();
+  const { settings, change } = usePreferences();
+  const setHovered = useSidebarHover();
+  const collapsed = state === 'collapsed';
+  const pinned = settings.sidebar?.expand_on_hover !== false;
+  const OverviewIcon = pageIcons['/dashboard/overview'];
   const menus = auth.user?.permission?.menus ?? [];
+  const navigation = auth.user?.permission.navigation ?? [];
+  const pathInSidebar = leafPages(navigation).some((item) => item.menu_path === pathname);
+  const [lastSidebarPath, setLastSidebarPath] = React.useState(pathname);
+  const expansionPath = pathInSidebar ? pathname : lastSidebarPath;
+
+  React.useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- Retain the active sidebar branch when navigating through the account menu.
+    if (pathInSidebar) setLastSidebarPath(pathname);
+  }, [pathname, pathInSidebar]);
+
   const allowed = (menu: string) => menus.includes('*') || menus.includes(menu);
   const visibleSystem = systemItems.filter((item) => allowed(item.menu));
+  function menuLabel(kind: string, key: string) {
+    const translated = label(kind, key);
+    if (translated !== key) return translated;
+    const group = groupTitleKeys[key as keyof typeof groupTitleKeys];
+    if (group) return t(group);
+    if (key === 'admin:system:user') return pick('User', '用户');
+    if (key === 'admin:dashboard:overview') return t('overview');
+    if (key === 'admin:dashboard:workspace') return t('workspace');
+    const item = systemItems.find(
+      (entry) => key === entry.path.replace(/^\//, 'admin:').replaceAll('/', ':')
+    );
+    return item ? t(item.key) : translated;
+  }
   return (
-    <Sidebar collapsible='icon'>
-      <SidebarHeader>
-        <div className='flex h-10 items-center gap-2 px-2 font-semibold'>
-          <GoCinchLogo className='size-8' />
+    <Sidebar
+      collapsible='icon'
+      onMouseEnter={() => {
+        if (!isMobile && !pinned) setHovered(true);
+      }}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <SidebarHeader className='h-[50px] justify-center p-2'>
+        <div className='flex items-center gap-2 px-1.5 font-semibold'>
+          <GoCinchLogo className='size-7' />
           <span className='group-data-[collapsible=icon]:hidden'>Go Cinch Admin</span>
         </div>
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
           <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                render={<Link href='/dashboard/overview' aria-label={t('overview')} />}
-                isActive={pathname === '/dashboard/overview'}
-              >
-                <Icons.dashboard />
-                <span>{t('overview')}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            {auth.user?.permission.navigation?.length
-              ? auth.user.permission.navigation.map((node) => (
+            {!navigation.length && allowed('/dashboard/overview') && (
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  render={<Link href='/dashboard/overview' aria-label={t('overview')} />}
+                  className='h-[42px]'
+                  tooltip={t('overview')}
+                  isActive={pathname === '/dashboard/overview'}
+                >
+                  <OverviewIcon />
+                  <span>{t('overview')}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+            {navigation.length
+              ? navigation.map((node) => (
                   <NavigationNode
                     key={node.resource_key}
                     node={node}
                     pathname={pathname}
-                    label={label}
+                    expansionPath={expansionPath}
+                    label={menuLabel}
                   />
                 ))
               : visibleSystem.map((item) => (
                   <SidebarMenuItem key={item.path}>
                     <SidebarMenuButton
                       render={<Link href={item.path} aria-label={t(item.key)} />}
+                      className='h-[42px]'
+                      tooltip={t(item.key)}
                       isActive={pathname === item.path}
                     >
                       <item.icon />
@@ -117,40 +174,41 @@ export default function AppSidebar() {
           </SidebarMenu>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <SidebarMenuButton size='lg' aria-label={auth.user?.username || t('profile')} />
-                }
-              >
-                <div className='flex size-8 items-center justify-center rounded-lg bg-muted'>
-                  <Icons.user className='size-4' />
-                </div>
-                <div className='grid flex-1 text-left text-sm'>
-                  <span className='truncate font-medium'>{auth.user?.username}</span>
-                  <span className='truncate text-xs text-muted-foreground'>
-                    {auth.user?.role?.name || auth.user?.code}
-                  </span>
-                </div>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side='right' align='end' className='min-w-52'>
-                <DropdownMenuItem render={<Link href='/profile' aria-label={t('profile')} />}>
-                  <Icons.user className='mr-2 size-4' />
-                  {t('profile')}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => void auth.signOut()}>
-                  <Icons.logout className='mr-2 size-4' />
-                  {t('logout')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
+      {!isMobile && (
+        <SidebarFooter className='flex-row items-center justify-between px-3 py-2'>
+          {settings.sidebar?.collapsed_button !== false && (
+            <Button
+              variant='ghost'
+              size='icon-xs'
+              className='bg-muted'
+              data-layout-action='toggle-sidebar-collapse'
+              aria-label={pick('Toggle sidebar', '切换侧边栏')}
+              aria-pressed={collapsed}
+              title={pick('Toggle sidebar', '切换侧边栏')}
+              onClick={toggleSidebar}
+            >
+              {collapsed ? <Icons.chevronsRight /> : <Icons.chevronsLeft />}
+            </Button>
+          )}
+          {!collapsed && settings.sidebar?.fixed_button !== false && (
+            <Button
+              variant='ghost'
+              size='icon-xs'
+              className='ms-auto bg-muted'
+              aria-label={
+                pinned ? pick('Unpin sidebar', '取消固定侧边栏') : pick('Pin sidebar', '固定侧边栏')
+              }
+              aria-pressed={pinned}
+              onClick={() => {
+                setHovered(pinned);
+                change({ sidebar: { expand_on_hover: !pinned, collapsed: pinned } });
+              }}
+            >
+              {pinned ? <Icons.pin /> : <Icons.unpin />}
+            </Button>
+          )}
+        </SidebarFooter>
+      )}
       <SidebarRail />
     </Sidebar>
   );
@@ -159,23 +217,25 @@ export default function AppSidebar() {
 function NavigationNode({
   node,
   pathname,
-  label
+  expansionPath,
+  label,
+  depth = 0
 }: {
   node: PermissionNavigation;
   pathname: string;
+  expansionPath: string;
   label: (kind: string, key: string) => string;
+  depth?: number;
 }) {
   const title = label('resources', node.resource_key);
-  const Icon = systemItems.find(item => item.path === node.menu_path)?.icon
-    ?? (node.menu_path === '/dashboard/workspace' ? Icons.workspace
-      : node.menu_path === '/audit/login' ? Icons.login
-        : node.menu_path === '/audit/operation' ? Icons.listCheck : Icons.page);
+  const Icon = pageIcons[node.menu_path ?? ''] ?? Icons.page;
   if (node.menu_path) {
-    if (node.menu_path === '/dashboard/overview') return null;
     return (
       <SidebarMenuItem>
         <SidebarMenuButton
           render={<Link href={node.menu_path} aria-label={title} />}
+          className={cn('h-[42px]', depth > 0 && 'ps-8')}
+          tooltip={title}
           isActive={pathname === node.menu_path}
         >
           <Icon />
@@ -184,33 +244,110 @@ function NavigationNode({
       </SidebarMenuItem>
     );
   }
-  const active = (item: PermissionNavigation): boolean =>
-    item.menu_path === pathname || !!item.children?.some(active);
   return (
-    <Collapsible
-      key={`${node.resource_key}-${active(node)}`}
-      defaultOpen={active(node)}
-      render={<SidebarMenuItem />}
-    >
-      <CollapsibleTrigger
-        render={<SidebarMenuButton aria-label={title} className='group/collapsible' />}
+    <NavigationGroup
+      node={node}
+      pathname={pathname}
+      expansionPath={expansionPath}
+      label={label}
+      title={title}
+      depth={depth}
+    />
+  );
+}
+
+function leafPages(children: PermissionNavigation[]): PermissionNavigation[] {
+  return children.flatMap((child) => (child.menu_path ? [child] : leafPages(child.children ?? [])));
+}
+
+function NavigationGroup({
+  node,
+  pathname,
+  expansionPath,
+  label,
+  title,
+  depth
+}: {
+  node: PermissionNavigation;
+  pathname: string;
+  expansionPath: string;
+  title: string;
+  label: (kind: string, key: string) => string;
+  depth: number;
+}) {
+  const { state, isMobile } = useSidebar();
+  const pages = leafPages(node.children ?? []);
+  const isActive = pages.some((item) => item.menu_path === pathname);
+  const [manual, setManual] = React.useState<{ path: string; expanded: boolean }>();
+  const expanded = manual?.path === expansionPath
+    ? manual.expanded
+    : pages.some((item) => item.menu_path === expansionPath);
+  const id = React.useId();
+  const GroupIcon = navigationGroupIcons[node.resource_key] ?? Icons.kanban;
+
+  if (!isMobile && state === 'collapsed') {
+    return (
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<SidebarMenuButton aria-label={title} tooltip={title} isActive={isActive} />}
+          >
+            <GroupIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            side='right'
+            align='start'
+            aria-label={title}
+            className='w-max min-w-40'
+          >
+            {pages.map((item) => {
+              const Icon = pageIcons[item.menu_path ?? ''] ?? Icons.page;
+              const name = label('resources', item.resource_key);
+              return (
+                <DropdownMenuItem
+                  key={item.resource_key}
+                  render={<Link href={item.menu_path ?? '/'} aria-label={name} />}
+                >
+                  <Icon />
+                  {name}
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
+    );
+  }
+
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        aria-label={title}
+        aria-expanded={expanded}
+        aria-controls={id}
+        className={cn('h-[42px]', depth > 0 && 'ps-8')}
+        onClick={() => setManual({ path: expansionPath, expanded: !expanded })}
       >
-        <Icons.kanban />
+        <GroupIcon />
         <span>{title}</span>
-        <Icons.chevronRight className='ml-auto size-4 group-data-panel-open/collapsible:rotate-90' />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <SidebarMenuSub>
+        <Icons.chevronRight
+          className={cn('ms-auto transition-transform', expanded ? '-rotate-90' : 'rotate-90')}
+        />
+      </SidebarMenuButton>
+      <div id={id} hidden={!expanded}>
+        <SidebarMenuSub className='mx-0 translate-x-0 border-s-0 px-0 py-0'>
           {node.children?.map((child) => (
             <NavigationNode
               key={child.resource_key}
               node={child}
               pathname={pathname}
+              expansionPath={expansionPath}
               label={label}
+              depth={depth + 1}
             />
           ))}
         </SidebarMenuSub>
-      </CollapsibleContent>
-    </Collapsible>
+      </div>
+    </SidebarMenuItem>
   );
 }

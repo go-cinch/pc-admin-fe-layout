@@ -152,6 +152,8 @@
     "count": "共 {count} 人"
   },
   "audit": {
+    "loginEvents": "登录事件数",
+    "mfaChallenge": "需要二次验证",
     "menu": "审计",
     "login": "登录日志",
     "operation": "操作日志",
@@ -237,6 +239,8 @@
     "copyTrace": "复制追踪 ID",
     "copied": "已复制",
     "copyError": "复制失败，请选中文本后复制。",
+    "verificationFingerprint": "验证指纹",
+    "verifiedAt": "验证时间",
     "errorInfo": "错误信息",
     "requestFailed": "请求未成功完成。",
     "noTrace": "未记录",
@@ -430,6 +434,9 @@
     "recipientsUnavailable": "收件人信息不可用",
     "feedAll": "全部",
     "feedCenter": "消息中心",
+    "activeFilters": "已选筛选条件",
+    "clearMessageFilter": "清除消息筛选",
+    "messageFilter": "消息：{title}",
     "feedFilters": "筛选消息",
     "feedSelectLoaded": "选择已加载消息",
     "feedUpdates": "消息已更新，点击刷新",

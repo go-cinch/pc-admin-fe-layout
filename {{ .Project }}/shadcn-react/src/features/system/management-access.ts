@@ -8,21 +8,16 @@ export function hasManagementPage(user: UserInfo | null | undefined, resource: R
 /** A page entry grants the initial read, never every control on that page. */
 export function hasManagementControl(user: UserInfo | null | undefined, resource: ResourceKind, control: string) {
   if (!hasManagementPage(user, resource) || !user) return false;
-  const operation = ({ create: 'create', edit: 'update', delete: 'delete', 'delete-selected': 'delete' } as Record<string, string>)[control];
-  if (resource === 'action' && operation && user.permission.permission_scope !== '*' &&
-    !user.permission.permission_scopes?.includes(`action:${operation}`)) return false;
   return user.permission.entries.some((entry) => entry.menu_path === `/system/${resource}` &&
     entry.btns.includes(`admin:btn:system:${resource}:${control}`));
 }
 
-/** Existing member deltas retain the editor's assignment requirement and independent controls. */
+/** Each group-member operation uses its own granted control. */
 export function groupMemberAccess(user: UserInfo | null | undefined) {
-  const canAssign = user?.permission.permission_scope === '*' ||
-    user?.permission.permission_scopes?.includes('user-group:update') === true;
   return {
     view: hasManagementControl(user, 'user-group', 'view-members'),
-    add: canAssign && hasManagementControl(user, 'user-group', 'add-members'),
-    remove: canAssign && hasManagementControl(user, 'user-group', 'remove-members')
+    add: hasManagementControl(user, 'user-group', 'add-members'),
+    remove: hasManagementControl(user, 'user-group', 'remove-members')
   };
 }
 

@@ -5,7 +5,7 @@
   import { computed, onBeforeUnmount, ref, watch } from 'vue'
   import { Alert, Button, Form, FormItemRest, Spin } from '@/components/catalog/element-adapter'
   import { getPermissionCatalog, listActions } from '@/api/permission-catalog'
-  import { $t, refreshI18nCatalog } from '@/locales'
+  import { $t } from '@/locales'
 
   import PermissionResourceEditor from './permission-resource-editor.vue'
   import { actionSelection, normalizeSelection, selectionFingerprint } from './permission-selection'
@@ -28,6 +28,7 @@
   const catalog = ref<PermissionCatalog>()
   const loading = ref(false)
   const failed = ref(false)
+  const forbidden = ref(false)
   const missingCodes = ref<string[]>([])
   const scope = ref('admin')
   const selection = ref<ActionResourceBinding[]>([])
@@ -54,11 +55,9 @@
     const request = ++generation
     loading.value = true
     failed.value = false
+    forbidden.value = false
     try {
-      const [document] = await Promise.all([
-        getPermissionCatalog('scopes,operations,resource_catalog'),
-        refreshI18nCatalog()
-      ])
+      const document = await getPermissionCatalog('scopes,operations,resource_catalog')
       const codes = [...new Set(props.value)]
       const actions = new Map<string, AssignmentAction>()
       // Hydrate the actual definitions in batches; role/user associations omit config.
@@ -97,14 +96,19 @@
       // Existing orphan references are removed only when the user saves the form.
       if (missing.length) emit('update:bindings', selection.value)
       scope.value = selection.value[0]?.resource_key.split(':')[0] ?? document.scopes[0] ?? 'admin'
-    } catch {
-      if (request === generation) failed.value = true
+    } catch (cause: any) {
+      if (request !== generation) return
+      catalog.value = undefined
+      if (cause.response?.status === 403) {
+        forbidden.value = true
+        if (props.bindings !== undefined) emit('update:bindings', undefined)
+      } else failed.value = true
     } finally {
       if (request === generation) loading.value = false
     }
   }
   function update(config: Parameters<typeof actionResourceBindings>[0]) {
-    if (props.disabled || loading.value || failed.value || !catalog.value) return
+    if (props.disabled || loading.value || failed.value || forbidden.value || !catalog.value) return
     selection.value = normalizeSelection(catalog.value.resource_catalog, [
       ...selection.value.filter((binding) => !binding.resource_key.startsWith(`${scope.value}:`)),
       ...actionResourceBindings(config)
@@ -126,8 +130,14 @@
 <template>
   <FormItemRest>
     <div v-bind="$attrs" class="permission-assignment" data-testid="association-action">
+      <ElAlert
+        v-if="forbidden"
+        :title="$t('permission-assignment.catalogForbidden')"
+        type="info"
+        :closable="false"
+      />
       <Alert
-        v-if="failed"
+        v-else-if="failed"
         class="mb-4"
         type="error"
         show-icon
@@ -143,7 +153,7 @@
         show-icon
         :message="$t('permission-assignment.deletedActions', { count: missingCodes.length })"
       />
-      <Spin :spinning="loading" :tip="$t('action-editor.catalogLoading')">
+      <Spin v-if="!forbidden" :spinning="loading" :tip="$t('action-editor.catalogLoading')">
         <PermissionResourceEditor
           v-if="catalog"
           :catalog="catalog"
@@ -162,6 +172,7 @@
 
 <style scoped>
   .permission-assignment {
+    width: 100%;
     min-width: 0;
   }
   .permission-loading {

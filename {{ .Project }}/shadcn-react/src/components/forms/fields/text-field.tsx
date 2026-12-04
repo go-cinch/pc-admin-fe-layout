@@ -26,7 +26,7 @@ export function TextField({
     <Field data-invalid={isInvalid}>
       <FieldLabel htmlFor={field.name}>
         {label}
-        {required && ' *'}
+        {required && <span aria-hidden='true'> *</span>}
       </FieldLabel>
       <div className='relative'>
         <Input

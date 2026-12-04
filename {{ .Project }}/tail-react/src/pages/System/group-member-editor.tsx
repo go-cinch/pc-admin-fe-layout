@@ -5,11 +5,13 @@ import AssociationEditor from "./association-editor";
 import { type AdminRecord, countMembers } from "@/utils/admin/model";
 export default function GroupMemberEditor({
   record,
+  canAdd, canRemove, canView,
   added,
   removed,
   onChange,
 }: {
   record: AdminRecord;
+  canAdd:boolean; canRemove:boolean; canView:boolean;
   added: number[];
   removed: number[];
   onChange: (added: number[], removed: number[]) => void;
@@ -23,25 +25,24 @@ export default function GroupMemberEditor({
           removed: removed.length,
         })}
       </p>
-      <MemberList
+      {canView && <MemberList
         id={record.id}
         count={countMembers(record)}
         removed={removed}
-        onRemove={(member) =>
+        onRemove={canRemove ? (member) =>
           onChange(
             added,
             removed.includes(member.id)
               ? removed.filter((id) => id !== member.id)
               : [...removed, member.id],
-          )
-        }
-      />
-      <AssociationEditor
+          ) : undefined}
+      />}
+      {canAdd && <AssociationEditor
         resource="user"
         excludeGroup={record.id}
         value={added}
         onChange={(ids) => onChange(ids.map(Number), removed)}
-      />
+      />}
       {!!removed.length && (
         <AButton onClick={() => onChange(added, [])}>
           {text("system-editor.undo")}

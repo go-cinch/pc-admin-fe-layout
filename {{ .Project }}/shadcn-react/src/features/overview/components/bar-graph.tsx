@@ -41,7 +41,7 @@ export function BarGraph() {
         <CardDescription>{pick('January – June 2025', '2025 年 1 月至 6 月')}</CardDescription>
       </CardHeader>
       <CardContent>
-        <ChartContainer config={chartConfig}>
+        <ChartContainer config={chartConfig} className='h-[280px] w-full aspect-auto'>
           <BarChart accessibilityLayer data={chartData}>
             <rect
               x='0'

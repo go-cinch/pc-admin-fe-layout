@@ -1,17 +1,31 @@
 <template>
   <ElConfigProvider
     size="default"
-    :locale="locales[language]"
+    :locale="language === 'zh' ? zh : en"
     :z-index="3000"
     :card="{
       shadow: 'never'
     }"
   >
-    <RouterView></RouterView>
+    <main v-if="userStore.restoreUnavailable" class="session-restore" role="alert">
+      <ElResult icon="warning" :title="$t('gate.restoreUnavailable')">
+        <template #extra
+          ><ElButton type="primary" @click="retryRestore">{{
+            $t('mailTemplate.retry')
+          }}</ElButton></template
+        >
+      </ElResult>
+    </main>
+    <RouterView v-else></RouterView>
+    <SensitiveOperation />
   </ElConfigProvider>
 </template>
 
 <script setup lang="ts">
+  import SensitiveOperation from '@/components/business/auth/SensitiveOperation.vue'
+  import { observePreferences } from './store/art-preferences'
+  import { localeTag } from '@/locales/choices'
+  import { useI18n } from 'vue-i18n'
   import { useAuthStore } from './components/catalog/runtime'
   import { usePermissions } from './composables/use-permissions'
   import { router } from './router'
@@ -24,6 +38,10 @@
   import { initializeTheme } from './hooks/core/useTheme'
   import { useSettingStore } from './store/modules/setting'
 
+  function retryRestore() {
+    window.location.reload()
+  }
+  observePreferences()
   const userStore = useUserStore()
   const { hasPage } = usePermissions()
   let refreshingPermissions = false
@@ -31,7 +49,7 @@
     if (
       refreshingPermissions ||
       !userStore.accessToken ||
-      userStore.passwordResetRequired ||
+      router.currentRoute.value.path.startsWith('/auth/') ||
       document.hidden
     )
       return
@@ -39,8 +57,14 @@
     try {
       await useAuthStore().fetchUserInfo({ fresh: true })
       const path = router.currentRoute.value.path
-      if (!hasPage(path) && path !== '/dashboard/overview' && !path.startsWith('/auth/'))
-        await router.replace('/exception/403')
+      if (
+        !hasPage(path) &&
+        path !== '/profile' &&
+        path !== '/forbidden' &&
+        path !== '/403' &&
+        !path.startsWith('/auth/')
+      )
+        await router.replace('/forbidden')
     } catch {
       /* The Auth client owns session failures. */
     } finally {
@@ -56,6 +80,14 @@
     window.removeEventListener('auth-permissions-changed', refreshPermissions)
   })
   const { language } = storeToRefs(userStore)
+  const { locale } = useI18n()
+  watch(
+    locale,
+    (value) => {
+      document.documentElement.lang = localeTag(value)
+    },
+    { immediate: true }
+  )
   const settingStore = useSettingStore()
 
   watch(
@@ -71,11 +103,6 @@
     { immediate: true }
   )
 
-  const locales = {
-    zh: zh,
-    en: en
-  }
-
   onBeforeMount(() => {
     toggleTransition(true)
     initializeTheme()
@@ -87,3 +114,11 @@
     systemUpgrade()
   })
 </script>
+
+<style scoped>
+  .session-restore {
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+  }
+</style>

@@ -3,12 +3,15 @@ import { withSentryConfig } from '@sentry/nextjs';
 
 // Define the base Next.js configuration
 const baseConfig: NextConfig = {
+  devIndicators: false,
   allowedDevOrigins: ['localhost', '127.0.0.1'],
   async rewrites() {
+    const target = process.env.AUTH_PROXY_TARGET || process.env.VITE_GLOB_AUTH_API_URL || 'http://127.0.0.1:8080';
+    if (target.replace(/\/$/, '') === '/api/auth') return [];
     return [
       {
         source: '/api/auth/:path*',
-        destination: `${process.env.AUTH_PROXY_TARGET || process.env.VITE_GLOB_AUTH_API_URL || 'http://127.0.0.1:8081'}/:path*`
+        destination: `${target}/:path*`
       }
     ];
   },

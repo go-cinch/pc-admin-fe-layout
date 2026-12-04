@@ -318,7 +318,10 @@ export function applyResourceEditor(
     }
   }
   const normalized = normalizeCatalog(next)
-  const problem = validate(normalized).find((problem) => !problem.warning)
+  // Existing catalogs may need their route conflicts repaired one node at a time.
+  const problem = validate(normalized).find(
+    (issue) => !issue.warning && (issue.code !== 'duplicateMenuPath' || issue.path[2] === draft.key)
+  )
   if (problem) fail(problem.code, problem.path.join(' / '))
   return normalized
 }

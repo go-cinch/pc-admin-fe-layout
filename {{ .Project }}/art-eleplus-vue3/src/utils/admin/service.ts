@@ -35,15 +35,15 @@ export function associationOptions(resource: 'user' | 'action' | 'role', params:
   return request<AdminPage>(`/${resource}?${queryText({ p: 1, s: 20, ...params, f })}`)
 }
 export const auditProfileFields = {
-  login: 'id,occurred_at,username,status,user_agent,ip,duration_ms',
+  login: 'id,occurred_at,username,status,user_agent,ip,duration_ms,operation,outcome',
   operation:
     'id,occurred_at,username,status,user_agent,ip,duration_ms,module,method,path,operation,resource_id'
 } as const
 export const auditDetailFields = {
   login:
-    'id,occurred_at,kind,username,module,method,path,ip,user_agent,trace_id,error_code,status,duration_ms',
+    'id,occurred_at,kind,user_id,username,module,method,path,ip,user_agent,trace_id,error_code,status,duration_ms,outcome,operation',
   operation:
-    'id,occurred_at,kind,username,module,method,path,ip,user_agent,trace_id,error_code,status,duration_ms,operation,resource_type,resource_id,request_params,response_params'
+    'id,occurred_at,kind,user_id,username,module,method,path,ip,user_agent,trace_id,error_code,status,duration_ms,operation,resource_type,resource_id,request_params,response_params,step_up_fingerprint,step_up_verified_at'
 } as const
 export function getAuditList(kind: 'login' | 'operation', params: AdminQuery) {
   return request<AdminPage<AuditEvent>>(`/audit/${kind}?${queryText(params)}`)

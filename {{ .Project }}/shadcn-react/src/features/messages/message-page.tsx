@@ -3,13 +3,15 @@ import SentSummary from './sent-summary';
 import { messagePermissions } from './permissions';
 import SentWorkspace from './sent-workspace';
 import MessageSearch from './message-search';
+import MessageRecipients from './message-recipients';
 
 import InboxFeed from './inbox-feed';
-import { AdminDrawer, AButton, ASelect, useAdminText } from '@/features/system/components/admin-ui';
+import { AdminDrawer, useAdminText } from '@/features/system/components/admin-ui';
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import PageContainer from '@/components/layout/page-container';
+import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -33,6 +35,7 @@ import { useAuth } from '@/features/auth/auth-context';
 import { useLocale } from '@/features/i18n/locale-context';
 import { StyledSelect } from '@/features/system/components/record-selects';
 import ResultToolbar, { type Density } from '@/features/system/components/result-toolbar';
+import ResultPagination from '@/features/system/components/result-pagination';
 import { cn } from '@/lib/utils';
 import { useMessages } from './use-messages';
 import { useMsgLocale } from './locale';
@@ -60,8 +63,16 @@ function LegacyMessagePage({
   const [sentView, setSentView] = useState('split'),
     [summaryRevision, setSummaryRevision] = useState(0);
   const [visible, setVisible] = useState(['type', 'scope', 'published_at']);
-  const fields = [...new Set(['id', 'title', ...visible, ...(sent ? ['expired_at'] : ['read_at']),
-    ...(sent && sentView === 'split' ? ['summary'] : [])])].join(',');
+  const [selectionVisible, setSelectionVisible] = useState(true);
+  const fields = [
+    ...new Set([
+      'id',
+      'title',
+      ...visible,
+      ...(sent ? ['expired_at'] : ['read_at']),
+      ...(sent && sentView === 'split' ? ['summary'] : [])
+    ])
+  ].join(',');
   const m = useMessages(sent, readable, fields);
   const text = useAdminText();
   const [checkedKeys, setCheckedKeys] = useState<number[]>([]);
@@ -85,179 +96,246 @@ function LegacyMessagePage({
       )}
     >
       {sent && <SentSummary allowed={readable} revision={summaryRevision} />}
-      {readable && (<form
-        noValidate
-        className='flex flex-wrap items-end gap-4 rounded-lg border bg-card p-4'
-        onSubmit={(e) => {
-          e.preventDefault();
-          void m.load();
-        }}
-      >
-        {sent && (
-          <>
-            <MessageSearch value={m.query} onSearch={m.setQuery} />
-            <label className='space-y-2'>
-              <span className='text-sm'>{text('msg.scope')}</span>
-              <ASelect
-                label={text('msg.scope')}
+      {readable && (
+        <form
+          noValidate
+          className='flex flex-wrap items-center gap-4 rounded-lg border bg-card p-4'
+          onSubmit={(e) => {
+            e.preventDefault();
+            void m.load();
+          }}
+        >
+          {sent && <MessageSearch value={m.query} onSearch={m.setQuery} />}
+          {!sent && (
+            <div className='w-60 space-y-2'>
+              <Label>{tr('read')}</Label>
+              <StyledSelect
+                ariaLabel={tr('read')}
+                value={m.status}
+                onChange={m.setStatus}
+                options={['', 'unread', 'read'].map((value) => ({
+                  value,
+                  label: tr(value || 'allStatus')
+                }))}
+              />
+            </div>
+          )}
+          <div className='flex w-full items-center gap-2 sm:w-auto'>
+            <Label htmlFor='message-type' className='shrink-0'>
+              {tr('type')}
+            </Label>
+            <StyledSelect
+              id='message-type'
+              ariaLabel={tr('type')}
+              value={m.type}
+              onChange={m.setType}
+              className='min-w-0 flex-1 sm:w-56'
+              options={['', 'system', 'notice'].map((value) => ({
+                value,
+                label: tr(value || 'allTypes')
+              }))}
+            />
+          </div>
+          {sent && (
+            <div className='flex w-full items-center gap-2 sm:w-auto' data-testid='message-scope'>
+              <Label htmlFor='message-scope' className='shrink-0'>
+                {text('msg.scope')}
+              </Label>
+              <StyledSelect
+                id='message-scope'
+                ariaLabel={text('msg.scope')}
                 value={m.scope}
                 onChange={m.setScope}
+                className='min-w-0 flex-1 sm:w-48'
                 options={['', 'all', 'targeted'].map((value) => ({
                   value,
                   label: text(`msg.${value || 'allScopes'}`)
                 }))}
               />
-            </label>
-          </>
-        )}
-        {!sent && (
-          <div className='w-60 space-y-2'>
-            <Label>{tr('read')}</Label>
-            <StyledSelect
-              ariaLabel={tr('read')}
-              value={m.status}
-              onChange={m.setStatus}
-              options={['', 'unread', 'read'].map((value) => ({
-                value,
-                label: tr(value || 'allStatus')
-              }))}
-            />
+            </div>
+          )}
+          <div className='ms-auto flex items-center gap-2'>
+            {permissions.control(sent, 'reset-query') && (
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => {
+                  m.setType('');
+                  m.setStatus('');
+                  m.setQuery('');
+                  m.setScope('');
+                }}
+              >
+                {pick('Reset', '重置')}
+              </Button>
+            )}
+            {permissions.control(sent, 'query') && (
+              <Button type='submit' aria-busy={m.loading}>
+                {pick('Search', '查询')}
+              </Button>
+            )}
           </div>
-        )}
-        <div className='w-60 space-y-2'>
-          <Label>{tr('type')}</Label>
-          <StyledSelect
-            ariaLabel={tr('type')}
-            value={m.type}
-            onChange={m.setType}
-            options={['', 'system', 'notice'].map((value) => ({
-              value,
-              label: tr(value || 'allTypes')
-            }))}
-          />
-        </div>
-        <Button
-          type='button'
-          variant='outline'
-          onClick={() => {
-            m.setType('');
-            m.setStatus('');
-            m.setQuery('');
-            m.setScope('');
-          }}
-        >
-          {pick('Reset', '重置')}
-        </Button>
-        <Button type='submit'>{pick('Search', '查询')}</Button>
-      </form>)}
+        </form>
+      )}
       <div className='rounded-lg border bg-card p-4'>
-        <div className='mb-4 flex flex-wrap items-center gap-2'>
-          {sent && permissions.send && <Button onClick={m.newMessage}>{tr('send')}</Button>}
-          {!sent && permissions.control(false, 'read-all') && (
-            <Button disabled={m.busy || m.loading} onClick={() => void m.readAll()}>
-              {tr('readAll')}
-            </Button>
-          )}
-          {readable && checkedVisible.length > 0 && (
-            <>
-              {permissions.control(sent, 'delete-selected') && (
+        {sent && (
+          <div className='mb-4 flex justify-end' data-testid='message-result-caption'>
+            <div
+              className='inline-flex gap-1 rounded-lg bg-muted p-1'
+              role='group'
+              aria-label={pick('Result view', '结果视图')}
+            >
+              {(['split', 'table'] as const).map((view) => (
                 <Button
-                  data-testid='message-bulk-delete'
-                  variant='destructive'
-                  disabled={m.busy || m.loading}
-                  onClick={() => m.requestBulk(checkedVisible, 'deleteSelected')}
+                  key={view}
+                  size='sm'
+                  variant={sentView === view ? 'outline' : 'ghost'}
+                  aria-pressed={sentView === view}
+                  data-testid={`message-view-${view}`}
+                  onClick={() => setSentView(view)}
                 >
-                  {tr('deleteSelected')}
+                  {view === 'split' ? <Icons.panelLeft /> : <Icons.table />}
+                  {text(view === 'split' ? 'msg.splitView' : 'msg.tableView')}
                 </Button>
-              )}
-              {!sent && permissions.control(false, 'mark-selected-read') && (
-                <Button
-                  data-testid='message-bulk-read'
-                  variant='outline'
-                  disabled={m.busy || m.loading}
-                  onClick={() => m.requestBulk(checkedVisible, 'readSelected')}
-                >
-                  {tr('markRead')}
-                </Button>
-              )}
-            </>
-          )}
-          <div className='ms-auto flex gap-2'>
-            {['split', 'table'].map((view) => (
-              <AButton key={view} active={sentView === view} onClick={() => setSentView(view)}>
-                {text(view === 'split' ? 'msg.splitView' : 'msg.tableView')}
-              </AButton>
-            ))}
+              ))}
+            </div>
           </div>
-          <span className='text-sm text-muted-foreground'>
-            {pick(`${m.total} records`, `共 ${m.total} 条记录`)}
-          </span>
-          <ResultToolbar
-            loading={m.loading}
-            refresh={() => {
-              setSummaryRevision((value) => value + 1);
-              void m.load();
-            }}
-            density={density}
-            setDensity={setDensity}
-            fullscreen={embedded || fullscreen}
-            toggleFullscreen={() => (embedded ? closeHistory() : setFullscreen((v) => !v))}
-            bordered={bordered}
-            setBordered={setBordered}
-            striped={striped}
-            setStriped={setStriped}
-            sticky={sticky}
-            setSticky={setSticky}
-          >
-            {['type', 'scope', 'published_at'].map((key) => (
-              <label className='flex items-center gap-2' key={key}>
+        )}
+        <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
+          <div className='flex flex-wrap items-center gap-2'>
+            {sent && permissions.send && (
+              <Button onClick={m.newMessage}>
+                <Icons.add />
+                {tr('send')}
+              </Button>
+            )}
+            {!sent && permissions.control(false, 'read-all') && (
+              <Button disabled={m.busy || m.loading} onClick={() => void m.readAll()}>
+                {tr('readAll')}
+              </Button>
+            )}
+            {readable && selectionVisible && checkedVisible.length > 0 && (
+              <>
+                {permissions.control(sent, 'delete-selected') && (
+                  <Button
+                    data-testid='message-bulk-delete'
+                    variant='destructive'
+                    disabled={m.busy || m.loading}
+                    onClick={() => m.requestBulk(checkedVisible, 'deleteSelected')}
+                  >
+                    {tr('deleteSelected')}
+                  </Button>
+                )}
+                {!sent && permissions.control(false, 'mark-selected-read') && (
+                  <Button
+                    data-testid='message-bulk-read'
+                    variant='outline'
+                    disabled={m.busy || m.loading}
+                    onClick={() => m.requestBulk(checkedVisible, 'readSelected')}
+                  >
+                    {tr('markRead')}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+          <div className='ms-auto flex flex-wrap items-center gap-2'>
+            <ResultToolbar
+              loading={m.loading}
+              canRefresh={permissions.control(sent, 'refresh')}
+              refresh={() => {
+                setSummaryRevision((value) => value + 1);
+                void m.load();
+              }}
+              density={density}
+              setDensity={setDensity}
+              fullscreen={embedded || fullscreen}
+              toggleFullscreen={() => (embedded ? closeHistory() : setFullscreen((v) => !v))}
+              bordered={bordered}
+              setBordered={setBordered}
+              striped={striped}
+              setStriped={setStriped}
+              sticky={sticky}
+              setSticky={setSticky}
+            >
+              <label className='flex items-center gap-2'>
                 <Checkbox
-                  checked={visible.includes(key)}
-                  onCheckedChange={(v) =>
-                    setVisible((all) => (v ? [...all, key] : all.filter((k) => k !== key)))
-                  }
+                  checked={selectionVisible}
+                  onCheckedChange={(checked) => {
+                    setSelectionVisible(checked);
+                    if (!checked) setCheckedKeys([]);
+                  }}
                 />
-                {tr(key === 'published_at' ? 'published' : key)}
+                {pick('Selection', '选择列')}
               </label>
-            ))}
-          </ResultToolbar>
+              {['type', 'scope', 'published_at'].map((key) => (
+                <label className='flex items-center gap-2' key={key}>
+                  <Checkbox
+                    checked={visible.includes(key)}
+                    onCheckedChange={(v) =>
+                      setVisible((all) => (v ? [...all, key] : all.filter((k) => k !== key)))
+                    }
+                  />
+                  {tr(key === 'published_at' ? 'published' : key)}
+                </label>
+              ))}
+            </ResultToolbar>
+          </div>
         </div>
 
         {!readable ? (
-          <p>{tr('noPermission')}</p>
+          <p role='status' className='rounded-lg border bg-muted/40 p-3 text-sm'>
+            {tr('noPermission')}
+          </p>
         ) : m.error ? (
-          <div role='alert'>
-            {m.error}
-            <Button variant='outline' onClick={() => void m.load()}>
+          <div role='status' className='mb-4 flex min-h-16 items-center justify-center'>
+            <Button
+              variant='outline'
+              onClick={() => {
+                setSummaryRevision((value) => value + 1);
+                void m.load();
+              }}
+            >
               {tr('retry')}
             </Button>
           </div>
         ) : sentView === 'split' ? (
           <SentWorkspace
             rows={m.rows}
+            listLoadedAt={m.now}
             loading={m.loading}
+            busy={m.busy}
             checked={checkedVisible}
             onCheck={setCheckedKeys}
-            onView={(row) => void m.openDetail(row)}
+            onView={
+              permissions.control(sent, 'view-detail') ? (row) => void m.openDetail(row) : undefined
+            }
             onDelete={deletable ? m.remove : undefined}
             visible={visible}
             density={density}
+            total={m.total}
+            bordered={bordered}
+            striped={striped}
+            sticky={sticky}
+            selectionVisible={selectionVisible}
           />
         ) : (
           <Table aria-busy={m.loading} className={cn(bordered && '[&_td]:border [&_th]:border')}>
             <TableHeader className={cn(sticky && 'sticky top-0 bg-muted')}>
               <TableRow>
-                <TableHead>
-                  <Checkbox
-                    aria-label={tr('selectAll')}
-                    checked={allChecked}
-                    indeterminate={partial}
-                    disabled={m.loading || !m.rows.length}
-                    onCheckedChange={(value) =>
-                      setCheckedKeys(value ? m.rows.map((row) => row.id) : [])
-                    }
-                  />
-                </TableHead>
+                {selectionVisible && (
+                  <TableHead>
+                    <Checkbox
+                      aria-label={tr('selectAll')}
+                      checked={allChecked}
+                      indeterminate={partial}
+                      disabled={m.loading || !m.rows.length}
+                      onCheckedChange={(value) =>
+                        setCheckedKeys(value ? m.rows.map((row) => row.id) : [])
+                      }
+                    />
+                  </TableHead>
+                )}
                 {['title', ...visible, ...(!sent ? ['read_at'] : []), 'actions'].map((key) => (
                   <TableHead key={key}>
                     {tr(key === 'published_at' ? 'published' : key === 'read_at' ? 'read' : key)}
@@ -268,18 +346,20 @@ function LegacyMessagePage({
             <TableBody>
               {m.rows.map((row, index) => (
                 <TableRow key={row.id} className={cn(striped && index % 2 === 1 && 'bg-muted/50')}>
-                  <TableCell>
-                    <Checkbox
-                      aria-label={`${tr('select')} ${row.title}`}
-                      checked={checkedVisible.includes(row.id)}
-                      disabled={m.loading}
-                      onCheckedChange={(value) =>
-                        setCheckedKeys((all) =>
-                          value ? [...all, row.id] : all.filter((id) => id !== row.id)
-                        )
-                      }
-                    />
-                  </TableCell>
+                  {selectionVisible && (
+                    <TableCell>
+                      <Checkbox
+                        aria-label={`${tr('select')} ${row.title}`}
+                        checked={checkedVisible.includes(row.id)}
+                        disabled={m.loading}
+                        onCheckedChange={(value) =>
+                          setCheckedKeys((all) =>
+                            value ? [...all, row.id] : all.filter((id) => id !== row.id)
+                          )
+                        }
+                      />
+                    </TableCell>
+                  )}
                   <TableCell
                     className={cn(
                       'max-w-80 break-words',
@@ -324,13 +404,18 @@ function LegacyMessagePage({
                   )}
                   <TableCell>
                     <div className='flex flex-wrap gap-2'>
-                      <Button size='sm' variant='ghost' onClick={() => void m.openDetail(row)}>
+                      <Button
+                        size='sm'
+                        variant='link'
+                        disabled={!permissions.control(sent, 'view-detail')}
+                        onClick={() => void m.openDetail(row)}
+                      >
                         {tr('view')}
                       </Button>
                       {!sent && !row.read_at && permissions.control(false, 'mark-read') && (
                         <Button
                           size='sm'
-                          variant='ghost'
+                          variant='link'
                           disabled={m.busy}
                           onClick={() => void m.mark(row)}
                         >
@@ -340,7 +425,7 @@ function LegacyMessagePage({
                       {deletable && (
                         <Button
                           size='sm'
-                          variant='ghost'
+                          variant='link'
                           className='text-destructive'
                           onClick={() => m.remove(row)}
                         >
@@ -353,7 +438,10 @@ function LegacyMessagePage({
               ))}
               {!m.rows.length && (
                 <TableRow>
-                  <TableCell colSpan={visible.length + 4} className='py-10 text-center'>
+                  <TableCell
+                    colSpan={visible.length + 2 + Number(!sent) + Number(selectionVisible)}
+                    className='py-10 text-center'
+                  >
                     {m.loading ? pick('Loading…', '加载中…') : tr('empty')}
                   </TableCell>
                 </TableRow>
@@ -362,37 +450,18 @@ function LegacyMessagePage({
           </Table>
         )}
         {readable && (
-          <div className='mt-4 flex items-center justify-end gap-3'>
-            <StyledSelect
-              className='w-24'
-              ariaLabel={pick('Page size', '每页数量')}
-              value={String(m.size)}
-              onChange={(v) => {
-                m.setSize(Number(v));
+          <div className='mt-4'>
+            <ResultPagination
+              page={m.page}
+              size={m.size}
+              total={m.total}
+              disabled={m.loading}
+              onPage={m.setPage}
+              onSize={(value) => {
+                m.setSize(value);
                 m.setPage(1);
               }}
-              options={[10, 20, 50, 100].map((value) => ({
-                value: String(value),
-                label: String(value)
-              }))}
             />
-            <Button
-              variant='outline'
-              disabled={m.page === 1 || m.loading}
-              onClick={() => m.setPage(m.page - 1)}
-            >
-              {pick('Previous', '上一页')}
-            </Button>
-            <span>
-              {m.page} / {Math.max(1, Math.ceil(m.total / m.size))}
-            </span>
-            <Button
-              variant='outline'
-              disabled={m.page * m.size >= m.total || m.loading}
-              onClick={() => m.setPage(m.page + 1)}
-            >
-              {pick('Next', '下一页')}
-            </Button>
           </div>
         )}
       </div>
@@ -420,56 +489,51 @@ function LegacyMessagePage({
       ) : (
         <PageContainer pageTitle={tr(sent ? 'manage' : 'inbox')}>{body}</PageContainer>
       )}
-      <Dialog
+      <AdminDrawer
         open={m.detail}
-        onOpenChange={(v) => {
-          if (!v) m.closeDetail();
-        }}
+        title={tr('detail')}
+        recordContext={{ entity: tr('manage'), mode: 'detail', width: 600, id: m.selected?.id }}
+        onClose={m.closeDetail}
+        footer={
+          <Button variant='outline' onClick={m.closeDetail}>
+            {pick('Back to list', '返回列表')}
+          </Button>
+        }
       >
-        <DialogContent className='max-h-[90vh] overflow-auto sm:max-w-xl'>
-          <DialogHeader>
-            <DialogTitle>{tr('detail')}</DialogTitle>
-          </DialogHeader>
-          {m.detailLoading ? (
-            <p>{pick('Loading…', '加载中…')}</p>
-          ) : (
-            m.selected && (
-              <>
-                <h2 className='break-words text-xl'>{m.selected.title}</h2>
-                <p>{formatDateTime(m.selected.published_at, zone)}</p>
-                <p className='max-h-96 overflow-auto whitespace-pre-wrap break-words'>
-                  {m.selected.content}
-                </p>
-                <p>
-                  {tr('expiry')}:{' '}
-                  {m.selected.expired_at
-                    ? formatDateTime(m.selected.expired_at, zone)
-                    : tr('noExpiry')}
-                </p>
-                {sent && m.selected.scope === 'targeted' && (
-                  <section className='mt-5 rounded-lg border p-4'>
-                    <h3>
-                      {text('msg.recipients')} ·{' '}
-                      {text('msg.recipientCount', { count: m.selected.recipients?.length ?? m.selected.recipient_ids?.length ?? 0 })}
-                    </h3>
-                    <div className='mt-3 flex flex-wrap gap-2'>
-                      {m.selected.recipients?.length ? (
-                        m.selected.recipients.map((recipient) => (
-                          <span key={recipient.id} className='rounded border px-2 py-1 text-xs'>
-                            {recipient.username} · {recipient.code}
-                          </span>
-                        ))
-                      ) : (
-                        <p>{text('msg.recipientsUnavailable')}</p>
-                      )}
-                    </div>
-                  </section>
-                )}
-              </>
-            )
-          )}
-        </DialogContent>
-      </Dialog>
+        {m.detailLoading ? (
+          <p>{pick('Loading…', '加载中…')}</p>
+        ) : (
+          m.selected && (
+            <>
+              <h2 className='break-words text-xl'>{m.selected.title}</h2>
+              <span className='text-xs text-muted-foreground'>#{m.selected.id}</span>
+              <p>{formatDateTime(m.selected.published_at, zone)}</p>
+              <p className='max-h-96 overflow-auto whitespace-pre-wrap break-words'>
+                {m.selected.content}
+              </p>
+              <p>
+                {tr('expiry')}:{' '}
+                {m.selected.expired_at
+                  ? formatDateTime(m.selected.expired_at, zone)
+                  : tr('noExpiry')}
+              </p>
+              {sent && m.selected.scope === 'targeted' && (
+                <section className='mt-5 rounded-lg border p-4'>
+                  <h3>
+                    {text('msg.recipients')} ·{' '}
+                    {text('msg.recipientCount', {
+                      count: m.selected.recipients?.length ?? m.selected.recipient_ids?.length ?? 0
+                    })}
+                  </h3>
+                  <div className='mt-3'>
+                    <MessageRecipients recipients={m.selected.recipients} />
+                  </div>
+                </section>
+              )}
+            </>
+          )
+        )}
+      </AdminDrawer>
       <Dialog
         open={!!m.confirmation}
         onOpenChange={(v) => {
@@ -513,10 +577,11 @@ function LegacyMessagePage({
       {m.compose && permissions.send && (
         <ComposeMessage
           close={() => m.setCompose(false)}
-          saved={() => {
+          saved={(record) => {
             m.setCompose(false);
             if (m.page !== 1) m.setPage(1);
             else void m.load();
+            if (permissions.control(true, 'view-detail')) void m.openDetail(record);
           }}
         />
       )}
@@ -526,6 +591,7 @@ function LegacyMessagePage({
 
 export default function MessagePage(props: {
   sent?: boolean;
+  target?: { id: number; title: string };
   embedded?: boolean;
   onClose?: () => void;
 }) {
@@ -534,8 +600,14 @@ export default function MessagePage(props: {
   const close = () => (props.onClose ? props.onClose() : router.replace('/dashboard/overview'));
   if (props.sent) return <LegacyMessagePage {...props} />;
   return (
-    <AdminDrawer bare open title={text('msg.history')} onClose={close}>
-      <InboxFeed onClose={close} />
+    <AdminDrawer
+      bare
+      open
+      title={text('msg.history')}
+      onClose={close}
+      recordContext={{ entity: text('msg.feedCenter'), mode: 'detail', width: 600 }}
+    >
+      <InboxFeed initialTarget={props.target} onClose={close} />
     </AdminDrawer>
   );
 }

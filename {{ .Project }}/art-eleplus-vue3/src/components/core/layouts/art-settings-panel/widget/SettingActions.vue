@@ -1,18 +1,26 @@
 <!-- 设置操作按钮 -->
 <template>
-  <div
-    class="mt-10 flex gap-8 border-t border-[var(--default-border)] bg-[var(--art-bg-color)] pt-5"
-  >
-    <ElButton type="primary" class="flex-1 !h-8" @click="handleCopyConfig">
+  <div class="flex gap-2">
+    <ElButton class="flex-1 !h-8" @click="handleCopyConfig">
+      <ArtSvgIcon icon="lucide:copy" class="mr-1.5" />
       {{ $t('setting.actions.copyConfig') }}
     </ElButton>
-    <ElButton type="danger" plain class="flex-1 !h-8" @click="handleResetConfig">
-      {{ $t('setting.actions.resetConfig') }}
+    <ElButton
+      v-if="useUserStore().isLogin"
+      text
+      class="!ml-0 flex-1 !h-8"
+      data-testid="clear-cache-logout"
+      @click="clearAndLogout"
+    >
+      {{ $t('gate.clearLogout') }}
     </ElButton>
   </div>
 </template>
 
 <script setup lang="ts">
+  import { resetDesktopPreferences } from '@/store/art-preferences'
+  import { useWorktabStore } from '@/store/modules/worktab'
+  import { useUserStore } from '@/store/modules/user'
   import { nextTick } from 'vue'
   import { useSettingStore } from '@/store/modules/setting'
   import { SETTING_DEFAULT_CONFIG } from '@/config/setting'
@@ -163,8 +171,18 @@
   /**
    * 重置配置为默认值
    */
+  async function clearAndLogout() {
+    useWorktabStore().clearAll()
+    useUserStore().setSearchHistory([])
+    await useUserStore().logOut()
+  }
   const handleResetConfig = async () => {
     try {
+      if (useUserStore().isLogin) {
+        await resetDesktopPreferences()
+        ElMessage.success(t('setting.actions.resetConfig'))
+        return
+      }
       const config = SETTING_DEFAULT_CONFIG
 
       // 菜单相关
@@ -232,4 +250,5 @@
       ElMessage.error(t('setting.actions.resetFailed'))
     }
   }
+  defineExpose({ reset: handleResetConfig })
 </script>

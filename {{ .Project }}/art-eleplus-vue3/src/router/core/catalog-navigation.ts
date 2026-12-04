@@ -99,8 +99,8 @@ export function buildCatalogNavigation(
     })
   const result = build(Array.isArray(permission?.navigation) ? permission.navigation : [])
   for (const [path, page] of pages) {
-    if (!used.has(path) && (allowedPaths.has(path) || path === '/dashboard/overview')) {
-      result.push({ ...page, meta: { ...page.meta, isHide: path !== '/dashboard/overview' } })
+    if (!used.has(path) && (allowedPaths.has(path) || path === '/profile')) {
+      result.push({ ...page, meta: { ...page.meta, isHide: true } })
     }
   }
   return relativeRouteTree(result)

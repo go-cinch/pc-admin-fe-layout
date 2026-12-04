@@ -7,6 +7,8 @@
     "pnpm": ">=8.8.0"
   },
   "scripts": {
+    "test": "node --import tsx --test scripts/*.test.ts",
+    "typecheck": "vue-tsc --noEmit",
     "dev": "vite --open",
     "build": "vite build && vue-tsc --noEmit",
     "serve": "vite preview",

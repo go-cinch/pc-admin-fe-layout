@@ -1,11 +1,17 @@
 <template>
-  <div v-if="copyrightEnabled" class="copyright-text">
+  <div v-if="copyrightEnabled" class="copyright-text" data-layout-region="footer">
     Copyright © {{ copyrightDate }}
-    <a :href="copyrightCompanyLink" target="_blank" rel="noreferrer">{{ copyrightCompany }}</a>
+    <a
+      v-if="footerLink(copyrightCompanyLink)"
+      :href="footerLink(copyrightCompanyLink)"
+      target="_blank"
+      rel="noreferrer"
+      >{{ copyrightCompany }}</a
+    ><span v-else>{{ copyrightCompany }}</span>
     <template v-if="copyrightIcp">
       ·
       <a
-        :href="copyrightIcpLink || undefined"
+        :href="footerLink(copyrightIcpLink)"
         :target="copyrightIcpLink ? '_blank' : undefined"
         rel="noreferrer"
         >{{ copyrightIcp }}</a
@@ -15,6 +21,7 @@
 </template>
 
 <script setup lang="ts">
+  import { footerLink } from '@/utils/art-preferences'
   import { storeToRefs } from 'pinia'
   import { useSettingStore } from '@/store/modules/setting'
 

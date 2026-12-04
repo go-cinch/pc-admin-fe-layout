@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
+import { Icons } from '@/components/icons';
+import { useAuth } from '@/features/auth/auth-context';
 import { useLocale } from '@/features/i18n/locale-context';
 import { StyledSelect } from '@/features/system/components/record-selects';
 import { useCatalogLabels } from './catalog-context';
@@ -23,14 +25,23 @@ export default function ActionEditor({
   values,
   recordId,
   onChange,
-  onValidity
+  onValidity,
+  issue,
+  editExisting
 }: {
   values: Record<string, unknown>;
   recordId?: number;
+  issue?: string;
   onChange: (values: Record<string, unknown>) => void;
   onValidity: (value: string) => void;
+  editExisting?: (id: number) => void;
 }) {
   const { pick } = useLocale();
+  const auth = useAuth();
+  const canCreateGroup = auth.user?.permission.entries.some(
+    (e) =>
+      e.menu_path === '/system/action' && e.btns.includes('admin:btn:system:action:create-group')
+  );
   const { catalog: translations, label } = useCatalogLabels();
   const [catalog, setCatalog] = useState<PermissionCatalog>();
   const [failed, setFailed] = useState(false);
@@ -66,22 +77,26 @@ export default function ActionEditor({
       return actionResourceBindings(config);
     }
   }, [catalog, config, scope]);
+  const existing = catalog?.defined_actions?.find(
+    (entry) => entry.word === word && entry.id !== recordId
+  );
   const problem = failed
     ? pick('Unable to load catalog', '无法加载权限目录')
     : !catalog
       ? pick('Loading catalog', '正在加载权限目录')
       : !actionWordPattern.test(word) || word.length > 128
         ? pick('Enter a valid scoped permission identifier', '请输入有效的作用域权限标识')
-        : catalog.defined_actions?.some((entry) => entry.word === word && entry.id !== recordId)
-          ? pick('This permission already exists', '该权限已存在')
+        : existing
+          ? pick('Permission identifier already exists', '权限标识已存在')
           : word.split(':')[0] !== scope
             ? pick('Identifier and scope must match', '标识必须与作用域一致')
             : !config
               ? pick('Choose resources and operations', '请选择资源和操作')
               : '';
   useEffect(() => onValidity(problem), [problem, onValidity]);
-  const groupKeys = (translations ? groupWords(translations) : [])
-    .filter((key) => key.startsWith(`${scope}:`));
+  const groupKeys = (translations ? groupWords(translations) : []).filter((key) =>
+    key.startsWith(`${scope}:`)
+  );
   return (
     <div className='space-y-5' data-testid='action-editor'>
       <GroupDialog
@@ -99,24 +114,46 @@ export default function ActionEditor({
         </div>
       )}
       <div className='space-y-2'>
-        <div className='flex items-center justify-between'>
-          <Label>{pick('Business group', '业务分组')}</Label>
-          <Button type='button' variant='outline' size='sm' onClick={() => setGroupDialog(true)}>
-            {pick('Create group', '新建分组')}
-          </Button>
+        <Label htmlFor='action-business-group'>{pick('Business group', '业务分组')}</Label>
+        <div className='flex items-center gap-2'>
+          <StyledSelect
+            id='action-business-group'
+            ariaLabel={pick('Business group', '业务分组')}
+            value={String(values.group ?? '')}
+            className='min-w-0 flex-1'
+            onChange={(group) => onChange({ group })}
+            disabled={!catalog || failed}
+            options={[
+              { value: '', label: pick('Select group', '选择分组') },
+              ...groupKeys.map((key) => ({
+                value: key,
+                label: label('groups', key) === key ? key : label('groups', key) + ' (' + key + ')'
+              }))
+            ]}
+          />
+          {canCreateGroup && (
+            <Button
+              type='button'
+              variant='outline'
+              aria-label={pick('Create business group', '新增业务分组')}
+              disabled={!catalog || failed}
+              onClick={() => setGroupDialog(true)}
+            >
+              <Icons.add />
+              {pick('Create', '新建')}
+            </Button>
+          )}
         </div>
-        <StyledSelect
-          value={String(values.group ?? '')}
-          onChange={(group) => onChange({ group })}
-          options={[
-            { value: '', label: pick('Select group', '选择分组') },
-            ...groupKeys.map((key) => ({ value: key, label: label('groups', key) }))
-          ]}
-        />
+        {issue && !values.group && (
+          <p role='alert' className='mt-1 text-xs text-destructive'>
+            {pick('Select a business group', '请选择业务分组')}
+          </p>
+        )}
       </div>
       <div className='space-y-2'>
         <Label htmlFor='action-identifier'>{pick('Identifier', '标识')}</Label>
         <Input
+          disabled={!catalog || failed}
           id='action-identifier'
           data-testid='action-word-input'
           value={word}
@@ -126,10 +163,20 @@ export default function ActionEditor({
             onChange({ word: event.target.value });
           }}
         />
-        {word && problem && (
+        {(word || issue) && (problem || issue) && values.group ? (
           <p role='alert' className='text-xs text-destructive'>
-            {problem}
+            {problem || issue}
           </p>
+        ) : null}
+        {existing && editExisting && (
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            onClick={() => editExisting(existing.id)}
+          >
+            {pick('Edit existing', '编辑现有权限')}
+          </Button>
         )}
       </div>
       <div className='grid gap-4 sm:grid-cols-2'>
@@ -153,48 +200,43 @@ export default function ActionEditor({
         ))}
       </div>
       {catalog && (
-        <>
-          <StyledSelect
-            ariaLabel={pick('Scope', '作用域')}
-            value={scope}
-            onChange={(value) => {
-              setScope(value);
-              onChange({
-                scope: value,
-                group: '',
-                ...(automatic ? { word: '' } : {}),
-                config: { bindings: [], ui: [], endpoints: [] }
-              });
-            }}
-            options={catalog.scopes.map((value) => ({ value, label: label('scopes', value) }))}
-          />
-          <ResourceEditor
-            key={scope}
-            catalog={{ ...catalog, scopes: [scope] }}
-            selection={selection}
-            defaultMode={config?.builtin === 'default'}
-            onChange={(bindings) => {
-              const first = bindings[0];
-              const generated =
-                config?.builtin === 'default'
-                  ? resolveResourceSelectionConfig(
-                      catalog.resource_catalog,
-                      scope,
-                      bindings.map((binding) => binding.resource_key),
-                      bindings.flatMap((binding) => binding.feature_keys ?? [])
-                    )
-                  : resolveResourceBindings(catalog.resource_catalog, scope, bindings);
-              onChange({
-                config: generated,
-                ...(automatic && first
-                  ? {
-                      word: `${scope}:${first.operation === '*' ? 'all' : first.operation}:${first.resource_key.split(':').slice(1).join(':')}`
-                    }
-                  : {})
-              });
-            }}
-          />
-        </>
+        <ResourceEditor
+          key={scope}
+          catalog={catalog}
+          scope={scope}
+          onScopeChange={(value) => {
+            if (value === scope) return;
+            setScope(value);
+            onChange({
+              scope: value,
+              group: '',
+              ...(automatic ? { word: '' } : {}),
+              config: { bindings: [], ui: [], endpoints: [] }
+            });
+          }}
+          selection={selection}
+          defaultMode={config?.builtin === 'default'}
+          onChange={(bindings) => {
+            const first = bindings[0];
+            const generated =
+              config?.builtin === 'default'
+                ? resolveResourceSelectionConfig(
+                    catalog.resource_catalog,
+                    scope,
+                    bindings.map((binding) => binding.resource_key),
+                    bindings.flatMap((binding) => binding.feature_keys ?? [])
+                  )
+                : resolveResourceBindings(catalog.resource_catalog, scope, bindings);
+            onChange({
+              config: generated,
+              ...(automatic && first
+                ? {
+                    word: `${scope}:${first.operation === '*' ? 'all' : first.operation}:${first.resource_key.split(':').slice(1).join(':')}`
+                  }
+                : {})
+            });
+          }}
+        />
       )}
     </div>
   );

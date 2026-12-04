@@ -83,8 +83,8 @@ export function useAudit(
     [global, scope, sort],
   );
   useEffect(() => {
-    let active = true;
     if (!allowed) return;
+    const controller = new AbortController();
     setOverviewLoading(true);
     setOverviewError(false);
     setOverview(undefined);
@@ -94,32 +94,30 @@ export function useAudit(
         kind === "login"
           ? "metrics,trend,heatmap,accounts,sources"
           : "metrics,trend,modules",
-    })
+    }, controller.signal)
       .then((data) => {
-        if (active) {
+        if (!controller.signal.aborted) {
           setOverview(data);
           setOverviewKey(JSON.stringify({ kind, identity, global }));
         }
       })
       .catch(() => {
-        if (active) setOverviewError(true);
+        if (!controller.signal.aborted) setOverviewError(true);
       })
       .finally(() => {
-        if (active) setOverviewLoading(false);
+        if (!controller.signal.aborted) setOverviewLoading(false);
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [kind, allowed, global, revision, identity]);
   useEffect(() => {
-    let active = true;
     if (!allowed) return;
+    const controller = new AbortController();
     setLoading(true);
     setError(false);
     snapshot.current = undefined;
-    getAuditList(kind, { ...criteria, p: page, s: size, f: listFields })
+    getAuditList(kind, { ...criteria, p: page, s: size, f: listFields }, controller.signal)
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setRows(data.items);
         setTotal(data.t);
         snapshot.current = criteria;
@@ -132,7 +130,7 @@ export function useAudit(
           );
       })
       .catch(() => {
-        if (active) {
+        if (!controller.signal.aborted) {
           setError(true);
           setRows([]);
           setTotal(0);
@@ -140,13 +138,23 @@ export function useAudit(
         }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => {
-      active = false;
+      controller.abort();
       snapshot.current = undefined;
     };
-  }, [kind, allowed, criteria, page, size, revision, identity, query, listFields]);
+  }, [
+    kind,
+    allowed,
+    criteria,
+    page,
+    size,
+    revision,
+    identity,
+    query,
+    listFields,
+  ]);
   useEffect(() => {
     let active = true;
     setInsight(undefined);
@@ -281,6 +289,7 @@ export function useAudit(
   }
   function searchSoon() {
     clearTimeout(searchTimer.current);
+    if (draft.trim() === query) return;
     searchTimer.current = setTimeout(() => search(), 300);
   }
   function clearScope() {
@@ -319,12 +328,14 @@ export function useAudit(
     setSelectedID(undefined);
   }
   function related(
-    field: "username" | "ip" | "path",
+    field: "username" | "ip" | "path" | "user_id",
     value: string,
     toggle = true,
   ) {
     setExact((old) => {
       const next = { ...old };
+      if (field === "user_id") delete next.username;
+      if (field === "username") delete next.user_id;
       if (toggle && next[field] === value) delete next[field];
       else next[field] = value;
       return next;
@@ -352,7 +363,10 @@ export function useAudit(
     return exportAudit(kind, snapshot.current);
   }
   const heatCells = useMemo(() => {
-    if (heatLevel !== "hour" || !day) return overviewLoading || (!overview && !overviewError) ? heatmapLayout(Number(global.from), Number(global.to), timezone) : overview?.heatmap ?? [];
+    if (heatLevel !== "hour" || !day)
+      return overviewLoading || (!overview && !overviewError)
+        ? heatmapLayout(Number(global.from), Number(global.to), timezone)
+        : (overview?.heatmap ?? []);
     return Array.from({ length: 24 }, (_, hour) => {
       const matches =
         dayHeat?.heatmap?.filter((cell) => cell.hour === hour) ?? [];
@@ -365,7 +379,17 @@ export function useAudit(
         failed: matches.reduce((sum, cell) => sum + cell.failed, 0),
       };
     });
-  }, [overview, heatLevel, day, dayHeat, overviewLoading, overviewError, global.from, global.to, timezone]);
+  }, [
+    overview,
+    heatLevel,
+    day,
+    dayHeat,
+    overviewLoading,
+    overviewError,
+    global.from,
+    global.to,
+    timezone,
+  ]);
   return {
     days,
     setDays,

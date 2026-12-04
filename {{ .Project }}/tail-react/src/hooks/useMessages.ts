@@ -6,21 +6,16 @@ import { useDefaultPageSize } from "@/utils/admin/page-size";
 import { messageAttention, visitMessages } from "@/utils/message-attention";
 import { useAuth } from "@/context/AuthContext";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { msgApi, msgChanged, type Msg, type MsgInput } from "@/api/msg";
-const emptyDraft = (): MsgInput => ({
-  title: "",
-  content: "",
-  type: "notice",
-  scope: "all",
-  recipient_ids: [],
-  expired_at: null,
-});
+import { ApiError } from "@/api/client";
+import { msgApi, msgChanged, type Msg } from "@/api/msg";
+import {emptyMessageDraft as emptyDraft,messagePayload,type MessageDraft} from "@/utils/messageDraft";
 export function useMessages(
   sent: boolean,
   readable: boolean,
   tr: (key: string) => string,
   parseExpiry: (value: string) => number,
   listFields = messagePreviewFields,
+  previewSize?: number,
 ) {
   const now = useAdminNow();
   const defaultSize = useDefaultPageSize();
@@ -39,11 +34,11 @@ export function useMessages(
   const [rows, setRows] = useState<Msg[]>([]),
     [total, setTotal] = useState(0),
     [page, setPage] = useState(1),
-    [size, setSize] = useState(defaultSize);
+    [size, setSize] = useState(previewSize ?? defaultSize);
   useEffect(() => {
-    setSize(defaultSize);
+    setSize(previewSize ?? defaultSize);
     setPage(1);
-  }, [defaultSize]);
+  }, [defaultSize, previewSize]);
 
   const [type, setType] = useState(""),
     [status, setStatus] = useState(""),
@@ -54,10 +49,17 @@ export function useMessages(
     [selected, setSelected] = useState<Msg | null>(null),
     [detailLoading, setDetailLoading] = useState(false);
   const [compose, setCompose] = useState(false),
-    [draft, setDraft] = useState<MsgInput>(emptyDraft),
+    [draft, setDraft] = useState<MessageDraft>(emptyDraft),
     [expiry, setExpiry] = useState(""),
     [attempted, setAttempted] = useState(false),
     [sendError, setSendError] = useState("");
+  const [pendingSends, setPendingSends] = useState<Map<string,string>>(() => new Map());
+  const [rejectedRecipients,setRejectedRecipients] = useState("");
+  const payload=messagePayload(draft,expiry?parseExpiry(expiry):null);
+  const signature=JSON.stringify(payload);
+  const unconfirmed=pendingSends.has(signature);
+  const recipients=(draft.recipient_ids??[]).join(",");
+  const invalidRecipients=draft.scope==="targeted" && !!recipients && recipients===rejectedRecipients;
   const [confirmation, setConfirmation] = useState<
     "delete" | "clear" | "deleteSelected" | "readSelected" | ""
   >("");
@@ -65,9 +67,7 @@ export function useMessages(
   const generation = useRef(0),
     detailGeneration = useRef(0),
     mounted = useRef(true),
-    sending = useRef(false),
-    key = useRef(""),
-    lastPayload = useRef("");
+    sending = useRef(false);
   const load = useCallback(async () => {
     const current = ++generation.current;
     if (!readable) {
@@ -128,6 +128,7 @@ export function useMessages(
     };
   }, [load]);
   const issues = {
+    scope: draft.scope ? "" : tr("selectAudience"),
     title:
       !draft.title.trim() || [...draft.title.trim()].length > 200
         ? tr("titleError")
@@ -140,9 +141,9 @@ export function useMessages(
       draft.scope === "targeted" &&
       (!draft.recipient_ids?.length || draft.recipient_ids.length > 1000)
         ? tr("recipientError")
-        : "",
+        : invalidRecipients ? tr("replaceRecipients") : "",
     expiry:
-      expiry &&
+      !unconfirmed && expiry &&
       (!Number.isFinite(parseExpiry(expiry)) || parseExpiry(expiry) <= now)
         ? tr("expiryError")
         : "",
@@ -195,39 +196,42 @@ export function useMessages(
   }
   function newMessage() {
     if (!permissions.canRead || !permissions.canSend) return;
+    setPendingSends(new Map());
+    setRejectedRecipients("");
     setDraft(emptyDraft());
     setExpiry("");
     setAttempted(false);
     setSendError("");
-    key.current = crypto.randomUUID();
-    lastPayload.current = "";
     setCompose(true);
   }
   async function send() {
     if (!permissions.canRead || !permissions.canSend || sending.current) return;
     setAttempted(true);
-    if (Object.values(issues).some(Boolean)) return;
+    if (!payload || invalidRecipients || Object.values(issues).some(Boolean)) return;
+    if (!unconfirmed && payload.expired_at !== null && payload.expired_at <= Date.now()) {
+      setSendError(tr("expiryError"));
+      return;
+    }
     sending.current = true;
     setBusy(true);
     setSendError("");
+    const key=pendingSends.get(signature)??crypto.randomUUID();
     try {
-      const payload = {
-        ...draft,
-        recipient_ids: draft.scope === "targeted" ? draft.recipient_ids : [],
-        expired_at: expiry ? parseExpiry(expiry) : null,
-      };
-      const serialized = JSON.stringify(payload);
-      if (serialized !== lastPayload.current) {
-        key.current = crypto.randomUUID();
-        lastPayload.current = serialized;
-      }
-      await msgApi.send(payload, key.current);
+      const published = await msgApi.send(payload, key);
+      setPendingSends(new Map());
+      setSelected(published);
+      setDetail(true);
       setCompose(false);
       msgChanged();
       if (page !== 1) setPage(1);
       else await load();
     } catch (e) {
-      setSendError((e as Error).message);
+      if(e instanceof DOMException && e.name==="AbortError")return;
+      const uncertain = !(e instanceof ApiError) || e.status >= 500;
+      const invalid = e instanceof ApiError && e.data.error_code === "MSG_INVALID_RECIPIENT";
+      if(uncertain)setPendingSends(old=>new Map(old).set(signature,key));
+      if(invalid)setRejectedRecipients(recipients);
+      setSendError(uncertain ? tr("deliveryUnconfirmed") : invalid ? "" : (e as Error).message);
     } finally {
       sending.current = false;
       setBusy(false);
@@ -346,7 +350,13 @@ export function useMessages(
     compose,
     setCompose,
     draft,
-    setDraft,
+    setDraft: (update: typeof draft | ((old: typeof draft) => typeof draft)) => {
+      setDraft(update);
+      setSendError("");
+    },
+    unconfirmed,
+    hasPending: pendingSends.size > 0,
+    invalidRecipients,
     expiry,
     setExpiry,
     attempted,

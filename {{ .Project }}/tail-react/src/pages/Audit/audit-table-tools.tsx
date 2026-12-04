@@ -16,12 +16,15 @@ interface Props {
   onStyle: (value: AuditStyle) => void;
   fullscreen: boolean;
   onFullscreen: () => void;
+  canRefresh: boolean;
   refresh: () => void;
   loading: boolean;
 }
 export default function AuditTableTools(p: Props) {
   return (
     <ResultToolbar
+      canRefresh={p.canRefresh}
+      loading={p.loading}
       refresh={p.refresh}
       density={p.density}
       setDensity={p.onDensity}

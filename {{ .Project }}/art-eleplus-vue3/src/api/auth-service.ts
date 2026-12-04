@@ -3,6 +3,8 @@ import {
   isBadGatewayError,
   notifyRequestFailure
 } from '@/utils/admin/request-error'
+import { localeTag } from '@/locales/choices'
+import { installSensitiveOperations } from './sensitive-operation'
 import type { JWK } from 'jose'
 
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios'
@@ -37,7 +39,6 @@ export interface CredentialChallenge {
 export interface SessionResult {
   access_token: string
   expired_at: number
-  password_reset_required: boolean
   refresh_token: string
 }
 
@@ -48,10 +49,12 @@ export interface PermissionNavigation {
   children?: PermissionNavigation[]
 }
 export interface AuthInfo {
+  ui_preferences?: { art_pc: import('@/utils/art-preferences').ArtPreferences }
   code: string
   id: number
   scope: string
   permission: {
+    profile_actions?: string[]
     permission_scope?: '*'
     permission_scopes?: string[]
     navigation?: PermissionNavigation[]
@@ -59,20 +62,39 @@ export interface AuthInfo {
     menus: Array<{ menu_key: string; menu_path: string; parent_menu_key?: string; btns: string[] }>
   }
   role?: { id: number; name: string; word: string }
+  email?: string
+  email_verified_at?: number
+  metadata?: { email_binding_skipped?: boolean; language?: string; timezone?: string }
   username: string
 }
 
 export interface LoginParams {
   captcha_id?: string
   captcha_points?: CaptchaPoint[]
-  password: string
+  method?: 'email_code' | 'password'
+  browser_uuid?: string
+  verification_id?: string
+  verification_code?: string
+  password?: string
   slider_proof?: string
   username: string
 }
 
-export type CredentialPurpose = 'login' | 'register' | 'password_change' | 'password_reset'
+export type CredentialPurpose =
+  | 'login'
+  | 'register'
+  | 'password_change'
+  | 'password_reset'
+  | 'totp_setup'
+  | 'email_bind'
+  | 'email_unbind'
+  | 'sensitive'
 
 const credentialTypes: Record<CredentialPurpose, string> = {
+  totp_setup: 'totp-setup+jwe',
+  email_bind: 'email-bind+jwe',
+  email_unbind: 'email-unbind+jwe',
+  sensitive: 'sensitive+jwe',
   login: 'login+jwe',
   register: 'register+jwe',
   password_change: 'password+jwe',
@@ -82,12 +104,12 @@ const credentialTypes: Record<CredentialPurpose, string> = {
 const authApiURL = import.meta.env.VITE_GLOB_AUTH_API_URL || '/api/auth'
 const publicClient = axios.create({ baseURL: authApiURL, timeout: 15000 })
 const client = axios.create({ baseURL: authApiURL, timeout: 15000 })
-let refreshPromise: Promise<string> | null = null
+let refreshFlight: { owner: string; promise: Promise<string> } | undefined
 
 function localeHeader() {
   const locale = i18n.global.locale
   const current = typeof locale === 'string' ? locale : locale.value
-  return current === 'en' ? 'en-US' : 'zh-CN'
+  return localeTag(current)
 }
 
 function prepare(config: InternalAxiosRequestConfig) {
@@ -97,10 +119,18 @@ function prepare(config: InternalAxiosRequestConfig) {
 }
 
 publicClient.interceptors.request.use(prepare)
-client.interceptors.request.use((config) => {
+type SessionRequest = InternalAxiosRequestConfig & {
+  currentSession?: () => boolean
+  _retried?: boolean
+}
+client.interceptors.request.use((config: SessionRequest) => {
   prepare(config)
-  const token = useUserStore().accessToken
-  if (token) config.headers.set('Authorization', `Bearer ${token}`)
+  const store = useUserStore()
+  if (store.accessToken) {
+    config.currentSession ??= store.captureSession()
+    if (!config.currentSession()) throw new DOMException('Session changed', 'AbortError')
+    config.headers.set('Authorization', `Bearer ${store.accessToken}`)
+  } else if (config.currentSession) throw new DOMException('Session changed', 'AbortError')
   return config
 })
 
@@ -113,37 +143,67 @@ publicClient.interceptors.response.use(
   (error: AxiosError<{ error_code?: string; msg?: string }>) => {
     if (isBadGatewayError(error)) {
       error.message = gatewayMessage()
-      notifyRequestFailure(error.message)
     }
     return Promise.reject(error)
   }
 )
 
+installSensitiveOperations(client)
+
 client.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const current = (response.config as SessionRequest).currentSession
+    if (current && !current()) throw new DOMException('Session changed', 'AbortError')
+    return response
+  },
   async (error: AxiosError<{ error_code?: string; msg?: string }>) => {
-    const original = error.config as
-      | (InternalAxiosRequestConfig & { _retried?: boolean })
-      | undefined
-    const store = useUserStore()
-    if (error.response?.data?.error_code === 'AUTH_PASSWORD_RESET_REQUIRED') {
-      store.passwordResetRequired = true
-      if (location.pathname !== '/reset-password') location.assign('/reset-password')
+    const original = error.config as SessionRequest | undefined
+    if (error.name === 'AbortError' || (original?.currentSession && !original.currentSession()))
       return Promise.reject(error)
-    }
+    const store = useUserStore()
     if (error.response?.status === 401 && original && !original._retried && store.refreshToken) {
       original._retried = true
       try {
-        refreshPromise ||= refreshSession(store.refreshToken).then((session) => {
-          store.acceptSession(session)
-          return session.access_token
-        })
-        const token = await refreshPromise.finally(() => (refreshPromise = null))
+        const owner = store.refreshToken
+        if (original.headers.get('Authorization') !== `Bearer ${store.accessToken}`) {
+          return client(original)
+        }
+        const current = store.captureSession()
+        if (refreshFlight?.owner !== owner) {
+          const promise = refreshSession(owner)
+            .then((session) => {
+              if (!current() || owner !== store.refreshToken)
+                throw new DOMException('Session changed', 'AbortError')
+              store.acceptSession(session)
+              return session.access_token
+            })
+            .catch(async (failure) => {
+              if (
+                owner === store.refreshToken &&
+                axios.isAxiosError(failure) &&
+                failure.response?.status === 401
+              )
+                await store.logOut()
+              throw failure
+            })
+            .finally(() => {
+              if (refreshFlight?.owner === owner) refreshFlight = undefined
+            })
+          refreshFlight = { owner, promise }
+        }
+        const token = await refreshFlight.promise
+        if (token !== store.accessToken) throw new Error('Session changed')
         original.headers.set('Authorization', `Bearer ${token}`)
         return client(original)
-      } catch {
-        store.logOut()
+      } catch (failure) {
+        return Promise.reject(failure)
       }
+    }
+    if (
+      error.response?.status === 403 &&
+      /FORBIDDEN|PERMISSION_(GRANT_)?REQUIRED/.test(error.response.data?.error_code || '')
+    ) {
+      window.dispatchEvent(new Event('auth-permissions-changed'))
     }
     if (isBadGatewayError(error)) error.message = gatewayMessage()
     notifyRequestFailure(backendMessage(error))
@@ -151,13 +211,13 @@ client.interceptors.response.use(
   }
 )
 
-async function encryptCredential(purpose: CredentialPurpose, payload: Record<string, unknown>) {
+export async function encryptCredential(
+  purpose: CredentialPurpose,
+  payload: Record<string, unknown>
+) {
   const normalized = { ...payload }
-  for (const key of ['username', 'password', 'old_password', 'new_password']) {
-    const value = normalized[key]
-    if (typeof value === 'string') normalized[key] = value.trim()
-  }
-  const authenticated = purpose === 'password_change' || purpose === 'password_reset'
+  if (typeof normalized.username === 'string') normalized.username = normalized.username.trim()
+  const authenticated = purpose !== 'login' && purpose !== 'register'
   const api = authenticated ? client : publicClient
   const path = authenticated ? '/challenge' : '/pub/challenge'
   const { data: challenge } = await api.post<CredentialChallenge>(path, { purpose })
@@ -178,6 +238,10 @@ async function encryptCredential(purpose: CredentialPurpose, payload: Record<str
 
 export async function login(data: LoginParams) {
   const encrypted = await encryptCredential('login', {
+    method: data.method ?? 'password',
+    browser_uuid: data.browser_uuid,
+    verification_id: data.verification_id,
+    verification_code: data.verification_code,
     captcha_id: data.captcha_id,
     captcha_points: data.captcha_points,
     password: data.password,
@@ -208,10 +272,17 @@ export async function usernameAvailable(username: string) {
 }
 
 export async function loginVerification(username: string) {
+  const { data } = await publicClient.get<{ requirements: { captcha_required: boolean } }>(
+    '/pub/status',
+    {
+      params: { purpose: 'login', f: 'requirements', username }
+    }
+  )
+  if (!data.requirements.captcha_required) return { captcha_required: false, captcha: undefined }
   return (
-    await publicClient.get<{ captcha?: PointCaptchaChallenge; captcha_required: boolean }>(
-      '/pub/login/verification',
-      { params: { username } }
+    await publicClient.post<{ captcha_required: boolean; captcha?: PointCaptchaChallenge }>(
+      '/pub/captcha',
+      { username }
     )
   ).data
 }
@@ -234,7 +305,10 @@ export async function verifyLoginCaptcha(
   ).data
 }
 
-export async function createSliderChallenge(purpose: 'login' | 'register', username: string) {
+export async function createSliderChallenge(
+  purpose: 'login' | 'register' | 'email_login',
+  username: string
+) {
   return (
     await publicClient.post<{ captcha_id: string; expired_at: number }>('/pub/slider/challenge', {
       purpose,
@@ -247,7 +321,7 @@ export async function verifySlider(data: {
   captcha_id: string
   distance: number
   duration_ms: number
-  purpose: 'login' | 'register'
+  purpose: 'login' | 'register' | 'email_login'
   tracks: Array<{ t: number; x: number }>
   username: string
   width: number
@@ -257,7 +331,12 @@ export async function verifySlider(data: {
 
 export async function getAuthInfo() {
   return (
-    await client.get<AuthInfo>('/info', { params: { f: 'id,username,code,role,scope,permission' } })
+    await client.get<AuthInfo>('/info', {
+      params: {
+        ui: 'art_pc',
+        f: 'id,username,code,role,scope,permission,email,email_verified_at,metadata,ui_preferences'
+      }
+    })
   ).data
 }
 
@@ -291,7 +370,18 @@ export async function changePassword(
     new_password: newPassword,
     old_password: oldPassword
   })
-  return (await client.patch('/change/pwd', encrypted)).data
+  const renewCredential = () =>
+    encryptCredential('password_change', {
+      captcha_id: captcha?.captchaId,
+      captcha_points: captcha?.points,
+      new_password: newPassword,
+      old_password: oldPassword
+    })
+  return (
+    await client.patch('/change/pwd', encrypted, {
+      renewCredential
+    } as import('axios').AxiosRequestConfig)
+  ).data
 }
 
 export async function refreshPasswordCaptcha(captchaId: string) {

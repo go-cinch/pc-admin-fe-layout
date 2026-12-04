@@ -37,10 +37,35 @@ export const staticRoutes: AppRouteRecordRaw[] = [
     meta: { title: 'auth.resetTitle', isHideTab: true }
   },
   {
-    path: '/403',
-    name: 'Exception403',
-    component: () => import('@views/exception/403/index.vue'),
-    meta: { title: '403', isHideTab: true }
+    path: '/auth/unbind-email',
+    name: 'UnbindEmail',
+    component: () => import('@views/auth/unbind-email/index.vue'),
+    meta: { title: 'unlink.checking', isHideTab: true }
+  },
+  {
+    path: '/auth/bind-totp',
+    name: 'BindTotp',
+    component: () => import('@views/auth/onboarding/index.vue'),
+    meta: { title: 'gate.totp', isHideTab: true }
+  },
+  {
+    path: '/auth/bind-email',
+    name: 'BindEmail',
+    component: () => import('@views/auth/onboarding/index.vue'),
+    meta: { title: 'gate.email', isHideTab: true }
+  },
+  { path: '/403', redirect: '/forbidden', meta: { title: '403', isHideTab: true } },
+  {
+    path: '/forbidden',
+    component: () => import('@views/index/index.vue'),
+    children: [
+      {
+        path: '',
+        name: 'Exception403',
+        component: () => import('@views/exception/403/index.vue'),
+        meta: { title: '403', isHideTab: true }
+      }
+    ]
   },
   {
     path: '/:pathMatch(.*)*',

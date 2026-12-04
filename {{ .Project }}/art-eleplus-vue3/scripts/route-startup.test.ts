@@ -30,6 +30,8 @@ const mocks: Record<string, string> = {
   'hooks/core/useAppMode': 'export const useAppMode = () => ({isFrontendMode:{value:true}})',
   'hooks/core/useCommon':
     'export const useCommon = () => ({homePath:{value:"/dashboard/overview"}})',
+  'api/onboarding':
+    'export const loadOptions = async () => ({registration_enabled:true}); export const sessionStep = async () => undefined',
   'api/auth': stub('export const fetchGetUserInfo = () => state.fetch()'),
   'api/system-manage': 'export const fetchGetMenuList = () => {throw Error("wrong mode")}',
   utils: 'export const formatMenuTitle = value => value',
@@ -39,7 +41,7 @@ const mocks: Record<string, string> = {
   'utils/http/status': 'export const ApiStatus = {unauthorized:401}',
   'utils/http/error': 'export const isHttpError = error => Boolean(error?.code)',
   'router/routes/staticRoutes': `export const staticRoutes = [
-    {path:'/auth/login',name:'Login'}, {path:'/:pathMatch(.*)*',name:'Exception404'}
+    {path:'/auth/login',name:'Login'}, {path:'/forbidden',name:'Exception403'}, {path:'/:pathMatch(.*)*',name:'Exception404'}
   ]`,
   'router/core/ComponentLoader': stub(`export class ComponentLoader {
     load(path) { return async () => {state.loaded.push(path);await state.load?.(path);return {render:()=>null}} }
@@ -83,7 +85,10 @@ function info(menus = [userMenu]) {
     scope: 'admin',
     roles: [...menus.map((menu) => menu.menu_path), '/dashboard/overview'],
     permission: {
-      menus,
+      menus: [
+        ...menus,
+        { menu_key: 'admin:menu:dashboard:overview', menu_path: '/dashboard/overview', btns: [] }
+      ],
       navigation: [
         {
           resource_key: 'admin:system',
@@ -118,6 +123,7 @@ function setup(history: RouterHistory = createMemoryHistory()) {
     history,
     routes: [
       { path: '/auth/login', name: 'Login', component: {} },
+      { path: '/forbidden', name: 'Exception403', component: {} },
       { path: '/:pathMatch(.*)*', name: 'Exception404', component: {} },
       { path: '/500', name: 'Exception500', component: {} }
     ]
@@ -179,7 +185,7 @@ test('a newer unauthorized target is denied without loading its page or an older
   await settle()
   response.finish()
   await Promise.all([initial, target])
-  assert.equal(router.currentRoute.value.name, 'Exception404')
+  assert.equal(router.currentRoute.value.name, 'Exception403')
   assert.equal(router.hasRoute('SystemRole'), false)
   assert.equal(state.loaded.includes('/system/role'), false)
   assert.equal(state.loaded.includes('/system/user'), false)
@@ -353,7 +359,7 @@ test('cold native hash startup still opens the authorized target', async () => {
     native.restore()
   }
 })
-test('an early native hash change to an ungranted page remains the native 404', async () => {
+test('an early native hash change to an ungranted page reaches the forbidden page', async () => {
   const native = nativeHashWindow('/dashboard/overview')
   const history = createWebHashHistory()
   try {
@@ -364,7 +370,7 @@ test('an early native hash change to an ungranted page remains the native 404', 
     native.changeHash('/system/role?word=forbidden#row')
     response.finish()
     await initial
-    assert.equal(router.currentRoute.value.name, 'Exception404')
+    assert.equal(router.currentRoute.value.name, 'Exception403')
     assert.equal(router.hasRoute('SystemRole'), false)
     assert.equal(state.loaded.includes('/system/role'), false)
   } finally {
@@ -416,14 +422,15 @@ for (const target of ['/system/user?username=late#row', '/system/role?word=forbi
       const initial = router.push(history.location)
       await component.waiting
       assert.equal(router.currentRoute.value.path, '/')
-      const arrived = routeArrives(router, target)
+      const expected = target.startsWith('/system/role') ? '/forbidden' : target
+      const arrived = routeArrives(router, expected)
       native.changeHash(target)
       component.release()
       await initial
       await arrived
-      assert.equal(native.url, `http://art.test/#${target}`)
+      assert.equal(native.url, `http://art.test/#${expected}`)
       if (target.startsWith('/system/role')) {
-        assert.equal(router.currentRoute.value.name, 'Exception404')
+        assert.equal(router.currentRoute.value.name, 'Exception403')
         assert.equal(state.loaded.includes('/system/role'), false)
       } else assert.ok(state.loaded.includes('/system/user'))
     } finally {

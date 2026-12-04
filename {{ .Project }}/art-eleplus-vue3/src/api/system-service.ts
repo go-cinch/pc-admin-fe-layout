@@ -101,18 +101,27 @@ export async function createResource<T extends SystemRecord>(
   payload: Payload
 ) {
   let body = { ...payload }
+  let renewCredential: (() => ReturnType<typeof createPasswordCredential>) | undefined
   if (resource === 'user') {
     const password = String(body.password || '')
     delete body.password
-    body = { ...body, ...(await createPasswordCredential(password)) }
+    renewCredential = () => createPasswordCredential(password)
+    body = { ...body, ...(await renewCredential()) }
   }
   const record = (
     await authClient.post<T>(`/${resource}`, body, {
+      ...(renewCredential ? { renewCredential } : {}),
       headers: { 'x-idempotent': crypto.randomUUID() },
       params: resource === 'user-group' ? { f: 'actions,member_count,member_preview' } : {}
     })
   ).data
-  if (resource === 'action') await refreshI18nCatalog()
+  if (
+    resource === 'action' &&
+    body.names &&
+    typeof body.names === 'object' &&
+    Object.keys(body.names).length > 0
+  )
+    await refreshI18nCatalog()
   return record
 }
 
@@ -134,7 +143,8 @@ export async function updateResource<T extends SystemRecord>(
       params: resource === 'user-group' ? { f: 'actions,member_count,member_preview' } : {}
     })
   ).data
-  if (resource === 'action') await refreshI18nCatalog()
+  if (resource === 'action' && (body.names !== undefined || body.word !== undefined))
+    await refreshI18nCatalog()
   return record
 }
 
@@ -148,4 +158,17 @@ export async function actionGroups(keyword = '') {
       params: keyword ? { keyword } : {}
     })
   ).data.items
+}
+
+export async function resetManagedPassword(id: number, password: string) {
+  const renewCredential = () => createPasswordCredential(password)
+  const options = { renewCredential, headers: {} }
+  await authClient.post(`/user/${id}/reset-password`, await renewCredential(), options)
+}
+export async function setManagedLock(id: number, expiry?: number) {
+  if (expiry === undefined) await authClient.post(`/user/${id}/unlock`)
+  else await authClient.post(`/user/${id}/lock`, { lock_expired_at: expiry })
+}
+export async function resetManagedTotp(id: number) {
+  await authClient.post(`/totp/reset/${id}`)
 }

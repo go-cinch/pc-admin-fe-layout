@@ -85,7 +85,7 @@ export default function PermissionAssignment({
       ) : (
         catalog &&
         !failed && (
-          <ResourceEditor
+          <div data-testid='action-resource-selector'><ResourceEditor
             catalog={catalog}
             assignment
             selection={selection}
@@ -93,7 +93,7 @@ export default function PermissionAssignment({
               setSelection(next);
               onChange(!missing && selectionFingerprint(next) === original ? undefined : next);
             }}
-          />
+          /></div>
         )
       )}
     </div>

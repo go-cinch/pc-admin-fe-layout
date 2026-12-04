@@ -1,6 +1,5 @@
-import { RecentSalesSkeleton } from '@/features/overview/components/recent-sales-skeleton';
-import React from 'react';
+import { PieGraphSkeleton } from '@/features/overview/components/pie-graph-skeleton';
 
 export default function Loading() {
-  return <RecentSalesSkeleton />;
+  return <PieGraphSkeleton legend={false} />;
 }

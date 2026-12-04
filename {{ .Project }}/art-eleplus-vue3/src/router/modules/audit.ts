@@ -5,7 +5,7 @@ export const auditRoutes: AppRouteRecord = {
   component: '/index/index',
   meta: {
     title: 'menus.audit.title',
-    icon: 'ri:shield-check-line',
+    icon: 'lucide:scan-search',
     roles: ['*', '/audit/login', '/audit/operation']
   },
   children: [
@@ -15,7 +15,7 @@ export const auditRoutes: AppRouteRecord = {
       component: '/audit/login',
       meta: {
         title: 'menus.audit.login',
-        icon: 'ri:login-box-line',
+        icon: 'lucide:log-in',
         roles: ['*', '/audit/login'],
         keepAlive: true
       }
@@ -26,7 +26,7 @@ export const auditRoutes: AppRouteRecord = {
       component: '/audit/operation',
       meta: {
         title: 'menus.audit.operation',
-        icon: 'ri:history-line',
+        icon: 'lucide:activity',
         roles: ['*', '/audit/operation'],
         keepAlive: true
       }

@@ -4,14 +4,18 @@ import { useAdminNow } from "@/utils/admin/clock";
 import AssociationEditor from "./association-editor";
 import { adminDate, parseAdminDateTime } from "@/utils/admin/model";
 import { readAdminTimezone } from "@/utils/admin/timezone";
+import {
+  PanelLeftIcon,
+  PlusLineIcon,
+  SendIcon,
+  Table2Icon,
+} from "@/icons";
 import SentSummary from "@/pages/Messages/sent-summary";
 import SentWorkspace from "@/pages/Messages/sent-workspace";
 import MessageSearch from "@/pages/Messages/message-search";
 import InboxFeed from "@/pages/Messages/inbox-feed";
 import {
   AdminDrawer,
-  AButton,
-  ASelect,
   useAdminText,
   useAdminTimezone,
 } from "./admin-ui";
@@ -23,7 +27,6 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "@/context/AuthContext";
 import { useMessages } from "@/hooks/useMessages";
 import PageMeta from "@/components/common/PageMeta";
-import PageBreadCrumb from "@/components/common/PageBreadCrumb";
 import { Modal } from "@/components/ui/modal";
 import Button from "@/components/ui/button/Button";
 import Label from "@/components/form/Label";
@@ -36,7 +39,10 @@ import ResultToolbar, {
   type TableSettings,
 } from "./ResultToolbar";
 const surface =
-  "rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-gray-900";
+  "rounded-xl border border-gray-200 bg-white p-4.5 dark:border-gray-800 dark:bg-gray-900";
+const filterLabel = "shrink-0 text-sm after:content-[':']";
+const editorSection =
+  "grid gap-5 border-b border-gray-200 pb-6 last:border-b-0 dark:border-gray-800";
 function date(value: number) {
   return adminDate(value, readAdminTimezone());
 }
@@ -56,16 +62,26 @@ function LegacyMessagePage({
     tr = (key: string) => t(`msg.${key}`);
   const closeHistory = () =>
     onClose ? onClose() : navigate("/dashboard/overview");
-  const { canRead: readable, canControl, canSend, canDelete: deletable } = messagePermissions(auth, sent);
+  const {
+    canRead: readable,
+    canControl,
+    canSend,
+    canDelete: deletable,
+  } = messagePermissions(auth, sent);
   const timezone = useAdminTimezone();
   const [sentView, setSentView] = useState("split");
   const [visible, setVisible] = useState(["type", "scope", "published_at"]);
-  const m = useMessages(sent, readable, tr, (v) =>
-    parseAdminDateTime(v, timezone), messageListFields(sent, visible, sentView),
+  const m = useMessages(
+    sent,
+    readable,
+    tr,
+    (v) => parseAdminDateTime(v, timezone),
+    messageListFields(sent, visible, sentView),
   );
   const text = useAdminText();
   const [summaryRevision, setSummaryRevision] = useState(0);
   const [checkedKeys, setCheckedKeys] = useState<number[]>([]);
+  const [selectionVisible, setSelectionVisible] = useState(true);
   const checkedVisible = checkedKeys.filter((id) =>
     m.rows.some((row) => row.id === id),
   );
@@ -106,34 +122,22 @@ function LegacyMessagePage({
         <div className={surface}>
           <form
             noValidate
-            className="flex flex-wrap items-end gap-4"
+            className="flex flex-wrap items-start gap-x-2 gap-y-3"
             onSubmit={(e) => {
               e.preventDefault();
               if (canControl("query")) void m.load();
             }}
           >
-            {sent && (
-              <>
-                {canControl("query") && <MessageSearch value={m.query} onSearch={m.setQuery} />}
-                <label className="space-y-2">
-                  <span className="text-sm">{text("msg.scope")}</span>
-                  <ASelect
-                    label={text("msg.scope")}
-                    value={m.scope}
-                    onChange={m.setScope}
-                    options={["", "all", "targeted"].map((value) => ({
-                      value,
-                      label: text(`msg.${value || "allScopes"}`),
-                    }))}
-                  />
-                </label>
-              </>
+            {sent && canControl("query") && (
+              <MessageSearch value={m.query} onSearch={m.setQuery} />
             )}
             {!sent && (
-              <div className="w-56">
-                <Label>{tr("read")}</Label>
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <span aria-hidden="true" className={filterLabel}>{tr("read")}</span>
                 <SimpleSelect
                   ariaLabel={tr("read")}
+                  className="min-w-0 flex-1 sm:w-70"
+                  compact
                   value={m.status}
                   onChange={(v) => m.setStatus(String(v))}
                   options={["", "unread", "read"].map((value) => ({
@@ -143,10 +147,12 @@ function LegacyMessagePage({
                 />
               </div>
             )}
-            <div className="w-56">
-              <Label>{tr("type")}</Label>
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <span aria-hidden="true" className={filterLabel}>{tr("type")}</span>
               <SimpleSelect
                 ariaLabel={tr("type")}
+                className="min-w-0 flex-1 sm:w-70"
+                compact
                 value={m.type}
                 onChange={(v) => m.setType(String(v))}
                 options={["", "system", "notice"].map((value) => ({
@@ -155,28 +161,83 @@ function LegacyMessagePage({
                 }))}
               />
             </div>
-            {canControl("reset-query") && <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                m.setType("");
-                m.setQuery("");
-                m.setScope("");
-                m.setStatus("");
-              }}
-            >
-              {t("common.reset")}
-            </Button>}
-            {canControl("query") && <Button type="button" onClick={() => void m.load()}>
-              {t("common.search")}
-            </Button>}
+            {sent && (
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <span aria-hidden="true" className={filterLabel}>{text("msg.scope")}</span>
+                <SimpleSelect
+                  ariaLabel={text("msg.scope")}
+                  className="min-w-0 flex-1 sm:w-50"
+                  compact
+                  testId="message-scope"
+                  value={m.scope}
+                  onChange={(value) => m.setScope(String(value))}
+                  options={["", "all", "targeted"].map((value) => ({
+                    value,
+                    label: text(`msg.${value || "allScopes"}`),
+                  }))}
+                />
+              </div>
+            )}
+            <div className="ms-auto flex gap-2">
+            {canControl("reset-query") && (
+              <Button
+                size="compact"
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  m.setType("");
+                  m.setQuery("");
+                  m.setScope("");
+                  m.setStatus("");
+                }}
+              >
+                {t("common.reset")}
+              </Button>
+            )}
+            {canControl("query") && (
+              <Button size="compact" type="submit" disabled={m.loading}>
+                {t("common.search")}
+              </Button>
+            )}
+            </div>
           </form>
         </div>
         <div className={surface}>
+          {sent && (
+            <div
+              data-testid="message-result-caption"
+              className="mb-4 flex justify-end"
+            >
+              <div className="inline-flex rounded-md bg-gray-100 p-0.5 dark:bg-white/5">
+                {(
+                  [
+                    ["split", PanelLeftIcon, "msg.splitView"],
+                    ["table", Table2Icon, "msg.tableView"],
+                  ] as const
+                ).map(([view, Icon, label]) => (
+                  <button
+                    key={view}
+                    type="button"
+                    aria-pressed={sentView === view}
+                    className="inline-flex h-7 items-center gap-1.5 rounded px-3 text-sm aria-pressed:bg-white aria-pressed:text-brand-600 dark:aria-pressed:bg-gray-800"
+                    onClick={() => setSentView(view)}
+                  >
+                    <Icon className="size-4" aria-hidden="true" />
+                    {text(label)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               {canSend && (
-                <Button type="button" size="sm" onClick={m.newMessage}>
+                <Button
+                  type="button"
+                  size="compact"
+                  onClick={m.newMessage}
+                  startIcon={<PlusLineIcon className="size-4" aria-hidden="true" />}
+                >
                   {tr("send")}
                 </Button>
               )}
@@ -190,7 +251,7 @@ function LegacyMessagePage({
                   {tr("readAll")}
                 </Button>
               )}
-              {readable && checkedVisible.length > 0 && (
+              {readable && selectionVisible && checkedVisible.length > 0 && (
                 <>
                   {canControl("delete-selected") && (
                     <Button
@@ -221,19 +282,9 @@ function LegacyMessagePage({
                 </>
               )}
             </div>
-            <div className="ms-auto flex gap-2">
-              {["split", "table"].map((view) => (
-                <AButton
-                  key={view}
-                  active={sentView === view}
-                  onClick={() => setSentView(view)}
-                >
-                  {text(view === "split" ? "msg.splitView" : "msg.tableView")}
-                </AButton>
-              ))}
-            </div>
             <ResultToolbar
               canRefresh={canControl("refresh")}
+              loading={m.loading}
               refresh={() => {
                 setSummaryRevision((value) => value + 1);
                 void m.load();
@@ -245,6 +296,10 @@ function LegacyMessagePage({
                 embedded ? closeHistory() : setFullscreen((v) => !v)
               }
               columns={columns}
+              selectionColumn={{
+                visible: selectionVisible,
+                toggle: () => setSelectionVisible((value) => !value),
+              }}
               visible={visible}
               setVisible={setVisible}
               settings={settings}
@@ -272,6 +327,7 @@ function LegacyMessagePage({
               onDelete={deletable ? m.remove : undefined}
               visible={visible}
               density={density}
+              selectionVisible={selectionVisible}
             />
           ) : (
             <div className="overflow-x-auto">
@@ -287,19 +343,21 @@ function LegacyMessagePage({
                   }
                 >
                   <tr>
-                    <th className="px-4 py-3">
-                      <Checkbox
-                        ariaLabel={tr("selectAll")}
-                        checked={allChecked}
-                        indeterminate={partial}
-                        disabled={m.loading || !m.rows.length}
-                        onChange={(value) =>
-                          setCheckedKeys(
-                            value ? m.rows.map((row) => row.id) : [],
-                          )
-                        }
-                      />
-                    </th>
+                    {selectionVisible && (
+                      <th className="px-4 py-3">
+                        <Checkbox
+                          ariaLabel={tr("selectAll")}
+                          checked={allChecked}
+                          indeterminate={partial}
+                          disabled={m.loading || !m.rows.length}
+                          onChange={(value) =>
+                            setCheckedKeys(
+                              value ? m.rows.map((row) => row.id) : [],
+                            )
+                          }
+                        />
+                      </th>
+                    )}
                     {[
                       "title",
                       ...visible,
@@ -322,20 +380,22 @@ function LegacyMessagePage({
                       key={row.id}
                       className={`${settings.striped && index % 2 ? "bg-gray-50 dark:bg-gray-800" : ""} ${settings.bordered ? "border-b border-gray-200 dark:border-gray-700" : ""}`}
                     >
-                      <td className="px-4 py-3">
-                        <Checkbox
-                          ariaLabel={`${tr("select")} ${row.title}`}
-                          checked={checkedVisible.includes(row.id)}
-                          disabled={m.loading}
-                          onChange={(value) =>
-                            setCheckedKeys((all) =>
-                              value
-                                ? [...all, row.id]
-                                : all.filter((id) => id !== row.id),
-                            )
-                          }
-                        />
-                      </td>
+                      {selectionVisible && (
+                        <td className="px-4 py-3">
+                          <Checkbox
+                            ariaLabel={`${tr("select")} ${row.title}`}
+                            checked={checkedVisible.includes(row.id)}
+                            disabled={m.loading}
+                            onChange={(value) =>
+                              setCheckedKeys((all) =>
+                                value
+                                  ? [...all, row.id]
+                                  : all.filter((id) => id !== row.id),
+                              )
+                            }
+                          />
+                        </td>
+                      )}
                       <td
                         className={`max-w-80 px-4 break-words ${density === "compact" ? "py-2" : density === "loose" ? "py-6" : "py-3"}`}
                       >
@@ -402,7 +462,12 @@ function LegacyMessagePage({
                     <tr>
                       <td
                         className="p-8 text-center"
-                        colSpan={visible.length + 4}
+                        colSpan={
+                          visible.length +
+                          2 +
+                          Number(selectionVisible) +
+                          Number(!sent)
+                        }
                       >
                         {m.loading ? t("common.loading") : tr("empty")}
                       </td>
@@ -462,9 +527,6 @@ function LegacyMessagePage({
         title={tr(sent ? "manage" : "inbox")}
         description={tr(sent ? "manage" : "inbox")}
       />
-      {!embedded && (
-        <PageBreadCrumb pageTitle={tr(sent ? "manage" : "inbox")} />
-      )}
       {embedded ? (
         <Modal
           ariaLabel={tr("history")}
@@ -483,65 +545,126 @@ function LegacyMessagePage({
       ) : (
         body
       )}
-      <AdminDrawer open={m.detail} title={tr("detail")} onClose={m.closeDetail}>
-        <h2 className="mb-5 text-xl font-semibold">{tr("detail")}</h2>
+      <AdminDrawer
+        open={m.detail}
+        title={tr("detail")}
+        onClose={m.closeDetail}
+        recordHeading={{ entity: tr("manage"), id: m.selected?.id }}
+        widthClassName="!max-w-[600px]"
+        footer={
+          <>
+            <Button type="button" variant="outline" onClick={m.closeDetail}>
+              {text("system-cards.backToList")}
+            </Button>
+            {sent && deletable && m.selected && !m.detailLoading && (
+              <Button
+                type="button"
+                variant="danger"
+                disabled={m.busy}
+                onClick={() => m.selected && m.remove(m.selected)}
+              >
+                {tr("deleteGlobal")}
+              </Button>
+            )}
+          </>
+        }
+      >
         {m.detailLoading ? (
           <p>{t("common.loading")}</p>
         ) : (
           m.selected && (
-            <>
-              <h3 className="text-lg font-semibold break-words">
-                {m.selected.title}
-              </h3>
-              <p>{date(m.selected.published_at)}</p>
-              <p className="my-5 max-h-96 overflow-auto break-words whitespace-pre-wrap">
-                {m.selected.content}
-              </p>
-              <p>
-                {tr("expiry")}:{" "}
-                {m.selected.expired_at
-                  ? date(m.selected.expired_at)
-                  : tr("noExpiry")}
-              </p>
-              {sent && m.selected.scope === "targeted" && (
-                <section className="mt-5 rounded-lg border p-4">
-                  <h3>
-                    {text("msg.recipients")} ·{" "}
-                    {text("msg.recipientCount", {
-                      count: m.selected.recipient_ids?.length ?? m.selected.recipients?.length ?? 0,
-                    })}
-                  </h3>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {m.selected.recipients?.length ? (
-                      m.selected.recipients.map((recipient) => (
-                        <span
-                          key={recipient.id}
-                          className="rounded border px-2 py-1 text-xs"
-                        >
-                          {recipient.username} · {recipient.code}
-                        </span>
-                      ))
-                    ) : (
-                      <p>{text("msg.recipientsUnavailable")}</p>
-                    )}
+            <article className="grid gap-4">
+              <section className={editorSection}>
+                <h3 className="font-semibold">
+                  {text("system-editor.messageContent")}
+                </h3>
+                <div>
+                  <Badge>{tr(m.selected.type)}</Badge>
+                </div>
+                <h2 className="text-lg font-semibold break-words">
+                  {m.selected.title}
+                </h2>
+                <p className="break-words whitespace-pre-wrap">
+                  {m.selected.content}
+                </p>
+              </section>
+              <section className={editorSection}>
+                <h3 className="font-semibold">
+                  {text("system-editor.delivery")}
+                </h3>
+                <dl className="grid gap-2 text-sm">
+                  <dt className="text-gray-500 dark:text-gray-400">
+                    {tr("scope")}
+                  </dt>
+                  <dd>
+                    <Badge color="info">{tr(m.selected.scope)}</Badge>
+                  </dd>
+                  <dt className="text-gray-500 dark:text-gray-400">
+                    {tr("expiry")}
+                  </dt>
+                  <dd>
+                    {m.selected.expired_at
+                      ? date(m.selected.expired_at)
+                      : tr("noExpiry")}
+                  </dd>
+                </dl>
+                {sent && m.selected.scope === "targeted" && (
+                  <div className="text-sm">
+                    <h3>
+                      {text("msg.recipients")} ·{" "}
+                      {text("msg.recipientCount", {
+                        count:
+                          m.selected.recipient_ids?.length ??
+                          m.selected.recipients?.length ??
+                          0,
+                      })}
+                    </h3>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {m.selected.recipients?.length ? (
+                        m.selected.recipients.map((recipient) => (
+                          <span
+                            key={recipient.id}
+                            className="rounded border px-2 py-1 text-xs"
+                          >
+                            {recipient.username} · {recipient.code}
+                          </span>
+                        ))
+                      ) : (
+                        <p>{text("msg.recipientsUnavailable")}</p>
+                      )}
+                    </div>
                   </div>
-                </section>
-              )}
-            </>
+                )}
+              </section>
+              <section className={editorSection}>
+                <h3 className="font-semibold">
+                  {text("system-editor.recordInfo")}
+                </h3>
+                <dl className="grid grid-cols-[1fr_auto] gap-3 text-sm">
+                  <dt className="text-gray-500 dark:text-gray-400">ID</dt>
+                  <dd>{m.selected.id}</dd>
+                  <dt className="text-gray-500 dark:text-gray-400">
+                    {tr("published")}
+                  </dt>
+                  <dd>{date(m.selected.published_at)}</dd>
+                  <dt className="text-gray-500 dark:text-gray-400">
+                    {tr("sender")}
+                  </dt>
+                  <dd>{m.selected.sender_id ?? "—"}</dd>
+                </dl>
+              </section>
+            </article>
           )
         )}
-        <div className="mt-5">
-          <Button type="button" variant="outline" onClick={m.closeDetail}>
-            {tr("cancel")}
-          </Button>
-        </div>
       </AdminDrawer>
       <AdminDrawer
         open={m.compose}
         title={tr("send")}
         onClose={closeCompose}
+        recordHeading={{ entity: tr("manage") }}
+        widthClassName="!max-w-[600px]"
         footer={
-          <div className="mt-5 flex gap-3">
+          <>
             <Button
               type="button"
               variant="outline"
@@ -552,15 +675,25 @@ function LegacyMessagePage({
             </Button>
             <Button
               type="button"
-              disabled={m.busy}
+              disabled={m.busy || m.invalidRecipients}
               onClick={() => void m.send()}
+              startIcon={
+                <SendIcon className="size-4" aria-hidden="true" />
+              }
             >
-              {tr("send")}
+              {tr(
+                m.unconfirmed
+                  ? "confirmDelivery"
+                  : m.hasPending
+                    ? "sendAsNew"
+                    : "send",
+              )}
             </Button>
-          </div>
+          </>
         }
       >
         <form
+          data-testid="message-editor"
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
@@ -568,61 +701,104 @@ function LegacyMessagePage({
           }}
         >
           <fieldset disabled={m.busy} className="space-y-4">
-            <div>
-              <Label htmlFor="msg-title">{tr("title")}</Label>
-              <Input
-                id="msg-title"
-                value={m.draft.title}
-                onChange={(e) =>
-                  m.setDraft((d) => ({ ...d, title: e.target.value }))
-                }
-                error={m.attempted && !!m.issues.title}
-                hint={m.attempted ? m.issues.title : ""}
-              />
-            </div>
-            <div>
-              <Label htmlFor="msg-content">{tr("content")}</Label>
-              <TextArea
-                id="msg-content"
-                value={m.draft.content}
-                onChange={(content) => m.setDraft((d) => ({ ...d, content }))}
-                error={m.attempted && !!m.issues.content}
-                hint={m.attempted ? m.issues.content : ""}
-              />
-            </div>
-            <div>
-              <Label htmlFor="msg-type">{tr("type")}</Label>
-              <SimpleSelect
-                id="msg-type"
-                ariaLabel={tr("type")}
-                value={m.draft.type}
-                onChange={(v) =>
-                  m.setDraft((d) => ({ ...d, type: v as "notice" | "system" }))
-                }
-                options={["notice", "system"].map((value) => ({
-                  value,
-                  label: tr(value),
-                }))}
-              />
-            </div>
-            <div>
-              <Label htmlFor="msg-scope">{tr("scope")}</Label>
-              <SimpleSelect
-                id="msg-scope"
-                ariaLabel={tr("scope")}
-                value={m.draft.scope}
-                onChange={(v) =>
-                  m.setDraft((d) => ({ ...d, scope: v as "all" | "targeted" }))
-                }
-                options={["all", "targeted"].map((value) => ({
-                  value,
-                  label: tr(value),
-                }))}
-              />
-            </div>
-            {m.draft.scope === "targeted" && (
+            <section className={editorSection}>
+              <h3 className="font-semibold">
+                {text("system-editor.messageContent")}
+              </h3>
               <div>
-                <Label htmlFor="msg-recipients">{tr("recipients")}</Label>
+                <Label htmlFor="msg-type">{tr("type")}</Label>
+                <SimpleSelect
+                  id="msg-type"
+                  ariaLabel={tr("type")}
+                  value={m.draft.type}
+                  onChange={(v) =>
+                    m.setDraft((d) => ({
+                      ...d,
+                      type: v as "notice" | "system",
+                    }))
+                  }
+                  options={["system", "notice"].map((value) => ({
+                    value,
+                    label: tr(value),
+                  }))}
+                />
+              </div>
+              <div>
+                <Label htmlFor="msg-title">
+                  <span aria-hidden="true" className="me-1 text-error-500">
+                    *
+                  </span>
+                  {tr("title")}
+                </Label>
+                <Input
+                  id="msg-title"
+                  aria-required="true"
+                  value={m.draft.title}
+                  onChange={(e) =>
+                    m.setDraft((d) => ({ ...d, title: e.target.value }))
+                  }
+                  error={m.attempted && !!m.issues.title}
+                  hint={m.attempted ? m.issues.title : ""}
+                />
+              </div>
+              <div>
+                <Label htmlFor="msg-content">
+                  <span aria-hidden="true" className="me-1 text-error-500">
+                    *
+                  </span>
+                  {tr("content")}
+                </Label>
+                <TextArea
+                  id="msg-content"
+                  placeholder=""
+                  rows={5}
+                  value={m.draft.content}
+                  onChange={(content) => m.setDraft((d) => ({ ...d, content }))}
+                  error={m.attempted && !!m.issues.content}
+                  hint={m.attempted ? m.issues.content : ""}
+                />
+              </div>
+            </section>
+            <section className={editorSection}>
+              <h3 className="font-semibold">
+                {text("system-editor.delivery")}
+              </h3>
+              <div>
+                <Label htmlFor="msg-scope">
+                  <span aria-hidden="true" className="me-1 text-error-500">
+                    *
+                  </span>
+                  {tr("scope")}
+                </Label>
+                <SimpleSelect
+                  id="msg-scope"
+                  placeholder={tr("selectAudience")}
+                  ariaLabel={tr("scope")}
+                  value={m.draft.scope}
+                  onChange={(v) =>
+                    m.setDraft((d) => ({
+                      ...d,
+                      scope: v as "all" | "targeted",
+                    }))
+                  }
+                  options={["all", "targeted"].map((value) => ({
+                    value,
+                    label: tr(value),
+                  }))}
+                />
+              </div>
+              {m.attempted && m.issues.scope && (
+                <p role="alert" className="text-sm text-error-600">
+                  {m.issues.scope}
+                </p>
+              )}
+              <div hidden={m.draft.scope !== "targeted"}>
+                <Label htmlFor="msg-recipients">
+                  <span aria-hidden="true" className="me-1 text-error-500">
+                    *
+                  </span>
+                  {tr("recipients")}
+                </Label>
                 <AssociationEditor
                   resource="user"
                   kind="recipient"
@@ -641,18 +817,24 @@ function LegacyMessagePage({
                   </p>
                 )}
               </div>
-            )}
-            <div>
-              <Label htmlFor="msg-expiry">{tr("expiry")}</Label>
-              <Input
-                id="msg-expiry"
-                type="datetime-local"
-                value={m.expiry}
-                onChange={(e) => m.setExpiry(e.target.value)}
-                error={m.attempted && !!m.issues.expiry}
-                hint={m.attempted ? m.issues.expiry : ""}
-              />
-            </div>
+              <div>
+                <Label htmlFor="msg-expiry">{tr("expiry")}</Label>
+                <Input
+                  id="msg-expiry"
+                  type="datetime-local"
+                  step={1}
+                  value={m.expiry}
+                  onChange={(e) => m.setExpiry(e.target.value)}
+                  error={m.attempted && !!m.issues.expiry}
+                  hint={m.attempted ? m.issues.expiry : ""}
+                />
+              </div>
+              {m.draft.scope === "all" && (
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {text("msg.broadcastHint")}
+                </p>
+              )}
+            </section>
             {m.sendError && (
               <p role="alert" className="text-error-500">
                 {m.sendError}
@@ -727,6 +909,7 @@ export default function MessagePage(props: {
   sent?: boolean;
   embedded?: boolean;
   onClose?: () => void;
+  initialId?: number;
 }) {
   const text = useAdminText();
   const navigate = useNavigate();
@@ -734,10 +917,11 @@ export default function MessagePage(props: {
   const close = () =>
     props.onClose ? props.onClose() : navigate("/dashboard/overview");
   if (props.sent) return <LegacyMessagePage {...props} />;
-  if (!messagePermissions(auth).canRead) return <p>{text("msg.noPermission")}</p>;
+  if (!messagePermissions(auth).canRead)
+    return <p>{text("msg.noPermission")}</p>;
   return (
     <AdminDrawer bare open title={text("msg.history")} onClose={close}>
-      <InboxFeed onClose={close} />
+      <InboxFeed onClose={close} initialId={props.initialId} />
     </AdminDrawer>
   );
 }

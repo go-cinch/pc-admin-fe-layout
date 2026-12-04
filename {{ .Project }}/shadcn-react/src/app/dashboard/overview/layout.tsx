@@ -1,24 +1,11 @@
 'use client';
 
 import PageContainer from '@/components/layout/page-container';
-import { Badge } from '@/components/ui/badge';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle
-} from '@/components/ui/card';
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import {
-  IconBell,
-  IconCake,
-  IconCreditCard,
-  IconDownload,
-  IconTrendingUp
-} from '@tabler/icons-react';
+import { IconBell, IconCake, IconCreditCard, IconDownload } from '@tabler/icons-react';
 import { useLocale } from '@/features/i18n/locale-context';
+import { VisitOverviewCard } from '@/features/overview/components/overview-summary';
 import type { ReactNode } from 'react';
 
 const metrics = [
@@ -71,42 +58,24 @@ export default function OverviewLayout({
   return (
     <PageContainer>
       <div className='flex flex-1 flex-col gap-4'>
-        <div>
-          <h2 className='text-2xl font-bold tracking-tight'>{pick('Overview', '数据概览')}</h2>
-          <p className='text-sm text-muted-foreground'>
-            {pick('Operational metrics and trends', '运营指标与趋势')}
-          </p>
-        </div>
         <div className='grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4'>
           {metrics.map((metric) => (
             <Card className='bg-gradient-to-t from-primary/5 to-card' key={metric.title}>
               <CardHeader>
-                <CardDescription className='flex items-center gap-2'>
-                  <metric.icon className='size-5 text-primary' />
-                  {localized(metric.title)}
-                </CardDescription>
-                <CardTitle className='text-3xl tabular-nums'>{metric.value}</CardTitle>
+                <CardTitle>{localized(metric.title)}</CardTitle>
+                <div className='mt-3 flex items-center justify-between gap-2'>
+                  <p className='text-2xl font-medium tabular-nums'>{metric.value}</p>
+                  <metric.icon aria-hidden='true' className='size-7 text-primary' />
+                </div>
               </CardHeader>
-              <CardFooter className='flex justify-between text-xs'>
+              <CardFooter className='flex justify-between text-sm'>
                 <span className='text-muted-foreground'>{localized(metric.totalLabel)}</span>
-                <Badge variant='outline'>
-                  <IconTrendingUp />
-                  {metric.total}
-                </Badge>
+                <span className='tabular-nums'>{metric.total}</span>
               </CardFooter>
             </Card>
           ))}
         </div>
         <Card>
-          <CardHeader>
-            <CardTitle>{pick('Traffic analysis', '流量分析')}</CardTitle>
-            <CardDescription>
-              {pick(
-                'Switch between traffic trends and monthly visits',
-                '切换查看流量趋势与月访问量'
-              )}
-            </CardDescription>
-          </CardHeader>
           <CardContent>
             <Tabs defaultValue='trends'>
               <TabsList>
@@ -122,9 +91,10 @@ export default function OverviewLayout({
             </Tabs>
           </CardContent>
         </Card>
-        <div className='grid grid-cols-1 gap-4 lg:grid-cols-2'>
-          <div>{pie_stats}</div>
-          <div>{sales}</div>
+        <div className='grid grid-cols-1 gap-4 md:grid-cols-3'>
+          <VisitOverviewCard />
+          <div className='min-w-0'>{pie_stats}</div>
+          <div className='min-w-0'>{sales}</div>
         </div>
       </div>
     </PageContainer>

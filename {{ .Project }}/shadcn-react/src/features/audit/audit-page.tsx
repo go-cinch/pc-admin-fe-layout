@@ -1,52 +1,73 @@
 'use client';
 import { auditListFields } from '@/features/admin/field-selectors';
 import { useStatisticsWarning } from '@/features/admin/statistics-warning';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
-import { useEffect, useRef, useState } from 'react';
+import { Icons } from '@/components/icons';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { useAudit } from './use-audit';
+import { clientLabel } from './presentation';
 import AuditTrend from './audit-trend';
 import AuditTableTools, { type AuditDensity, type AuditStyle } from './audit-table-tools';
 import {
   AButton,
   ASelect,
-  AdminDrawer,
-  AuditPageFrame,
   useAdminText,
   useAdminTimezone,
   useAuditAccess,
   panelClass,
   mutedClass
 } from '@/features/system/components/admin-ui';
+import PageContainer from '@/components/layout/page-container';
 import { adminDate, type AuditEvent } from '@/features/admin/model';
 export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
   const text = useAdminText(),
     timezone = useAdminTimezone(),
     access = useAuditAccess(kind);
-  const allColumns = [
-    'occurred_at',
-    'username',
-    'status',
-    'ip',
-    ...(kind === 'operation' ? ['module', 'path', 'duration_ms'] : ['user_agent'])
-  ];
-  const [visibleColumns, setVisibleColumns] = useState(kind === 'login' ? allColumns : allColumns.filter((key) => key !== 'ip')),
+  const isLogin = kind === 'login';
+  const optionalColumns = isLogin
+    ? ['username', 'status', 'ip', 'client']
+    : ['username', 'status', 'duration_ms', 'ip'];
+  const [visibleColumns, setVisibleColumns] = useState(
+      isLogin ? optionalColumns : optionalColumns.filter((key) => key !== 'ip')
+    ),
     [density, setDensity] = useState<AuditDensity>('default'),
     [tableStyle, setTableStyle] = useState<AuditStyle>({
       bordered: false,
       striped: false,
-      sticky: true
+      sticky: false
     });
-  const a = useAudit(kind, access.read && access.menu, timezone, access.identity, access.username, auditListFields(kind, visibleColumns), access.export);
+  const shownColumns = optionalColumns.filter((key) => visibleColumns.includes(key));
+  const columns = isLogin
+    ? ['occurred_at', ...shownColumns]
+    : ['business', ...shownColumns, 'occurred_at'];
+  const a = useAudit(
+    kind,
+    access.read && access.menu,
+    timezone,
+    access.identity,
+    access.username,
+    auditListFields(kind, visibleColumns),
+    access.export
+  );
+  const pageCount = Math.max(1, Math.ceil(a.total / a.size));
+  const firstShownPage = Math.max(1, Math.min(a.page - 2, pageCount - 4));
+  const pageNumbers = Array.from(
+    { length: Math.min(5, pageCount) },
+    (_, index) => firstShownPage + index
+  );
   const padding = density === 'compact' ? 'p-1.5' : density === 'loose' ? 'p-5' : 'p-3';
   const [view, setView] = useState<'heat' | 'trend'>('heat'),
+    [moduleView, setModuleView] = useState(false),
     [expanded, setExpanded] = useState(false),
     [fullscreen, setFullscreen] = useState(false),
     [suggestOpen, setSuggestOpen] = useState(false),
     [exportError, setExportError] = useState(false),
-    [exporting, setExporting] = useState(false),
-    [copyStatus, setCopyStatus] = useState('');
-  const root = useRef<HTMLDivElement>(null),
-    heatRoot = useRef<HTMLDivElement>(null),
+    [exporting, setExporting] = useState(false);
+  const heatRoot = useRef<HTMLDivElement>(null),
     wheelAt = useRef(0),
     wheelDelta = useRef(0),
     lastWheelAt = useRef(0);
@@ -96,12 +117,12 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
     // React wheel listeners are passive; this gesture must suppress page scrolling.
     node.addEventListener('wheel', handleWheel, { passive: false });
     return () => node.removeEventListener('wheel', handleWheel);
-  }, [a, view, kind]);
-  const title = text(`audit.${kind}`),
-    context = a.scope ? a.insight : a.overview;
+  }, [a]);
+  const context = a.scope ? a.insight : a.overview;
   const showOverviewWarning = useStatisticsWarning(a.overviewError);
   const showScopeWarning = useStatisticsWarning(a.scopeError);
   const summary = a.overview;
+  const maximumHeatCount = Math.max(1, ...a.heatCells.map((cell) => cell.count));
   const ranks =
     kind === 'login'
       ? [
@@ -109,11 +130,18 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
             key: 'accounts',
             field: 'username' as const,
             title: 'failedAccounts',
-            rows: context?.accounts
+            rows: context?.accounts?.filter((account) => account.failed > 0),
+            icon: Icons.user
           },
-          { key: 'sources', field: 'ip' as const, title: 'sourceFocus', rows: context?.sources }
+          {
+            key: 'sources',
+            field: 'ip' as const,
+            title: 'sourceFocus',
+            rows: context?.sources,
+            icon: Icons.network
+          }
         ]
-      : [{ key: 'modules', field: undefined, title: 'moduleDistribution', rows: context?.modules }];
+      : [];
   async function download() {
     if (!access.export || exporting || a.loading) return;
     setExporting(true);
@@ -127,7 +155,7 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
       anchor.href = url;
       anchor.download = `audit-${kind}-${adminDate(Date.now(), timezone).slice(0, 13).replace(' ', '-')}.csv`;
       anchor.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
       setExportError(true);
     } finally {
@@ -137,29 +165,74 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
   async function copy(value: string) {
     try {
       await navigator.clipboard.writeText(value);
-      setCopyStatus(text('audit.copied'));
+      toast.success(text('audit.copied'));
     } catch {
-      setCopyStatus(text('audit.copyError'));
+      toast.error(text('audit.copyError'));
     }
   }
-  function detail(event?: AuditEvent) {
+  function resultLabel(event: AuditEvent) {
+    return event.outcome === 'mfa_challenge'
+      ? text('audit.mfaChallenge')
+      : text(event.status < 400 ? 'audit.success' : 'audit.failure');
+  }
+  function follow(field: 'user_id' | 'path', value: string) {
+    setExpanded(false);
+    a.related(field, value, false);
+  }
+  function operationLabel(event: AuditEvent) {
+    if (event.module === 'auth') {
+      return text(
+        event.operation ? `audit.operationTypes.${event.operation}` : 'audit.modules.auth'
+      );
+    }
+    const action =
+      event.method === 'POST' ? 'create' : event.method === 'DELETE' ? 'remove' : 'update';
+    return text(`audit.actions.${action}`, { module: text(`audit.modules.${event.module}`) });
+  }
+  function actor(event: AuditEvent, small = false) {
     return (
-      <section aria-label={text('audit.eventDetail')} className='space-y-4'>
+      <span className='flex items-center gap-2'>
+        <Avatar className={small ? 'size-5' : 'size-6'}>
+          <AvatarFallback>{(event.username || '?').charAt(0).toUpperCase()}</AvatarFallback>
+        </Avatar>
+        <span className='min-w-0 wrap-anywhere'>{event.username || text('audit.anonymous')}</span>
+      </span>
+    );
+  }
+  function detail(event: AuditEvent | undefined, inDrawer = false) {
+    return (
+      <section
+        aria-busy={a.detailLoading}
+        aria-label={text('audit.eventDetail')}
+        className='space-y-4'
+      >
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <h3 className='font-semibold'>{text('audit.eventDetail')}</h3>
           <div className='flex gap-1'>
-            {event && !expanded && (
-              <AButton onClick={() => setExpanded(true)}>{text('audit.expandDetail')}</AButton>
+            {event && !inDrawer && (
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                aria-label={text('audit.expandDetail')}
+                title={text('audit.expandDetail')}
+                onClick={() => setExpanded(true)}
+              >
+                <Icons.maximize />
+              </Button>
             )}
             {(event || a.detailLoading || a.detailError) && (
-              <AButton
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                aria-label={text('audit.closeDetail')}
+                title={text('audit.closeDetail')}
                 onClick={() => {
-                  a.setSelectedID(undefined);
-                  setExpanded(false);
+                  if (inDrawer) setExpanded(false);
+                  else a.setSelectedID(undefined);
                 }}
               >
-                {text('audit.closeDetail')}
-              </AButton>
+                <Icons.close />
+              </Button>
             )}
           </div>
         </div>
@@ -172,67 +245,134 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
           </div>
         ) : event ? (
           <>
-            <p className={mutedClass}>{adminDate(event.occurred_at, timezone)}</p>
-            <span
-              className={
-                event.status < 400
-                  ? 'rounded bg-blue-500/10 px-2 py-1 text-sm text-blue-600'
-                  : 'rounded bg-red-500/10 px-2 py-1 text-sm text-red-600'
-              }
-            >
-              {text(event.status < 400 ? 'audit.success' : 'audit.failure')}
-            </span>
-            <dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 break-words text-sm'>
-              {[
-                'id',
-                'username',
-                'user_id',
-                'module',
-                'status',
-                'duration_ms',
-                'ip',
-                'method',
-                'path',
-                'operation',
-                'resource_type',
-                'resource_id',
-                'error_code',
-                'trace_id',
-                'user_agent'
-              ]
-                .filter(
-                  (key) =>
-                    kind === 'operation' ||
-                    !['operation', 'resource_type', 'resource_id'].includes(key)
-                )
-                .map((key) => (
-                  <div className='contents' key={key}>
-                    <dt className={mutedClass}>
-                      {text(
-                        `audit.${({ status: 'httpStatus', operation: 'operationType', resource_type: 'resourceType', resource_id: 'resourceId' } as Record<string, string>)[key] ?? key}`
-                      )}
-                    </dt>
-                    <dd className='min-w-0 whitespace-pre-wrap break-words'>
-                      {key === 'operation' && event.operation
-                        ? text(`audit.operationTypes.${event.operation}`)
-                        : String(event[key] ?? '—')}
-                    </dd>
-                  </div>
-                ))}
-            </dl>
-            <div className='flex flex-wrap gap-2'>
-              <AButton onClick={() => void copy(event.path)}>{text('audit.copyPath')}</AButton>
-              <AButton disabled={!event.trace_id} onClick={() => void copy(event.trace_id)}>
-                {text('audit.copyTrace')}
-              </AButton>
+            <div>
+              <div className='mb-2 flex flex-wrap items-center gap-2'>
+                <h4 className='font-semibold'>
+                  {isLogin && event.operation !== 'logout'
+                    ? text('audit.loginAttempt')
+                    : operationLabel(event)}
+                </h4>
+                <span
+                  className={
+                    event.outcome === 'mfa_challenge'
+                      ? 'rounded bg-amber-500/10 px-2 py-1 text-sm text-amber-600'
+                      : event.status < 400
+                        ? 'rounded bg-blue-500/10 px-2 py-1 text-sm text-blue-600'
+                        : 'rounded bg-red-500/10 px-2 py-1 text-sm text-red-600'
+                  }
+                >
+                  {resultLabel(event)}
+                </span>
+              </div>
+              <time className={mutedClass}>{adminDate(event.occurred_at, timezone)}</time>
             </div>
-            {copyStatus && <p role='status'>{copyStatus}</p>}
+            <dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 break-words text-sm'>
+              {!isLogin && event.step_up_fingerprint && (
+                <>
+                  <dt className={mutedClass}>{text('audit.verificationFingerprint')}</dt>
+                  <dd
+                    className='min-w-0 wrap-anywhere font-mono'
+                    data-testid='audit-step-up-fingerprint'
+                  >
+                    {event.step_up_fingerprint}
+                  </dd>
+                  {event.step_up_verified_at && (
+                    <>
+                      <dt className={mutedClass}>{text('audit.verifiedAt')}</dt>
+                      <dd>{adminDate(event.step_up_verified_at, timezone)}</dd>
+                    </>
+                  )}
+                </>
+              )}
+              <dt className={mutedClass}>{text('audit.actor')}</dt>
+              <dd className='min-w-0'>{actor(event, true)}</dd>
+              <dt className={mutedClass}>{text('audit.module')}</dt>
+              <dd>{event.module === 'auth' ? 'auth' : text(`audit.modules.${event.module}`)}</dd>
+              <dt className={mutedClass}>{text('audit.httpStatus')}</dt>
+              <dd>{event.status}</dd>
+              <dt className={mutedClass}>{text('audit.duration_ms')}</dt>
+              <dd>{event.duration_ms} ms</dd>
+              <dt className={mutedClass}>{text('audit.ip')}</dt>
+              <dd>{event.ip || '—'}</dd>
+              <dt className={mutedClass}>{text('audit.client')}</dt>
+              <dd>{clientLabel(event.user_agent) || text('audit.otherClient')}</dd>
+              {!isLogin && (
+                <>
+                  <dt className={mutedClass}>{text('audit.operationType')}</dt>
+                  <dd>{event.operation ? text(`audit.operationTypes.${event.operation}`) : '—'}</dd>
+                  <dt className={mutedClass}>{text('audit.resourceType')}</dt>
+                  <dd>
+                    {event.resource_type ? text(`audit.modules.${event.resource_type}`) : '—'}
+                  </dd>
+                  <dt className={mutedClass}>{text('audit.resourceId')}</dt>
+                  <dd data-testid='audit-resource-id'>{event.resource_id || '—'}</dd>
+                </>
+              )}
+            </dl>
+            <div className='space-y-2'>
+              <h4 className='text-sm font-medium'>{text('audit.request')}</h4>
+              <div className='flex items-center justify-between gap-2 rounded border px-3 py-1'>
+                <code className='min-w-0 wrap-anywhere text-xs'>
+                  {event.method} {event.path}
+                </code>
+                <Button
+                  variant='ghost'
+                  size='icon-sm'
+                  aria-label={text('audit.copyPath')}
+                  title={text('audit.copyPath')}
+                  onClick={() => void copy(event.path)}
+                >
+                  <Icons.copy />
+                </Button>
+              </div>
+            </div>
+            {event.status >= 400 && event.outcome !== 'mfa_challenge' && (
+              <div className='space-y-2'>
+                <h4 className='text-sm font-medium'>{text('audit.errorInfo')}</h4>
+                <code className='block wrap-anywhere rounded border p-3 text-xs'>
+                  {event.error_code || text('audit.requestFailed')}
+                </code>
+              </div>
+            )}
+            <div className='space-y-2'>
+              <h4 className='text-sm font-medium'>{text('audit.trace_id')}</h4>
+              <div className='flex min-h-9 items-center justify-between gap-2 rounded border px-3 py-1'>
+                <code data-testid='audit-trace-id' className='min-w-0 wrap-anywhere text-xs'>
+                  {event.trace_id || text('audit.noTrace')}
+                </code>
+                {event.trace_id && (
+                  <Button
+                    variant='ghost'
+                    size='icon-sm'
+                    aria-label={text('audit.copyTrace')}
+                    title={text('audit.copyTrace')}
+                    onClick={() => void copy(event.trace_id)}
+                  >
+                    <Icons.copy />
+                  </Button>
+                )}
+              </div>
+            </div>
+            {inDrawer && (
+              <div className='space-y-2'>
+                <h4 className='text-sm font-medium'>{text('audit.user_agent')}</h4>
+                <code
+                  data-testid='audit-user-agent'
+                  className='block wrap-anywhere rounded border p-3 text-xs'
+                >
+                  {event.user_agent || '—'}
+                </code>
+              </div>
+            )}
             {kind === 'operation' && (
               <section className='space-y-3'>
                 <p className={mutedClass}>{text('audit.paramsHint')}</p>
                 {(['request_params', 'response_params'] as const).map((key) => (
                   <section
                     key={key}
+                    data-testid={
+                      key === 'request_params' ? 'audit-request-params' : 'audit-response-params'
+                    }
                     aria-label={text(
                       key === 'request_params' ? 'audit.requestParams' : 'audit.responseParams'
                     )}
@@ -265,30 +405,35 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
             )}
             <h4 className='font-semibold'>{text('audit.continue')}</h4>
             <div className='flex flex-wrap gap-2'>
-              {event.username && (
-                <AButton onClick={() => a.related('username', event.username)}>
-                  {text('audit.sameActor')}
-                </AButton>
-              )}
-              <AButton onClick={() => a.related('path', event.path)}>
+              <AButton
+                disabled={!event.user_id || !access.query}
+                onClick={() => follow('user_id', String(event.user_id))}
+              >
+                <Icons.user />
+                {text('audit.sameActor')}
+              </AButton>
+              <AButton disabled={!access.query} onClick={() => follow('path', event.path)}>
+                <Icons.link />
                 {text('audit.samePath')}
               </AButton>
-              <AButton onClick={() => a.related('ip', event.ip)}>{text('audit.ip')}</AButton>
             </div>
           </>
         ) : (
-          <p className={mutedClass}>{text('audit.selectRecord')}</p>
+          <div className='grid min-h-48 place-content-center justify-items-center gap-2 text-center'>
+            <Icons.inbox aria-hidden='true' className='size-7 text-muted-foreground' />
+            <p className={mutedClass}>{text('audit.selectRecord')}</p>
+          </div>
         )}
       </section>
     );
   }
   return (
-    <AuditPageFrame title={title} allowed={access.menu}>
+    <PageContainer access={access.menu} className='md:px-4'>
+      <h1 className='sr-only'>{text(`audit.${kind}`)}</h1>
       {!access.read ? (
         <div className={panelClass}>{text('audit.noAccess')}</div>
       ) : (
         <div
-          ref={root}
           className={
             fullscreen
               ? 'fixed inset-0 z-50 space-y-4 overflow-auto bg-background p-5'
@@ -296,17 +441,31 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
           }
           data-testid='audit-page'
         >
-          <section className={panelClass}>
-            <div className='flex flex-wrap items-center justify-between gap-3'>
-              <h2 className='font-semibold'>{text('audit.period')}</h2>
-              <div role='group' aria-label={text('audit.period')} className='flex gap-2'>
-                {[1, 7, 30].map((days) => (
-                  <AButton key={days} active={a.days === days} onClick={() => a.setDays(days)}>
-                    {text(`audit.period${days}`)}
-                  </AButton>
-                ))}
-              </div>
+          <header className='flex flex-wrap items-center justify-end gap-2'>
+            <div data-testid='audit-period'>
+              <ASelect
+                label={text('audit.period')}
+                value={String(a.days)}
+                onChange={(days) => a.setDays(Number(days))}
+                options={[1, 7, 30].map((days) => ({
+                  value: String(days),
+                  label: text(`audit.period${days}`)
+                }))}
+              />
             </div>
+            {access.export && (
+              <AButton
+                busy={exporting}
+                disabled={exporting || a.loading || a.error || a.total === 0}
+                onClick={() => void download()}
+              >
+                <Icons.download />
+                {text('audit.export')}
+              </AButton>
+            )}
+          </header>
+          {exportError && <p role='alert'>{text('audit.exportError')}</p>}
+          <section data-testid='audit-metrics' className={panelClass}>
             {showOverviewWarning && (
               <div role='alert' className='my-3'>
                 {text('audit.loadError')}
@@ -315,37 +474,93 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
             )}
             <div
               aria-busy={a.overviewLoading}
-              className='mt-5 grid grid-cols-2 gap-3 xl:grid-cols-5'
+              className='grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5'
             >
               {[
-                ['total', summary?.total ?? 0],
-                ['successRate', `${Math.round(summary?.success_rate ?? 0)}%`],
-                ['failed', summary?.failed ?? 0],
-                ['uniqueUsers', summary?.unique_users ?? 0],
-                ['p95', `${Math.round(summary?.p95_ms ?? 0)} ms`]
+                [kind === 'login' ? 'loginEvents' : 'operationCount', summary?.total ?? 0],
+                [
+                  'successRate',
+                  (summary?.success ?? 0) + (summary?.failed ?? 0) > 0
+                    ? (Math.trunc((summary?.success_rate ?? 0) * 10) / 10).toFixed(1) + '%'
+                    : '—'
+                ],
+                ...(kind === 'login'
+                  ? [
+                      ['failed', summary?.failed ?? 0],
+                      ['uniqueUsers', summary?.unique_users ?? 0],
+                      ['uniqueIPs', summary?.unique_ips ?? 0]
+                    ]
+                  : [
+                      ['average', (summary?.average_ms ?? 0).toFixed(1) + ' ms'],
+                      ['p95', (summary?.p95_ms ?? 0).toFixed(1) + ' ms'],
+                      ['failed', summary?.failed ?? 0]
+                    ])
               ].map(([label, value]) => (
-                <div key={label} className='rounded-lg border p-4'>
+                <div
+                  data-testid='audit-metric'
+                  key={label}
+                  className='border-e px-3 py-1 last:border-e-0'
+                >
                   <span className={mutedClass}>{text(`audit.${label}`)}</span>
                   <strong className='mt-2 block text-2xl tabular-nums'>
-                    {a.overviewLoading || a.overviewError ? '—' : value}
+                    {label === 'failed' && access.query ? (
+                      <button
+                        type='button'
+                        data-testid='audit-failure-filter'
+                        aria-label={text('audit.failed')}
+                        aria-pressed={a.result === 'failure'}
+                        disabled={a.overviewLoading || Boolean(a.overviewError)}
+                        onClick={() => {
+                          a.setResult(a.result === 'failure' ? '' : 'failure');
+                          a.setPage(1);
+                          a.setSelectedID(undefined);
+                        }}
+                      >
+                        {a.overviewLoading || a.overviewError ? '—' : value}
+                      </button>
+                    ) : a.overviewLoading || a.overviewError ? (
+                      '—'
+                    ) : (
+                      value
+                    )}
                   </strong>
+                  {label === 'successRate' && (
+                    <div
+                      className={cn(
+                        'mt-2 h-1 max-w-[150px] overflow-hidden rounded bg-red-500/60',
+                        (a.overviewLoading || a.overviewError || value === '—') && 'invisible'
+                      )}
+                    >
+                      <div
+                        className='h-full bg-blue-500'
+                        style={{ width: `${summary?.success_rate ?? 0}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
-            <div className='mt-4 h-1.5 overflow-hidden rounded bg-red-500/60'>
-              <div
-                className='h-full bg-blue-500'
-                style={{ width: `${summary?.success_rate ?? 0}%` }}
-              />
-            </div>
           </section>
-          <div className='grid gap-4 xl:grid-cols-3'>
-            <section className={cn(panelClass, 'xl:col-span-2')}>
+          <div className={cn('grid gap-4', isLogin && 'xl:grid-cols-[minmax(0,1fr)_300px]')}>
+            <section
+              data-testid={isLogin ? 'login-activity' : 'operation-activity'}
+              className={cn(panelClass, 'min-w-0')}
+            >
               <div className='mb-4 flex flex-wrap items-center justify-between gap-2'>
                 <h2 className='font-semibold'>
-                  {text(kind === 'login' && view === 'heat' ? 'audit.heatmap' : 'audit.trend')}
+                  {text(isLogin ? 'audit.loginActivity' : 'audit.operationActivity')}
                 </h2>
                 <div className='flex gap-2'>
+                  {kind === 'operation' && (
+                    <>
+                      <AButton active={!moduleView} onClick={() => setModuleView(false)}>
+                        {text('audit.timeDistribution')}
+                      </AButton>
+                      <AButton active={moduleView} onClick={() => setModuleView(true)}>
+                        {text('audit.moduleDistribution')}
+                      </AButton>
+                    </>
+                  )}
                   {kind === 'login' && (
                     <>
                       <AButton active={view === 'heat'} onClick={() => setView('heat')}>
@@ -385,21 +600,22 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                   role='group'
                   aria-label={text('audit.heatmap')}
                   aria-busy={a.overviewLoading}
-                  className={cn('grid gap-1', a.overviewLoading && 'animate-pulse')}
+                  className={cn('grid gap-1.5', a.overviewLoading && 'animate-pulse')}
                   style={{
                     gridTemplateColumns: `repeat(${a.days === 7 ? 24 : 6},minmax(0,1fr))`,
-                    minHeight: 240
+                    minHeight: a.days === 1 ? 420 : 300
                   }}
                 >
                   {a.heatCells.map((cell, index) => {
-                    const maximum = Math.max(1, ...a.heatCells.map((value) => value.count));
                     const abnormal = !a.result && cell.failed > cell.count - cell.failed;
                     const color =
-                      a.result === 'failure' || abnormal ? 'var(--color-red-700)' : 'var(--color-blue-700)';
+                      a.result === 'failure' || abnormal
+                        ? 'var(--color-red-700)'
+                        : 'var(--color-blue-700)';
                     const intensity = cell.count
                       ? abnormal
                         ? 28 + (cell.failed / cell.count - 0.5) * 120
-                        : 18 + Math.sqrt(cell.count / maximum) * 76
+                        : 18 + Math.sqrt(cell.count / maximumHeatCount) * 76
                       : 0;
                     const label = text('audit.heatInterval', {
                       start: adminDate(cell.started_at, timezone),
@@ -407,60 +623,111 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                       count: cell.count,
                       failed: cell.failed
                     });
+                    const dayStarts =
+                      index === 0 || a.heatCells[index - 1]?.weekday !== cell.weekday;
                     return (
-                      <button
-                        type='button'
-                        key={`${cell.started_at}:${cell.hour}:${index}`}
-                        disabled={
-                          a.overviewLoading || a.overviewError || cell.ended_at <= cell.started_at
-                        }
-                        aria-label={label}
-                        title={label}
-                        aria-pressed={
-                          a.cell?.started_at === cell.started_at &&
-                          a.cell?.ended_at === cell.ended_at
-                        }
-                        className='min-h-6 min-w-0 rounded border text-xs aria-pressed:ring-2 aria-pressed:ring-current disabled:opacity-30'
-                        style={{
-                          backgroundColor: `color-mix(in srgb, ${color} ${intensity >= 60 ? Math.max(85, intensity) : intensity}%, var(--background))`,
-                          color: intensity >= 60 ? 'var(--color-white)' : 'var(--foreground)'
-                        }}
-                        onClick={() => a.selectCell(cell)}
-                        onKeyDown={(event) => {
-                          const offsets = {
-                            ArrowRight: 1,
-                            ArrowLeft: -1,
-                            ArrowDown: a.days === 7 ? 24 : 6,
-                            ArrowUp: a.days === 7 ? -24 : -6
-                          } as Record<string, number>;
-                          const offset = offsets[event.key];
-                          if (offset !== undefined) {
-                            event.preventDefault();
-                            const buttons =
-                              heatRoot.current?.querySelectorAll<HTMLButtonElement>('button');
-                            buttons?.[
-                              Math.max(0, Math.min(a.heatCells.length - 1, index + offset))
-                            ]?.focus();
-                          }
-                        }}
-                        data-heat-index={index}
-                      >
-                        {a.days !== 7 && (
-                          <>
-                            <span className='block'>
-                              {a.days === 1 || a.heatLevel === 'hour'
-                                ? String(cell.hour).padStart(2, '0') + ':00'
-                                : adminDate(cell.started_at, timezone).slice(5, 10)}
-                            </span>
-                            <small>{cell.count}</small>
-                          </>
+                      <Fragment key={cell.started_at + ':' + index}>
+                        {a.days === 7 && dayStarts && (
+                          <span className='col-span-full mt-1 text-xs font-medium tabular-nums text-muted-foreground'>
+                            {adminDate(cell.started_at, timezone).slice(0, 10)}
+                          </span>
                         )}
-                      </button>
+                        <button
+                          type='button'
+                          disabled={
+                            a.overviewLoading || a.overviewError || cell.ended_at <= cell.started_at
+                          }
+                          aria-label={label}
+                          title={label}
+                          aria-pressed={
+                            a.cell?.started_at === cell.started_at &&
+                            a.cell?.ended_at === cell.ended_at
+                          }
+                          className='min-h-6 min-w-0 rounded border text-xs aria-pressed:ring-2 aria-pressed:ring-current disabled:opacity-30'
+                          style={{
+                            backgroundColor: `color-mix(in srgb, ${color} ${intensity >= 60 ? Math.max(85, intensity) : intensity}%, var(--background))`,
+                            color: intensity >= 60 ? 'var(--color-white)' : 'var(--foreground)'
+                          }}
+                          onClick={() => a.selectCell(cell)}
+                          onKeyDown={(event) => {
+                            const offsets = {
+                              ArrowRight: 1,
+                              ArrowLeft: -1,
+                              ArrowDown: a.days === 7 ? 24 : 6,
+                              ArrowUp: a.days === 7 ? -24 : -6
+                            } as Record<string, number>;
+                            const offset = offsets[event.key];
+                            if (offset !== undefined) {
+                              event.preventDefault();
+                              const buttons =
+                                heatRoot.current?.querySelectorAll<HTMLButtonElement>('button');
+                              buttons?.[
+                                Math.max(0, Math.min(a.heatCells.length - 1, index + offset))
+                              ]?.focus();
+                            }
+                          }}
+                          data-heat-index={index}
+                        >
+                          {a.days === 7 ? (
+                            <span className='block text-[10px] leading-4 tabular-nums'>
+                              {String(cell.hour).padStart(2, '0')}
+                            </span>
+                          ) : (
+                            <>
+                              <span className='block font-semibold tabular-nums'>
+                                {a.days === 1 || a.heatLevel === 'hour'
+                                  ? adminDate(cell.started_at, timezone).slice(11, 16)
+                                  : adminDate(cell.started_at, timezone).slice(5, 10)}
+                              </span>
+                              <small className='tabular-nums'>
+                                {a.days === 1 || a.heatLevel === 'hour'
+                                  ? adminDate(cell.started_at, timezone).slice(5, 10)
+                                  : cell.count}
+                              </small>
+                            </>
+                          )}
+                        </button>
+                      </Fragment>
                     );
                   })}
                 </div>
+              ) : kind === 'operation' && moduleView ? (
+                <div
+                  className='grid min-h-64 content-start gap-2'
+                  aria-label={text('audit.moduleDistribution')}
+                >
+                  {(summary?.modules ?? []).map((module) => (
+                    <button
+                      key={module.name}
+                      type='button'
+                      disabled={!access.query}
+                      aria-pressed={a.module === module.name}
+                      className='grid grid-cols-[8rem_1fr_3rem] items-center gap-3 rounded p-1 text-start text-sm hover:bg-muted'
+                      onClick={() => {
+                        a.setModule(a.module === module.name ? '' : module.name);
+                        a.setPage(1);
+                      }}
+                    >
+                      <span>{text('audit.modules.' + module.name)}</span>
+                      <span className='h-3 rounded bg-muted'>
+                        <span
+                          className='block h-full rounded bg-primary/70'
+                          style={{
+                            width:
+                              (100 * module.total) /
+                                Math.max(1, ...(summary?.modules ?? []).map((row) => row.total)) +
+                              '%'
+                          }}
+                        />
+                      </span>
+                      <span className='text-end tabular-nums'>{module.total}</span>
+                    </button>
+                  ))}
+                  {!summary?.modules?.length && <p>{text('audit.empty')}</p>}
+                </div>
               ) : (
                 <AuditTrend
+                  interactive={access.query}
                   summary={summary}
                   result={a.result}
                   onScope={a.selectInterval}
@@ -469,61 +736,105 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                 />
               )}
             </section>
-            <section className={panelClass} aria-label={text('audit.insight')}>
-              <h2 className='font-semibold'>{text('audit.insight')}</h2>
-              <div className={cn(mutedClass, 'my-3 min-h-16')}>
-                {a.scope ? (
-                  <>
-                    <span className='block'>{adminDate(a.scope.from, timezone)}</span>
-                    <span>—</span>
-                    <span className='block'>{adminDate(a.scope.to, timezone)}</span>
-                  </>
-                ) : (
-                  text(`audit.period${a.days}`)
-                )}
-              </div>
-              {a.scope && <AButton onClick={a.clearScope}>{text('audit.allPeriods')}</AButton>}
-              {showScopeWarning && <p role='alert'>{text('audit.loadError')}</p>}
-              {ranks.map((rank) => (
-                <section key={rank.key} className='mt-4'>
-                  <h3 className='mb-2 text-sm font-semibold'>
-                    {text(`audit.${rank.title}`)} · {text('audit.topEntries', { count: 10 })}
-                  </h3>
-                  <div aria-busy={a.scopeLoading} className='h-36 space-y-1 overflow-y-auto'>
-                    {(rank.rows ?? []).slice(0, 10).map((row) => (
-                      <button
-                        type='button'
-                        key={row.name}
-                        aria-pressed={
-                          rank.field ? a.exact[rank.field] === row.name : a.module === row.name
-                        }
-                        className='flex min-h-6 w-full justify-between gap-2 rounded p-1 text-start text-sm hover:bg-muted'
-                        onClick={() => {
-                          if (rank.field) a.related(rank.field, row.name);
-                          else {
-                            a.setModule(a.module === row.name ? '' : row.name);
-                            a.setPage(1);
-                          }
-                        }}
-                      >
-                        <span className='min-w-0 break-words'>
-                          {row.name || text('audit.anonymous')}
-                        </span>
-                        <strong>{rank.key === 'accounts' ? row.failed : row.total}</strong>
-                      </button>
-                    ))}
-                    {!rank.rows?.length && (
-                      <p className={mutedClass}>
-                        {text(rank.key === 'accounts' ? 'audit.noFailures' : 'audit.empty')}
-                      </p>
-                    )}
+            {isLogin && (
+              <section
+                data-testid='period-insight'
+                className={panelClass}
+                aria-label={text('audit.insight')}
+              >
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <h2 className='font-semibold'>{text('audit.insight')}</h2>
+                  {a.scope && (
+                    <span className='rounded border px-2 py-0.5 text-xs'>
+                      {text('audit.selectedPeriod')}
+                    </span>
+                  )}
+                </div>
+                <h3 data-testid='insight-period' className='my-3 min-h-16 font-medium'>
+                  {a.scope ? (
+                    <>
+                      <span className='block'>{adminDate(a.scope.from, timezone)}</span>
+                      <span>—</span>
+                      <span className='block'>{adminDate(a.scope.to, timezone)}</span>
+                    </>
+                  ) : (
+                    text(`audit.period${a.days}`)
+                  )}
+                </h3>
+                {a.scope && <AButton onClick={a.clearScope}>{text('audit.allPeriods')}</AButton>}
+                {showScopeWarning && <p role='alert'>{text('audit.loadError')}</p>}
+                <div
+                  className='grid grid-cols-2 gap-3 border-b pb-4'
+                  aria-busy={a.scopeLoading || a.overviewLoading}
+                >
+                  <div>
+                    <span className={mutedClass}>{text('audit.loginEvents')}</span>
+                    <strong className='mt-2 block text-2xl tabular-nums'>
+                      {context?.total ?? '—'}
+                    </strong>
                   </div>
-                </section>
-              ))}
-            </section>
+                  <div>
+                    <span className={mutedClass}>{text('audit.failed')}</span>
+                    <strong className='mt-2 block text-2xl tabular-nums'>
+                      {context?.failed ?? '—'}
+                    </strong>
+                  </div>
+                </div>
+                {ranks.map((rank) => (
+                  <section
+                    key={rank.key}
+                    className='mt-4 grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3'
+                  >
+                    <div className='flex size-8 items-center justify-center rounded-full bg-muted'>
+                      <rank.icon aria-hidden='true' className='size-4' />
+                    </div>
+                    <div>
+                      <h3 className='mb-2 flex items-center justify-between gap-2 text-sm font-semibold'>
+                        {text(`audit.${rank.title}`)}
+                        <small className='text-xs font-normal text-muted-foreground'>
+                          {text('audit.topEntries', { count: 10 })}
+                        </small>
+                      </h3>
+                      <div aria-busy={a.scopeLoading} className='h-24 space-y-1 overflow-y-auto'>
+                        {(rank.rows ?? []).slice(0, 10).map((row) => (
+                          <button
+                            type='button'
+                            key={row.name}
+                            aria-pressed={a.exact[rank.field] === row.name}
+                            className='flex min-h-6 w-full justify-between gap-2 rounded p-1 text-start text-sm hover:bg-muted'
+                            onClick={() => a.related(rank.field, row.name)}
+                          >
+                            <span className='min-w-0 break-words'>
+                              {row.name || text('audit.anonymous')}
+                            </span>
+                            <strong>{rank.key === 'accounts' ? row.failed : row.total}</strong>
+                          </button>
+                        ))}
+                        {!rank.rows?.length && (
+                          <p className={mutedClass}>
+                            {text(rank.key === 'accounts' ? 'audit.noFailures' : 'audit.empty')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+                ))}
+              </section>
+            )}
           </div>
-          <section className={panelClass}>
-            <div className='mb-3 flex flex-wrap gap-2'>
+          <section data-testid='audit-search-region' className={panelClass}>
+            <div
+              data-testid='audit-active-filters'
+              className={cn(
+                'flex flex-wrap gap-2',
+                (a.scope || Object.keys(a.exact).length > 0) && 'mb-3'
+              )}
+            >
+              {a.scope && (
+                <AButton disabled={!access.query} onClick={a.clearScope}>
+                  {adminDate(a.scope.from, timezone)} – {adminDate(a.scope.to, timezone)} ×
+                </AButton>
+              )}
               {Object.entries(a.exact).map(([key, value]) => (
                 <AButton
                   key={key}
@@ -541,31 +852,45 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
               ))}
             </div>
             <form
+              data-testid='audit-search-form'
               className='flex flex-wrap items-end gap-3'
               onSubmit={(event) => {
                 event.preventDefault();
                 setSuggestOpen(false);
-                a.search();
+                if (access.query) a.search();
               }}
             >
-              <div className='relative min-w-64 flex-1'>
-                <label htmlFor='audit-search' className={mutedClass}>
+              <div className='relative flex w-full items-center gap-2 sm:w-[410px]'>
+                <label htmlFor={'audit-' + kind + '-search'} className={cn(mutedClass, 'shrink-0')}>
                   {text('audit.search')}
                 </label>
                 <input
-                  id='audit-search'
-                  className='mt-1 w-full rounded-lg border bg-transparent p-2'
+                  id={'audit-' + kind + '-search'}
+                  aria-controls={'audit-' + kind + '-suggestions'}
+                  role='combobox'
+                  aria-autocomplete='list'
+                  aria-expanded={suggestOpen && (a.suggestions.length > 0 || a.history.length > 0)}
+                  className='h-8 min-w-0 flex-1 rounded-lg border bg-transparent px-2'
                   placeholder={text('audit.searchHint')}
                   value={a.draft}
                   onFocus={() => setSuggestOpen(true)}
+                  onClick={() => setSuggestOpen(true)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') setSuggestOpen(false);
+                  }}
+                  disabled={!access.query}
                   onChange={(event) => a.setDraft(event.target.value)}
                   onBlur={() => {
                     a.searchSoon();
                     setTimeout(() => setSuggestOpen(false), 180);
                   }}
                 />
-                {suggestOpen && (
-                  <div className='absolute z-20 mt-1 max-h-64 w-full min-w-80 overflow-auto rounded-lg border bg-card p-2 shadow-lg'>
+                {suggestOpen && (a.suggestions.length > 0 || a.history.length > 0) && (
+                  <div
+                    id={'audit-' + kind + '-suggestions'}
+                    role='listbox'
+                    className='absolute top-full z-20 mt-1 max-h-64 w-full min-w-80 overflow-auto rounded-lg border bg-card p-2 shadow-lg'
+                  >
                     {a.suggestions.flatMap((event, index) =>
                       ['username', 'ip', 'path', 'trace_id']
                         .filter((key) =>
@@ -576,6 +901,8 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                         .map((key) => (
                           <button
                             type='button'
+                            role='option'
+                            aria-selected={false}
                             key={`${index}:${key}`}
                             className='block w-full break-words rounded p-2 text-start text-sm hover:bg-muted'
                             onMouseDown={(event) => event.preventDefault()}
@@ -597,6 +924,9 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                         <button
                           type='button'
                           className='block w-full p-2 text-start text-sm'
+                          role='option'
+                          aria-selected={false}
+                          data-testid='search-history-option'
                           key={value}
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => {
@@ -611,23 +941,8 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                   </div>
                 )}
               </div>
-              <label className='space-y-1'>
-                <span className={mutedClass}>{text('audit.status')}</span>
-                <ASelect
-                  label={text('audit.status')}
-                  value={a.result}
-                  onChange={(value) => {
-                    a.setResult(value);
-                    a.setPage(1);
-                  }}
-                  options={['', 'success', 'failure'].map((value) => ({
-                    value,
-                    label: text(`audit.${value || 'all'}`)
-                  }))}
-                />
-              </label>
               {kind === 'operation' && (
-                <label className='space-y-1'>
+                <label className='flex items-center gap-2'>
                   <span className={mutedClass}>{text('audit.module')}</span>
                   <ASelect
                     label={text('audit.module')}
@@ -654,23 +969,37 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                   />
                 </label>
               )}
-              <AButton
-                onClick={() => {
-                  setSuggestOpen(false);
-                  a.search();
-                }}
-              >
-                {text('audit.search')}
-              </AButton>
-              <AButton onClick={a.reset}>{text('audit.reset')}</AButton>
+              <label className='flex items-center gap-2'>
+                <span className={mutedClass}>{text('audit.status')}</span>
+                <ASelect
+                  label={text('audit.status')}
+                  value={a.result}
+                  onChange={(value) => {
+                    a.setResult(value);
+                    a.setPage(1);
+                  }}
+                  options={['', 'success', 'failure'].map((value) => ({
+                    value,
+                    label: text(`audit.${value || 'all'}`)
+                  }))}
+                />
+              </label>
+              <div className='ms-auto flex gap-2'>
+                {access.reset && <AButton onClick={a.reset}>{text('audit.reset')}</AButton>}
+                {access.query && (
+                  <Button type='submit' size='sm' aria-busy={a.loading}>
+                    {text('audit.search')}
+                  </Button>
+                )}
+              </div>
             </form>
           </section>
-          <section className={panelClass}>
-            <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
-              <h2 className='font-semibold'>
+          <div className='grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_300px]'>
+            <section data-testid='audit-records' className={cn(panelClass, 'min-w-0')}>
+              <h2 className='mb-3 font-semibold'>
                 {text(kind === 'login' ? 'audit.loginRecords' : 'audit.operationRecords')}
               </h2>
-              <div className='flex flex-wrap gap-2'>
+              <div className='mb-4 flex flex-wrap items-center justify-between gap-2'>
                 <ASelect
                   label={text('audit.recordOrder')}
                   value={a.sort}
@@ -678,13 +1007,16 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                     a.setSort(value);
                     a.setPage(1);
                   }}
-                  options={['newest', 'failure', 'duration'].map((value, index) => ({
+                  options={(isLogin
+                    ? ['newest', 'failure']
+                    : ['newest', 'failure', 'duration']
+                  ).map((value, index) => ({
                     value,
                     label: text(`audit.${['timeFirst', 'failureFirst', 'byDuration'][index]}`)
                   }))}
                 />
                 <AuditTableTools
-                  columns={allColumns.map((key) => ({ key, title: text(`audit.${key}`) }))}
+                  columns={optionalColumns.map((key) => ({ key, title: text(`audit.${key}`) }))}
                   visible={visibleColumns}
                   onVisible={setVisibleColumns}
                   density={density}
@@ -693,43 +1025,27 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                   onStyle={setTableStyle}
                   fullscreen={fullscreen}
                   onFullscreen={() => setFullscreen((value) => !value)}
+                  canRefresh={access.refresh}
                   refresh={a.refresh}
-                  loading={a.loading}
+                  loading={a.loading || a.overviewLoading}
                 />
-                {access.export && (
-                  <AButton
-                    disabled={exporting || a.loading || a.error || a.total === 0}
-                    onClick={() => void download()}
-                  >
-                    {text('audit.export')}
-                  </AButton>
-                )}
               </div>
-            </div>
-            {exportError && <p role='alert'>{text('audit.exportError')}</p>}
-            {a.error && (
-              <p role='alert'>
-                {text('audit.loadError')}
-                <AButton onClick={a.refresh}>{text('audit.retry')}</AButton>
-              </p>
-            )}
-            <div
-              className={
-                kind === 'operation'
-                  ? 'grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]'
-                  : ''
-              }
-            >
+              {a.error && (
+                <p role='alert'>
+                  {text('audit.loadError')}
+                  <AButton onClick={a.refresh}>{text('audit.retry')}</AButton>
+                </p>
+              )}
               <div className='min-w-0'>
                 <div
                   className='overflow-auto rounded border'
-                  style={{ height: kind === 'operation' ? 660 : 420 }}
+                  style={{ height: fullscreen ? 'max(300px, calc(100vh - 320px))' : 660 }}
                   aria-busy={a.loading}
                 >
-                  <table className='w-full text-sm'>
+                  <table data-testid='audit-record-table' className='w-full text-sm'>
                     <thead className={tableStyle.sticky ? 'sticky top-0 bg-card' : 'bg-card'}>
                       <tr>
-                        {visibleColumns.map((key) => (
+                        {columns.map((key) => (
                           <th
                             className={cn(
                               padding,
@@ -747,15 +1063,17 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                       {a.loading
                         ? Array.from({ length: a.size }, (_, i) => (
                             <tr key={i} aria-hidden='true'>
-                              <td colSpan={8} className='p-3' aria-hidden='true'>
-                                <div className='h-5 animate-pulse rounded bg-muted' />
-                              </td>
+                              {columns.map((key) => (
+                                <td key={key} className={padding} aria-hidden='true'>
+                                  <div className='h-5 animate-pulse rounded bg-muted' />
+                                </td>
+                              ))}
                             </tr>
                           ))
                         : a.rows.map((row, rowIndex) => (
                             <tr
                               key={row.id}
-                              tabIndex={0}
+                              tabIndex={access.detail ? 0 : -1}
                               aria-selected={a.selectedID === row.id}
                               className={cn(
                                 'cursor-pointer border-t hover:bg-muted/40 aria-selected:bg-muted',
@@ -763,17 +1081,16 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                               )}
                               aria-label={text('audit.openEvent', { id: row.id })}
                               onClick={() => {
-                                a.setSelectedID(row.id);
-                                if (kind === 'login') setExpanded(true);
+                                if (access.detail) a.setSelectedID(row.id);
                               }}
                               onKeyDown={(event) => {
-                                if (event.key === 'Enter') {
-                                  a.setSelectedID(row.id);
-                                  if (kind === 'login') setExpanded(true);
+                                if (event.key === 'Enter' || event.key === ' ') {
+                                  event.preventDefault();
+                                  if (access.detail) a.setSelectedID(row.id);
                                 }
                               }}
                             >
-                              {visibleColumns.map((key) => (
+                              {columns.map((key) => (
                                 <td
                                   key={key}
                                   className={cn(
@@ -783,14 +1100,43 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                                   )}
                                 >
                                   {key === 'occurred_at' ? (
-                                    adminDate(row.occurred_at, timezone)
+                                    <>
+                                      <time
+                                        className='whitespace-nowrap'
+                                        dateTime={new Date(row.occurred_at).toISOString()}
+                                      >
+                                        {adminDate(row.occurred_at, timezone)}
+                                      </time>
+                                      {isLogin && row.operation === 'logout' && (
+                                        <div className={mutedClass}>
+                                          {text('audit.operationTypes.logout')}
+                                        </div>
+                                      )}
+                                    </>
+                                  ) : key === 'business' ? (
+                                    <>
+                                      <span className='font-medium'>{operationLabel(row)}</span>
+                                      <div className='wrap-anywhere text-xs text-muted-foreground'>
+                                        {row.method} {row.path}
+                                      </div>
+                                    </>
+                                  ) : key === 'username' ? (
+                                    actor(row)
+                                  ) : key === 'client' ? (
+                                    clientLabel(row.user_agent) || text('audit.otherClient')
+                                  ) : key === 'duration_ms' ? (
+                                    `${row.duration_ms} ms`
                                   ) : key === 'status' ? (
                                     <span
                                       className={
-                                        row.status < 400 ? 'text-blue-600' : 'text-red-600'
+                                        row.outcome === 'mfa_challenge'
+                                          ? 'text-amber-600'
+                                          : row.status < 400
+                                            ? 'text-blue-600'
+                                            : 'text-red-600'
                                       }
                                     >
-                                      {text(row.status < 400 ? 'audit.success' : 'audit.failure')}
+                                      {resultLabel(row)}
                                     </span>
                                   ) : (
                                     String(row[key] ?? '—')
@@ -801,14 +1147,44 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                           ))}
                     </tbody>
                   </table>
-                  {!a.loading && !a.rows.length && (
+                  {!a.loading && !a.error && !a.rows.length && (
                     <p className='p-8 text-center'>{text('audit.empty')}</p>
                   )}
                 </div>
-                <div className='mt-3 flex flex-wrap items-center justify-between gap-3'>
+                <div className='mt-3 flex flex-wrap items-center justify-end gap-2'>
                   <span className={mutedClass}>
                     {text('audit.recordCount', { count: a.total })}
                   </span>
+                  <Button
+                    variant='ghost'
+                    size='icon-sm'
+                    aria-label={text('system.common.previous')}
+                    disabled={a.page === 1 || a.loading}
+                    onClick={() => a.setPage(a.page - 1)}
+                  >
+                    <Icons.chevronLeft />
+                  </Button>
+                  {pageNumbers.map((number) => (
+                    <Button
+                      key={number}
+                      variant={a.page === number ? 'outline' : 'ghost'}
+                      size='icon-sm'
+                      aria-current={a.page === number ? 'page' : undefined}
+                      disabled={a.loading}
+                      onClick={() => a.setPage(number)}
+                    >
+                      {number}
+                    </Button>
+                  ))}
+                  <Button
+                    variant='ghost'
+                    size='icon-sm'
+                    aria-label={text('system.common.next')}
+                    disabled={a.page >= pageCount || a.loading}
+                    onClick={() => a.setPage(a.page + 1)}
+                  >
+                    <Icons.chevronRight />
+                  </Button>
                   <ASelect
                     label={text('audit.pageSize')}
                     value={String(a.size)}
@@ -816,45 +1192,34 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                       a.setSize(Number(value));
                       a.setPage(1);
                     }}
-                    options={[10, 20, 50, 100].map((size) => ({
+                    options={[10, 20, 50, 100, 200].map((size) => ({
                       value: String(size),
                       label: String(size)
                     }))}
                   />
-                  <AButton
-                    disabled={a.page === 1 || a.loading}
-                    onClick={() => a.setPage((value) => value - 1)}
-                  >
-                    {text('system.common.previous')}
-                  </AButton>
-                  <span>
-                    {a.page} / {Math.max(1, Math.ceil(a.total / a.size))}
-                  </span>
-                  <AButton
-                    disabled={a.page * a.size >= a.total || a.loading}
-                    onClick={() => a.setPage((value) => value + 1)}
-                  >
-                    {text('system.common.next')}
-                  </AButton>
                 </div>
               </div>
-              {kind === 'operation' && (
-                <aside className='max-h-[720px] overflow-auto rounded-lg border p-4'>
-                  {detail(a.selected)}
-                </aside>
-              )}
-            </div>
-          </section>
-          <AdminDrawer
-            open={expanded}
-            title={text('audit.eventDetail')}
-            onClose={() => setExpanded(false)}
-          >
-            {detail(a.selected)}
-          </AdminDrawer>
+            </section>
+            <aside
+              data-testid={expanded ? undefined : 'audit-detail-scroll'}
+              aria-label={text('audit.eventDetail')}
+              className='max-h-[720px] min-w-0 overflow-auto rounded-lg border bg-card p-4'
+            >
+              {detail(a.selected)}
+            </aside>
+          </div>
+          <Sheet open={expanded} onOpenChange={setExpanded}>
+            <SheetContent
+              showCloseButton={false}
+              className='overflow-y-auto p-5 data-[side=right]:w-full data-[side=right]:sm:max-w-[580px]'
+            >
+              <SheetTitle className='sr-only'>{text('audit.eventDetail')}</SheetTitle>
+              <div data-testid='audit-detail-scroll'>{detail(a.selected, true)}</div>
+            </SheetContent>
+          </Sheet>
         </div>
       )}
-    </AuditPageFrame>
+    </PageContainer>
   );
 }
 function Highlight({ value, query }: { value: string; query: string }) {

@@ -1,5 +1,6 @@
 'use client';
 
+import { usePreferences } from '@/features/preferences/context';
 import { Icons } from '@/components/icons';
 import { useTheme } from 'next-themes';
 import * as React from 'react';
@@ -10,8 +11,9 @@ import { Kbd } from '@/components/ui/kbd';
 import { startThemeTransition } from '@/lib/theme-transition';
 import { useLocale } from '@/features/i18n/locale-context';
 
-export function ThemeModeToggle() {
-  const { setTheme, resolvedTheme } = useTheme();
+export function ThemeModeToggle({ compact = false }: { compact?: boolean }) {
+  const { change } = usePreferences();
+  const { resolvedTheme } = useTheme();
   const { pick } = useLocale();
 
   const handleThemeToggle = React.useCallback(
@@ -19,9 +21,9 @@ export function ThemeModeToggle() {
       const newMode = resolvedTheme === 'dark' ? 'light' : 'dark';
       // Circular reveal from the click point (falls back to center for the
       // keyboard shortcut, which passes no event).
-      startThemeTransition(() => setTheme(newMode), e);
+      startThemeTransition(() => change({ theme: { mode: newMode } }), e);
     },
-    [resolvedTheme, setTheme]
+    [resolvedTheme, change]
   );
 
   // Cmd/Ctrl+Shift+D toggles the theme; kbar separately handles the 'D D' sequence
@@ -49,14 +51,22 @@ export function ThemeModeToggle() {
       <TooltipTrigger
         render={
           <Button
-            variant='secondary'
+            variant={compact ? 'ghost' : 'secondary'}
             size='icon'
             className='group/toggle size-8'
             onClick={handleThemeToggle}
           />
         }
       >
-        <Icons.brightness />
+        {compact ? (
+          resolvedTheme === 'dark' ? (
+            <Icons.moon aria-hidden='true' />
+          ) : (
+            <Icons.sun aria-hidden='true' />
+          )
+        ) : (
+          <Icons.brightness />
+        )}
         <span className='sr-only'>{pick('Toggle light/dark mode', '切换明暗模式')}</span>
       </TooltipTrigger>
       <TooltipContent>

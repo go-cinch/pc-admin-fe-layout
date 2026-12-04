@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => {
     server: {
       allowedHosts: ["preview-local.go-cinch.top"],
       host: "0.0.0.0",
-      port: Number(env.VITE_PORT || 5173),
+      port: Number(env.VITE_PORT || "[[scaffold .Computed.http_port scaffold]]"),
       proxy: proxyTarget
         ? {
             "/api/auth": {
@@ -22,7 +22,9 @@ export default defineConfig(({ mode }) => {
           }
         : undefined,
     },
+    optimizeDeps: { include: ["react", "react-dom/client", "qrcode.react"] },
     resolve: {
+      dedupe: ["react", "react-dom"],
       alias: {
         "@": "/src",
       },

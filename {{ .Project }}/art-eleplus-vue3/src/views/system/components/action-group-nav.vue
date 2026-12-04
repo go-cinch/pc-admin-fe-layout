@@ -8,7 +8,7 @@
   import { Alert, Button } from '@/components/catalog/element-adapter'
 
   import { vSkeleton } from '@/directives/skeleton'
-  import { $t, catalogLabel, refreshI18nCatalog } from '@/locales'
+  import { $t, catalogLabel } from '@/locales'
 
   import { applyGroupOrder, savePermissionGroupOrder } from './action-groups'
 
@@ -21,6 +21,7 @@
       loading: boolean
       disabled?: boolean
       queryEnabled?: boolean
+      showEdit?: boolean
       showDelete?: boolean
       showCreate?: boolean
       allowReorder?: boolean
@@ -35,7 +36,7 @@
       saveOrder: undefined
     }
   )
-  const emit = defineEmits<{ select: [string?]; create: []; remove: [string] }>()
+  const emit = defineEmits<{ select: [string?]; create: []; edit: [string]; remove: [string] }>()
   const saving = ref(false)
   const failed = ref(false)
   const draftOrder = ref<string[]>()
@@ -101,7 +102,6 @@
       await (props.saveOrder ? props.saveOrder(order) : savePermissionGroupOrder(order))
     } catch {
       failed.value = true
-      await refreshI18nCatalog()
     } finally {
       saving.value = false
       draftOrder.value = undefined
@@ -207,6 +207,15 @@
           <span class="group-label">{{ groupName(group.name) }}</span
           ><b>{{ group.count }}</b>
         </button>
+        <Button
+          v-if="editable && showEdit"
+          type="text"
+          size="small"
+          :aria-label="$t('action-editor.editGroupName', { name: groupName(group.name) })"
+          @click.stop="emit('edit', group.name)"
+        >
+          <IconifyIcon icon="lucide:pencil" />
+        </Button>
         <Button
           v-if="editable && showDelete !== false && group.count === 0"
           type="text"

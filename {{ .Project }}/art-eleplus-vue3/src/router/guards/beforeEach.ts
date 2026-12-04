@@ -49,11 +49,14 @@ import { useUserStore } from '@/store/modules/user'
 import { useMenuStore } from '@/store/modules/menu'
 import { setWorktab } from '@/utils/navigation'
 import { setPageTitle } from '@/utils/router'
+import { routeModules } from '../modules'
 import { RoutesAlias } from '../routesAlias'
 import { staticRoutes } from '../routes/staticRoutes'
 import { loadingService } from '@/utils/ui'
 import { useCommon } from '@/hooks/core/useCommon'
 import { useWorktabStore } from '@/store/modules/worktab'
+import { loadOptions, sessionStep } from '@/api/onboarding'
+import { localDestination, onboardingPath } from '@/utils/onboarding'
 import { fetchGetUserInfo } from '@/api/auth'
 import { ApiStatus } from '@/utils/http/status'
 import { isHttpError } from '@/utils/http/error'
@@ -64,6 +67,16 @@ let routeRegistry: RouteRegistry | null = null
 
 // 菜单处理器实例
 const menuProcessor = new MenuProcessor()
+
+function registeredPaths(routes: AppRouteRecord[], parent = ''): string[] {
+  return routes.flatMap((route) => {
+    const path = route.path.startsWith('/')
+      ? route.path
+      : parent.replace(/\/$/, '') + '/' + route.path
+    return [path, ...registeredPaths(route.children ?? [], path)]
+  })
+}
+const businessPaths = new Set(registeredPaths(routeModules))
 
 // 跟踪是否需要关闭 loading
 let pendingLoading = false
@@ -202,27 +215,55 @@ async function handleRouteGuard(
     NProgress.start()
   }
 
+  if (userStore.isLogin && !userStore.accessToken && userStore.refreshToken) {
+    await userStore.restoreStoredSession()
+    if (userStore.restoreUnavailable) {
+      next()
+      return
+    }
+  }
+
   // 1. 检查登录状态
   if (!handleLoginStatus(to, userStore, next)) {
     return
   }
 
-  if (userStore.isLogin && userStore.passwordResetRequired) {
-    if (to.path !== '/auth/reset-password') {
-      next({ path: '/auth/reset-password', replace: true })
-      return
-    }
-    // Restricted sessions may render only the reset screen. Initializing
-    // dynamic routes here would call /auth/info, which is intentionally 403
-    // until the required password reset succeeds.
+  if (to.path === '/auth/unbind-email') {
     setPageTitle(to)
     next()
     return
   }
-
-  if (userStore.isLogin && !userStore.passwordResetRequired && to.path === '/auth/reset-password') {
-    next({ path: '/', replace: true })
+  if (to.path === '/auth/register' && !(await loadOptions()).registration_enabled) {
+    const redirect = localDestination(to.query.redirect)
+    next({ name: 'Login', query: redirect === '/' ? {} : { redirect }, replace: true })
     return
+  }
+  const onboarding = Object.values(onboardingPath).includes(to.path)
+  if (!userStore.isLogin && onboarding) {
+    next({ name: 'Login', replace: true })
+    return
+  }
+  if (userStore.isLogin && to.path !== '/500') {
+    const step = await sessionStep()
+    if (navigation !== latestInitNavigation) {
+      next(false)
+      return
+    }
+    if (step) {
+      const path = onboardingPath[step]
+      if (to.path === path) {
+        setPageTitle(to)
+        next()
+      } else {
+        const redirect = localDestination(to.query.redirect ?? to.fullPath)
+        next({ path, query: redirect === '/' ? {} : { redirect }, replace: true })
+      }
+      return
+    }
+    if (onboarding || to.path === '/auth/login' || to.path === '/auth/register') {
+      next({ path: localDestination(to.query.redirect), replace: true })
+      return
+    }
   }
 
   // 2. 检查路由初始化是否已失败（防止死循环）
@@ -239,7 +280,7 @@ async function handleRouteGuard(
 
   // 3. 处理动态路由注册
   if (!routeRegistry?.isRegistered() && userStore.isLogin) {
-    await handleDynamicRoutes(to, next, router, navigation)
+    await handleDynamicRoutes(to, next, router, navigation, from.path.startsWith('/auth/'))
     return
   }
 
@@ -254,6 +295,10 @@ async function handleRouteGuard(
     return
   }
 
+  if (userStore.isLogin && to.name === 'Exception404' && businessPaths.has(to.path)) {
+    next({ path: '/forbidden', replace: true })
+    return
+  }
   // 5. 处理已匹配的路由
   if (to.matched.length > 0) {
     setWorktab(to)
@@ -276,12 +321,15 @@ function handleLoginStatus(
   next: NavigationGuardNext
 ): boolean {
   // 已登录或访问登录页或静态路由，直接放行
-  if (userStore.isLogin || to.path === RoutesAlias.Login || isStaticRoute(to.path)) {
+  if (
+    userStore.isLogin ||
+    to.path === RoutesAlias.Login ||
+    (to.name !== 'Exception403' && isStaticRoute(to.path))
+  ) {
     return true
   }
 
   // 未登录且访问需要权限的页面，跳转到登录页并携带 redirect 参数
-  userStore.logOut()
   next({
     name: 'Login',
     query: { redirect: to.fullPath }
@@ -326,7 +374,8 @@ async function handleDynamicRoutes(
   to: RouteLocationNormalized,
   next: NavigationGuardNext,
   router: Router,
-  navigation: number
+  navigation: number,
+  afterLogin: boolean
 ): Promise<void> {
   // Share registration, but let only the latest navigation resume its own target.
   const version = routeInitVersion
@@ -344,7 +393,21 @@ async function handleDynamicRoutes(
     // Before the first navigation finishes, Vue Router has not subscribed to
     // native history events. Preserve an address-bar/hash change during /info.
     const location = router.options.history.location
-    const target = followsInitialHistory && location.startsWith('/') ? router.resolve(location) : to
+    let target = followsInitialHistory && location.startsWith('/') ? router.resolve(location) : to
+    const storage = globalThis.sessionStorage
+    const previous = storage?.getItem('art-return-owner')
+    if (previous) {
+      storage.removeItem('art-return-owner')
+      try {
+        const saved = JSON.parse(previous)
+        const sameOwner = saved.owner === useUserStore().info.userId
+        if (target.fullPath === saved.path || target.path === '/') {
+          target = router.resolve(sameOwner ? localDestination(saved.path) : '/')
+        }
+      } catch {
+        /* Discard an obsolete browser record. */
+      }
+    }
 
     // 8. 静态路由不依赖菜单权限，初始化后直接恢复目标地址。
     if (isStaticRoute(target.path)) {
@@ -366,6 +429,16 @@ async function handleDynamicRoutes(
     )
 
     // 9. 重新导航到目标路由
+    if (
+      !hasPermission &&
+      !afterLogin &&
+      !businessPaths.has(target.path) &&
+      router.resolve(target.fullPath).name === 'Exception404'
+    ) {
+      closeLoading()
+      next()
+      return
+    }
     if (!hasPermission) {
       // 无权限访问，跳转到首页
       closeLoading()
@@ -375,7 +448,7 @@ async function handleDynamicRoutes(
 
       // 直接跳转到首页
       next({
-        path: validatedPath,
+        path: afterLogin ? validatedPath : '/forbidden',
         replace: true
       })
     } else {
@@ -502,6 +575,5 @@ export async function refreshAuthorizationRoutes(router: Router): Promise<void> 
   store.addRemoveRouteFns(routeRegistry.getRemoveRouteFns())
   useWorktabStore().validateWorktabs(router)
   const path = router.currentRoute.value.path
-  if (!router.getRoutes().some((route) => route.path === path))
-    await router.replace('/dashboard/overview')
+  if (!router.getRoutes().some((route) => route.path === path)) await router.replace('/forbidden')
 }

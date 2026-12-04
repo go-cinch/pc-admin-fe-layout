@@ -311,7 +311,7 @@ export function useAudit(
     setPage(1);
     setSelectedID(undefined);
   }
-  function related(field: 'username' | 'ip' | 'path', value: string, toggle = true) {
+  function related(field: 'username' | 'user_id' | 'ip' | 'path', value: string, toggle = true) {
     setExact((old) => {
       const next = { ...old };
       if (toggle && next[field] === value) delete next[field];
@@ -357,7 +357,10 @@ export function useAudit(
   }, [overview, heatLevel, day, dayHeat, global.from, global.to, timezone]);
   return {
     days,
-    setDays,
+    setDays: (nextDays: number) => {
+      setEnd(Date.now());
+      setDays(nextDays);
+    },
     draft,
     setDraft,
     result,

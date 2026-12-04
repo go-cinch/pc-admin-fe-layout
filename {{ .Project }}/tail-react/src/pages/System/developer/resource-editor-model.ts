@@ -1,3 +1,4 @@
+import {menuPathConflict} from './menu-path';
 import type { ResourceNode } from '@/api/system';
 import type { Catalog, EditorBuffer, ResourceEditor } from './catalog-model';
 import {
@@ -198,6 +199,8 @@ export function applyResourceEditor(
   }
   const identifierError = identifierProblem(draft.key, scope, draft.nodeKind);
   if (identifierError) fail(identifierError);
+  const conflictingRoute=menuPathConflict(catalog,scope,draft);
+  if(conflictingRoute)fail('duplicateMenuPath',conflictingRoute.owner);
   if (!draft.zh.trim() || !draft.en.trim()) fail('required');
   if (
     !draft.key.startsWith(`${scope}:`) ||
@@ -358,3 +361,5 @@ export function applyResourceEditor(
   if (problem) fail(problem.code, problem.path.join(' / '));
   return normalized;
 }
+
+export { menuPathConflict } from './menu-path';

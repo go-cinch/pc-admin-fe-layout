@@ -1,228 +1,367 @@
 <script setup lang="ts">
-  import type { FormInstance, FormRules } from 'element-plus'
-  import type { PointCaptchaChallenge } from '@/api/auth-service'
-
   import { AxiosError } from 'axios'
-  import { loginVerification, refreshLoginCaptcha, verifyLoginCaptcha } from '@/api/auth-service'
-  import { fetchLogin } from '@/api/auth'
+  import { login, loginVerification, refreshLoginCaptcha, verifyLoginCaptcha } from '@/api/auth-service'
+  import type { PointCaptchaChallenge, SessionResult } from '@/api/auth-service'
+  import {
+    browserId,
+    invalidateOnboarding,
+    loadOptions,
+    publicOptions,
+    sendCode
+  } from '@/api/onboarding'
   import { $t } from '@/locales'
   import { useUserStore } from '@/store/modules/user'
-  import { isValidUsername, isValidUserPassword } from '@/utils/auth-validation'
-  import LoginAccountInput from '@/components/business/auth/LoginAccountInput.vue'
+  import { localDestination } from '@/utils/onboarding'
   import { consumeRegistrationLogin } from '@/utils/registration-login'
+  import { recordLoginAccount } from '@/utils/login-account-history'
+  import LoginFactor from '@/components/business/auth/LoginFactor.vue'
+  import { useAddressCode } from '@/components/business/auth/use-mail-code'
+  import { useCodeFeedback } from '@/components/business/auth/use-verification-code'
+  import EmailCodeField from '@/components/business/auth/EmailCodeField.vue'
+  import LoginAccountInput from '@/components/business/auth/LoginAccountInput.vue'
 
-  defineOptions({ name: 'Login' })
-
-  const router = useRouter()
-  const route = useRoute()
-  const store = useUserStore()
-  const formRef = ref<FormInstance>()
-  const slider = ref<{ reset: () => void }>()
-  const loading = ref(false)
-  const captcha = ref<PointCaptchaChallenge>()
-  const checkTimer = ref<ReturnType<typeof setTimeout>>()
-  const verificationError = ref('')
-  const form = reactive({
-    username: '',
-    password: '',
-    sliderProof: '',
-    captchaPoints: [] as Array<{ x: number; y: number }>
-  })
-  Object.assign(form, consumeRegistrationLogin())
-  const loginRules = computed<FormRules>(() => ({
-    username: [
-      { required: true, message: $t('auth.usernameRequired'), trigger: 'blur' },
-      {
-        validator: (_rule, value, callback) =>
-          isValidUsername(value) ? callback() : callback(new Error($t('auth.usernameLength'))),
-        trigger: 'blur'
-      }
-    ],
-    password: [
-      { required: true, message: $t('auth.passwordRequired'), trigger: 'blur' },
-      {
-        validator: (_rule, value, callback) =>
-          isValidUserPassword(value) ? callback() : callback(new Error($t('auth.passwordLength'))),
-        trigger: 'blur'
-      }
-    ]
-  }))
-
-  onActivated(() => {
-    Object.assign(form, consumeRegistrationLogin())
-  })
-
-  function clearLoginForm() {
-    form.password = ''
-    form.sliderProof = ''
-    form.captchaPoints = []
-    clearTimeout(checkTimer.value)
-  }
-
-  onDeactivated(clearLoginForm)
-  onBeforeUnmount(clearLoginForm)
-
-  watch(
-    () => form.username,
-    (_username, previousUsername) => {
-      if (previousUsername !== undefined) {
-        form.password = ''
-        formRef.value?.clearValidate(['password'])
-        nextTick(() => formRef.value?.clearValidate(['password']))
-      }
-      captcha.value = undefined
-      form.captchaPoints = []
-      form.sliderProof = ''
-      verificationError.value = ''
-      slider.value?.reset()
-      clearTimeout(checkTimer.value)
-      checkTimer.value = setTimeout(checkVerification, 300)
-    },
-    { immediate: true, flush: 'sync' }
+  const router = useRouter(),
+    route = useRoute(),
+    store = useUserStore()
+  const initial = consumeRegistrationLogin()
+  const username = ref(initial?.username ?? ''),
+    password = ref(initial?.password ?? '')
+  const emailMode = ref(false),
+    code = ref(''),
+    proof = ref(''),
+    points = ref<{ x: number; y: number }[]>([])
+  const captcha = ref<PointCaptchaChallenge>(),
+    verifying = ref(false),
+    busy = ref(false),
+    error = ref('')
+  const identifierError = ref('')
+  const passwordInvalid = ref(false)
+  const passwordFeedback = computed(() =>
+    passwordInvalid.value && !error.value ? $t('auth.passwordRequired') : ''
   )
-
+  const identifierLabel = computed(() =>
+    $t(
+      emailMode.value
+        ? 'gate.address'
+        : publicOptions.value?.email_enabled
+          ? 'gate.identifier'
+          : 'auth.username'
+    )
+  )
+  const ticket = ref('')
+  const mailbox = useAddressCode('login', username, () => emailMode.value)
+  const { failures, clearFailure, failCode, captureInvalidCode } = useCodeFeedback(code)
+  function editAddress() {
+    mailbox.editAddress()
+    code.value = ''
+    clearFailure()
+    error.value = ''
+  }
+  let generation = 0
+  onMounted(() => loadOptions().catch(showError))
+  function showError(cause: unknown) {
+    error.value =
+      cause instanceof AxiosError
+        ? cause.response?.data?.msg || cause.message
+        : cause instanceof Error
+          ? cause.message
+          : $t('auth.loginFailed')
+  }
+  function resetChallenge() {
+    verifying.value = false
+    captcha.value = undefined
+    points.value = []
+    proof.value = ''
+  }
   watch(
-    () => [form.sliderProof, form.captchaPoints.length],
+    [username, emailMode],
     () => {
-      if (
-        form.sliderProof ||
-        (captcha.value && form.captchaPoints.length === captcha.value.target_count)
-      )
-        verificationError.value = ''
-    }
+      generation++
+      password.value = ''
+      code.value = ''
+      ticket.value = ''
+      error.value = ''
+      identifierError.value = ''
+      passwordInvalid.value = false
+      resetChallenge()
+    },
+    { flush: 'sync' }
   )
+  watch(password, () => (passwordInvalid.value = false), { flush: 'sync' })
+  onBeforeUnmount(() => {
+    generation++
+    password.value = ''
+    ticket.value = ''
+  })
 
-  async function checkVerification() {
-    const username = form.username.trim()
-    if (!username) return
+  async function finish(result: SessionResult) {
+    invalidateOnboarding()
+    store.acceptSession(result, true)
+    recordLoginAccount(username.value)
+    password.value = ''
+    ticket.value = ''
+    await router.replace(localDestination(route.query.redirect))
+  }
+  async function guarded(action: () => Promise<void>) {
+    if (busy.value) return
+    const current = generation
+    busy.value = true
+    error.value = ''
     try {
-      const result = await loginVerification(username)
-      captcha.value = result.captcha_required ? result.captcha : undefined
-    } catch {
-      /* background check stays silent */
+      await action()
+    } catch (cause) {
+      if (current !== generation) return
+      if (emailMode.value && mailbox.codeStage.value && captureInvalidCode(cause)) return
+      const headers = cause instanceof AxiosError && cause.response?.headers
+      if (
+        cause instanceof AxiosError &&
+        cause.response?.status === 403 &&
+        cause.response.data?.error_code === 'AUTH_LOGIN_MFA_REQUIRED' &&
+        headers &&
+        headers['x-mfa-ticket']
+      ) {
+        ticket.value = String(headers['x-mfa-ticket'])
+      } else {
+        if (!emailMode.value && cause instanceof AxiosError && cause.config?.url === '/pub/login') {
+          password.value = ''
+          passwordInvalid.value = true
+        }
+        showError(cause)
+      }
+    } finally {
+      busy.value = false
     }
   }
-
-  async function submit() {
-    if (!(await formRef.value?.validate())) return
-    if (!captcha.value && !form.sliderProof) {
-      verificationError.value = $t('auth.sliderRequired')
+  function beginVerification() {
+    if (busy.value || verifying.value || (emailMode.value && mailbox.remaining.value > 0)) return
+    error.value = ''
+    identifierError.value = ''
+    if (!username.value.trim()) {
+      identifierError.value = $t(emailMode.value ? 'gate.emailInvalid' : 'auth.usernameRequired')
+    } else if (emailMode.value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username.value.trim())) {
+      identifierError.value = $t('gate.emailInvalid')
+    }
+    passwordInvalid.value = !emailMode.value && !password.value.trim()
+    if (identifierError.value || passwordInvalid.value) return
+    const current = generation
+    return guarded(async () => {
+      const status = await loginVerification(username.value.trim())
+      if (current !== generation) return
+      captcha.value = status.captcha
+      verifying.value = true
+    })
+  }
+  async function verified() {
+    if (busy.value || !verifying.value) return
+    if (captcha.value ? points.value.length !== captcha.value.target_count : !proof.value) return
+    const current = generation
+    const verification = {
+      slider_proof: captcha.value ? undefined : proof.value,
+      captcha_id: captcha.value?.captcha_id,
+      captcha_points: captcha.value ? points.value : undefined
+    }
+    await guarded(async () => {
+      if (emailMode.value) {
+        const data = await sendCode('login', username.value.trim(), verification)
+        if (generation === current) mailbox.accept(data)
+      } else {
+        const result = await login({
+          username: username.value,
+          password: password.value,
+          ...verification
+        })
+        if (generation === current) await finish(result)
+      }
+    })
+    if (current === generation) resetChallenge()
+  }
+  watch([proof, points], verified)
+  watch(code, (value) => {
+    if (
+      emailMode.value &&
+      !ticket.value &&
+      !busy.value &&
+      /^\d{6}$/.test(value) &&
+      mailbox.ticket.value?.verification_id
+    )
+      void submit()
+  })
+  function submit() {
+    if (busy.value || verifying.value) return
+    if (!emailMode.value || !mailbox.codeStage.value) return beginVerification()
+    const verification_id = mailbox.ticket.value?.verification_id
+    if (!verification_id || !/^\d{6}$/.test(code.value)) {
+      failCode()
       return
     }
-    if (captcha.value && form.captchaPoints.length !== captcha.value.target_count) {
-      verificationError.value = $t('auth.captchaRequired')
-      return
-    }
-    verificationError.value = ''
-    loading.value = true
-    try {
-      const session = await fetchLogin({
-        userName: form.username.trim(),
-        password: form.password,
-        sliderProof: form.sliderProof || undefined,
-        captchaId: captcha.value?.captcha_id,
-        captchaPoints: captcha.value ? form.captchaPoints : undefined
+    const current = generation
+    return guarded(async () => {
+      const result = await login({
+        username: username.value,
+        method: 'email_code',
+        browser_uuid: browserId(),
+        verification_id,
+        verification_code: code.value
       })
-      store.acceptSession(session)
-      form.password = ''
-      ElMessage.success($t('auth.loginSuccess'))
-      await router.replace(
-        session.password_reset_required
-          ? '/auth/reset-password'
-          : String(route.query.redirect || '/')
-      )
-    } catch (error) {
-      const data =
-        error instanceof AxiosError
-          ? (error.response?.data as { captcha?: PointCaptchaChallenge; msg?: string })
-          : undefined
-      if (data?.captcha) captcha.value = data.captcha
-      ElMessage.error(
-        data?.msg || (error instanceof Error ? error.message : $t('auth.loginFailed'))
-      )
-      form.sliderProof = ''
-      slider.value?.reset()
-    } finally {
-      loading.value = false
-    }
+      if (current === generation) await finish(result)
+    })
+  }
+
+  function cancelFactor() {
+    ticket.value = ''
+    password.value = ''
+    editAddress()
   }
 </script>
-
 <template>
   <div class="auth-page flex w-full h-screen">
     <LoginLeftView />
     <div class="relative flex-1">
       <AuthTopBar />
-      <div class="auth-right-wrap">
-        <div class="form">
-          <h3 class="title">{{ $t('auth.loginTitle') }}</h3>
-          <p class="sub-title">{{ $t('auth.loginSubtitle') }}</p>
-          <ElForm
-            ref="formRef"
-            :model="form"
-            label-position="top"
-            autocomplete="off"
-            @keyup.enter="submit"
-          >
-            <ElFormItem :label="$t('auth.username')" prop="username" :rules="loginRules.username">
-              <LoginAccountInput
-                v-model="form.username"
-                @select="
-                  () => {
-                    form.password = ''
-                    formRef?.clearValidate(['password'])
-                  }
-                "
+      <div class="auth-right-wrap login-wrap">
+        <div class="form login-form">
+          <LoginFactor
+            v-if="ticket"
+            :key="ticket"
+            :ticket="ticket"
+            :username="username"
+            :password="password"
+            @success="finish"
+            @cancel="cancelFactor"
+          />
+          <template v-else>
+            <h1 class="login-heading"
+              >{{ $t('auth.loginTitle') }} <span aria-hidden="true">👋🏻</span></h1
+            >
+            <ElForm
+              class="login-credentials"
+              label-position="top"
+              novalidate
+              @submit.prevent="submit"
+            >
+              <ElFormItem
+                v-if="!emailMode || !mailbox.codeStage.value"
+                for="login-identifier"
+                :label="identifierLabel"
+                :error="identifierError"
+              >
+                <LoginAccountInput
+                  id="login-identifier"
+                  v-model="username"
+                  :email="emailMode"
+                  :allow-email="publicOptions?.email_enabled"
+                  :disabled="busy"
+                  :invalid="Boolean(identifierError)"
+                  @select="password = ''"
+                />
+                <template #error="{ error: message }">
+                  <span id="login-identifier-error" class="el-form-item__error" role="alert">{{
+                    message
+                  }}</span>
+                </template>
+              </ElFormItem>
+              <EmailCodeField
+                v-if="emailMode && mailbox.codeStage.value"
+                v-model="code"
+                :address="username"
+                :busy="busy"
+                :verifying="verifying"
+                :valid="mailbox.valid.value"
+                :remaining="mailbox.remaining.value"
+                :failures="failures"
+                @edit="editAddress"
+                @send="beginVerification"
               />
-            </ElFormItem>
-            <ElFormItem :label="$t('auth.password')" prop="password" :rules="loginRules.password">
-              <ElInput
-                v-model="form.password"
+              <ElFormItem
+                v-if="!emailMode"
+                for="login-password"
+                :label="$t('auth.password')"
+                :error="passwordFeedback"
+                :class="{ 'is-error': passwordInvalid }"
+              >
+                <ElInput
+                  id="login-password"
+                  v-model="password"
+                  :aria-label="$t('auth.password')"
+                  :aria-invalid="passwordInvalid || undefined"
+                  :aria-describedby="passwordFeedback ? 'login-password-error' : undefined"
+                  :placeholder="$t('auth.password')"
+                  :disabled="busy"
+                  name="password"
+                  type="password"
+                  autocomplete="current-password"
+                  show-password
+                  size="large"
+                />
+                <template #error="{ error: message }">
+                  <span id="login-password-error" class="el-form-item__error" role="alert">{{
+                    message
+                  }}</span>
+                </template>
+              </ElFormItem>
+              <div v-if="verifying" class="login-human">
+                <PointCaptcha
+                  v-if="captcha"
+                  v-model="points"
+                  :captcha="captcha"
+                  :refresh="refreshLoginCaptcha"
+                  :verify="(id, selected) => verifyLoginCaptcha(username.trim(), id, selected)"
+                  :disabled="busy"
+                  auto-open
+                  @update="captcha = $event"
+                />
+                <ServerSliderCaptcha
+                  v-else
+                  v-model="proof"
+                  :key="`${emailMode}:${username}`"
+                  :purpose="emailMode ? 'email_login' : 'login'"
+                  :username="username.trim()"
+                />
+              </div>
+              <ElButton
+                v-else
+                class="login-primary w-full"
+                native-type="submit"
                 size="large"
-                type="password"
-                show-password
-                autocomplete="new-password"
-              />
-            </ElFormItem>
-            <ElFormItem v-if="captcha" :error="verificationError">
-              <PointCaptcha
-                v-model="form.captchaPoints"
-                :captcha="captcha"
-                :refresh="refreshLoginCaptcha"
-                :verify="
-                  (id: string, points: Array<{ x: number; y: number }>) =>
-                    verifyLoginCaptcha(form.username, id, points)
+                type="primary"
+                :loading="busy"
+                :disabled="
+                  emailMode &&
+                  (mailbox.codeStage.value ? !mailbox.valid.value : mailbox.remaining.value > 0)
                 "
-                @update="captcha = $event"
-              />
-            </ElFormItem>
-            <ElFormItem v-else :error="verificationError">
-              <ServerSliderCaptcha
-                ref="slider"
-                v-model="form.sliderProof"
-                purpose="login"
-                :username="form.username"
-              />
-            </ElFormItem>
-            <ElButton
-              class="w-full"
-              size="large"
-              type="primary"
-              :loading="loading"
-              @click="submit"
-              >{{ $t('auth.login') }}</ElButton
+                >{{
+                  !emailMode
+                    ? $t('auth.login')
+                    : mailbox.codeStage.value
+                      ? $t('gate.continue')
+                      : mailbox.remaining.value
+                        ? $t('gate.resend', { seconds: mailbox.remaining.value })
+                        : $t('gate.send')
+                }}</ElButton
+              >
+              <p v-if="error" class="login-error" role="alert">{{ error }}</p>
+              <ElButton
+                v-if="publicOptions?.email_enabled"
+                class="login-mode-switch w-full"
+                link
+                :disabled="busy"
+                @click="emailMode = !emailMode"
+                >{{ $t(emailMode ? 'gate.passwordMode' : 'gate.emailMode') }}</ElButton
+              >
+            </ElForm>
+            <div
+              v-if="publicOptions?.registration_enabled && !mailbox.codeStage.value"
+              class="login-register"
             >
-            <p class="mt-5 text-sm text-center"
-              >{{ $t('auth.noAccount') }}
-              <RouterLink class="text-theme" to="/auth/register">{{
-                $t('auth.register')
-              }}</RouterLink></p
-            >
-          </ElForm>
+              <span>{{ $t('auth.noAccount') }}</span>
+              <RouterLink :to="{ path: '/auth/register', query: route.query }">{{
+                $t('auth.createAccount')
+              }}</RouterLink>
+            </div>
+          </template>
         </div>
       </div>
     </div>
   </div>
 </template>
-
 <style scoped src="./style.css" />

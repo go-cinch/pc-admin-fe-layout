@@ -4,6 +4,7 @@
 SCAFFOLD ?= scaffold
 BRAND_NAME ?= go cinch
 HIDE_UI_SUFFIX ?= false
+USE_VBEN_LOGIN_ILLUSTRATION ?= false
 LOGIN_ANIMATION_DURATION_MS ?= 2000
 GITHUB_URL ?=
 LOGO_PATH ?=
@@ -11,23 +12,23 @@ PROJECT ?= pc-admin
 OUTPUT_DIR ?= ..
 DEMOS_DIR ?= $(CURDIR)/../demos
 DEMO ?=
-UI ?= $(if $(filter $(DEMO),tail-react art-eleplus-vue3 shadcn-react tdesign-vue3-h5 ant-design-h5),$(DEMO),vben-antd-vue3)
-AUTH_PROXY_TARGET ?= http://127.0.0.1:8081
-TAIL_REACT_PORT ?= 5667
-ART_ELEPLUS_VUE3_PORT ?= 5668
-SHADCN_REACT_PORT ?= 5669
+UI ?= $(if $(filter $(DEMO),tail-react art-eleplus-vue3 shadcn-react),$(DEMO),vben-antd-vue3)
+HTTP_PORT ?= 3000
+AUTH_PROXY_TARGET ?= http://127.0.0.1:8080
 VITE_GLOB_API_URL ?=
 VITE_GLOB_AUTH_API_URL ?=
 
-ifeq ($(filter $(UI),vben-antd-vue3 vben tail-react tail art-eleplus-vue3 art shadcn-react shadcn tdesign-vue3-h5 tdesign-h5 ant-design-h5 antd-h5),)
-$(error UI must be vben-antd-vue3, tail-react, art-eleplus-vue3, shadcn-react, tdesign-vue3-h5, or ant-design-h5 (or a supported alias))
+ifeq ($(filter $(UI),vben-antd-vue3 vben tail-react tail art-eleplus-vue3 art shadcn-react shadcn),)
+$(error UI must be vben-antd-vue3, tail-react, art-eleplus-vue3, or shadcn-react (or a supported alias))
 endif
 
 full:
 	$(SCAFFOLD) new "$(CURDIR)" --output-dir="$(OUTPUT_DIR)" \
 		--run-hooks=always --no-prompt --preset=full \
 		"Project=$(PROJECT)" "ui=$(UI)" \
+		'http_port=$(subst ','"'"',$(HTTP_PORT))' \
 		'hide_ui_suffix=$(subst ','"'"',$(HIDE_UI_SUFFIX))' \
+		'use_vben_login_illustration=$(subst ','"'"',$(USE_VBEN_LOGIN_ILLUSTRATION))' \
 		'login_animation_duration_ms=$(subst ','"'"',$(LOGIN_ANIMATION_DURATION_MS))' \
 		'brand_name=$(subst ','"'"',$(BRAND_NAME))' 'github_url=$(subst ','"'"',$(GITHUB_URL))' \
 		'logo_path=$(subst ','"'"',$(LOGO_PATH))' \
@@ -45,17 +46,17 @@ local:
 	project='$(DEMO)'; \
 	case "$$project" in \
 		''|.|..|*/*) \
-			printf 'Usage: make local DEMO=<demos-subdirectory> [UI=<preset>]\n' >&2; \
+			printf 'Usage: make local DEMO=<demos-subdirectory> [UI=<preset>] [HTTP_PORT=<port>]\n' >&2; \
 			exit 2; \
 			;; \
 	esac; \
 	target_dir="$(DEMOS_DIR)/$$project"; \
 	selected_ui='$(UI)'; \
-	case "$$selected_ui" in vben) selected_ui='vben-antd-vue3' ;; tail) selected_ui='tail-react' ;; art) selected_ui='art-eleplus-vue3' ;; shadcn) selected_ui='shadcn-react' ;; tdesign-h5) selected_ui='tdesign-vue3-h5' ;; antd-h5) selected_ui='ant-design-h5' ;; esac; \
+	case "$$selected_ui" in vben) selected_ui='vben-antd-vue3' ;; tail) selected_ui='tail-react' ;; art) selected_ui='art-eleplus-vue3' ;; shadcn) selected_ui='shadcn-react' ;; esac; \
+	local_env_file="$$target_dir/.env.development.local"; \
 	if [ "$$selected_ui" = 'vben-antd-vue3' ]; then \
 		env_file="$$target_dir/apps/web-antd/.env"; \
-	else \
-		env_file="$$target_dir/.env.development.local"; \
+		local_env_file="$$target_dir/apps/web-antd/.env.development.local"; \
 	fi; \
 	read_secure_key() { \
 		awk ' \
@@ -101,7 +102,9 @@ local:
 	$(SCAFFOLD) new "$(CURDIR)" --output-dir="$$staging_dir" \
 		--run-hooks=always --no-prompt --preset="$(UI)" \
 		"Project=$$project" "ui=$(UI)" \
+		'http_port=$(subst ','"'"',$(HTTP_PORT))' \
 		'hide_ui_suffix=$(subst ','"'"',$(HIDE_UI_SUFFIX))' \
+		'use_vben_login_illustration=$(subst ','"'"',$(USE_VBEN_LOGIN_ILLUSTRATION))' \
 		'login_animation_duration_ms=$(subst ','"'"',$(LOGIN_ANIMATION_DURATION_MS))' \
 		'brand_name=$(subst ','"'"',$(BRAND_NAME))' 'github_url=$(subst ','"'"',$(GITHUB_URL))' \
 		'logo_path=$(subst ','"'"',$(LOGO_PATH))' \
@@ -116,25 +119,24 @@ local:
 		--exclude='node_modules/' \
 		--exclude='.pnpm-store/' \
 		--exclude='dist/' \
+		--exclude='.next/' \
 		--exclude='.turbo/' \
 		--exclude='.cache/' \
 		--exclude='*.local' \
 		"$$staging_dir/$$project/" \
 		"$$target_dir/"; \
-	if [ "$$selected_ui" != 'vben-antd-vue3' ] && [ ! -e "$$env_file" ]; then \
-		case "$$selected_ui" in \
-			tail-react) local_port='$(TAIL_REACT_PORT)' ;; \
-			art-eleplus-vue3) local_port='$(ART_ELEPLUS_VUE3_PORT)' ;; \
-			shadcn-react) local_port='$(SHADCN_REACT_PORT)' ;; \
-			tdesign-vue3-h5|ant-design-h5) local_port=$$(python3 scripts/available-port.py "$(DEMOS_DIR)") ;; \
-		esac; \
+	if [ ! -e "$$local_env_file" ]; then \
+		local_port='$(subst ','"'"',$(strip $(HTTP_PORT)))'; \
 		if [ "$$selected_ui" = 'shadcn-react' ]; then \
-			printf 'AUTH_PROXY_TARGET=%s\nPORT=%s\nNEXT_PUBLIC_APP_URL=http://localhost:%s\nNEXT_PUBLIC_SENTRY_DISABLED=true\n' '$(AUTH_PROXY_TARGET)' "$$local_port" "$$local_port" > "$$env_file"; \
+			printf 'AUTH_PROXY_TARGET=%s\nPORT=%s\nNEXT_PUBLIC_APP_URL=http://localhost:%s\nNEXT_PUBLIC_SENTRY_DISABLED=true\n' '$(subst ','"'"',$(AUTH_PROXY_TARGET))' "$$local_port" "$$local_port" > "$$local_env_file"; \
 		else \
-			printf 'AUTH_PROXY_TARGET=%s\nVITE_PORT=%s\n__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=preview-local.go-cinch.top\n' '$(AUTH_PROXY_TARGET)' "$$local_port" > "$$env_file"; \
+			printf 'AUTH_PROXY_TARGET=%s\nVITE_PORT=%s\n__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=preview-local.go-cinch.top\n' '$(subst ','"'"',$(AUTH_PROXY_TARGET))' "$$local_port" > "$$local_env_file"; \
 		fi; \
 	fi; \
-	test ! -e "$$target_dir/$$selected_ui"
+	test ! -e "$$target_dir/$$selected_ui"; \
+	if [ "$$selected_ui" = 'shadcn-react' ]; then \
+		rm -rf "$$target_dir/.next/dev"; \
+	fi
 
 # Exercise real rendering with custom brands without touching local demos.
 test-branding:

@@ -6,7 +6,7 @@ export const systemRoutes: AppRouteRecord = {
   component: '/index/index',
   meta: {
     title: 'menus.system.title',
-    icon: 'ri:settings-3-line',
+    icon: 'lucide:settings',
     roles: [
       '*',
       '/system/user',
@@ -14,6 +14,7 @@ export const systemRoutes: AppRouteRecord = {
       '/system/role',
       '/system/action',
       '/system/dictionary',
+      '/system/mail-template',
       '/system/msg',
       '/system/developer'
     ]
@@ -25,7 +26,7 @@ export const systemRoutes: AppRouteRecord = {
       component: '/system/developer',
       meta: {
         title: 'menus.system.developer',
-        icon: 'ri:code-s-slash-line',
+        icon: 'lucide:code-xml',
         roles: ['*', '/system/developer'],
         keepAlive: true
       }
@@ -36,7 +37,7 @@ export const systemRoutes: AppRouteRecord = {
       component: '/system/user',
       meta: {
         title: 'menus.system.user',
-        icon: 'ri:user-line',
+        icon: 'lucide:users',
         roles: ['*', '/system/user'],
         keepAlive: true
       }
@@ -47,7 +48,7 @@ export const systemRoutes: AppRouteRecord = {
       component: '/system/role',
       meta: {
         title: 'menus.system.role',
-        icon: 'ri:shield-user-line',
+        icon: 'lucide:shield-check',
         roles: ['*', '/system/role'],
         keepAlive: true
       }
@@ -58,7 +59,7 @@ export const systemRoutes: AppRouteRecord = {
       component: '/system/user-group',
       meta: {
         title: 'menus.system.userGroup',
-        icon: 'ri:group-line',
+        icon: 'lucide:users-round',
         roles: ['*', '/system/user-group'],
         keepAlive: true
       }
@@ -69,7 +70,7 @@ export const systemRoutes: AppRouteRecord = {
       component: '/system/action',
       meta: {
         title: 'menus.system.action',
-        icon: 'ri:key-2-line',
+        icon: 'lucide:key-round',
         roles: ['*', '/system/action'],
         keepAlive: true
       }
@@ -80,19 +81,29 @@ export const systemRoutes: AppRouteRecord = {
       component: '/system/dictionary',
       meta: {
         title: 'menus.system.dictionary',
-        icon: 'ri:book-2-line',
+        icon: 'lucide:book-key',
         roles: ['*', '/system/dictionary'],
         keepAlive: true
       }
     },
 
     {
+      path: 'mail-template',
+      name: 'SystemMailTemplate',
+      component: '/system/mail-template',
+      meta: {
+        title: 'mailTemplate.title',
+        icon: 'lucide:mail',
+        roles: ['*', '/system/mail-template']
+      }
+    },
+    {
       path: 'msg',
       name: 'SystemMsg',
       component: '/system/msg',
       meta: {
         title: 'menus.system.msg',
-        icon: 'ri:notification-2-line',
+        icon: 'lucide:mail',
         roles: ['*', '/system/msg'],
         keepAlive: true
       }

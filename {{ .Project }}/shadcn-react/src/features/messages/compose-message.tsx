@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '@tanstack/react-form';
 import { useAppForm } from '@/lib/form';
 import { Button } from '@/components/ui/button';
@@ -13,56 +13,86 @@ import {
 import AssociationEditor from '@/features/system/components/association-editor';
 import { Label } from '@/components/ui/label';
 import { msgApi, msgChanged } from './api/service';
-import type { MsgInput } from './api/types';
+import type { MsgInput, Msg } from './api/types';
 import { useMsgLocale } from './locale';
 import { AdminDrawer } from '@/features/system/components/admin-ui';
+import { Icons } from '@/components/icons';
 import { useLocale } from '@/features/i18n/locale-context';
 import { parseDateTime } from './date-time';
-export default function ComposeMessage({ close, saved }: { close: () => void; saved: () => void }) {
+export default function ComposeMessage({
+  close,
+  saved
+}: {
+  close: () => void;
+  saved: (record: Msg) => void;
+}) {
   const tr = useMsgLocale(),
     { locale, timezone } = useLocale(),
     zone = timezone === 'local' ? new Intl.DateTimeFormat().resolvedOptions().timeZone : timezone;
   const [error, setError] = useState(''),
     [discard, setDiscard] = useState(false),
     [attempted, setAttempted] = useState(false);
-  const sendKey = useRef(''),
-    lastPayload = useRef('');
+  const [pending, setPending] = useState<Map<string, string>>(new Map());
+  const unknown = pending.size > 0;
+  function payloadFor(value: {
+    title: string;
+    content: string;
+    type: string;
+    scope: string;
+    recipient_ids: number[];
+    expiry: string;
+  }): MsgInput {
+    return {
+      title: value.title,
+      content: value.content,
+      type: value.type as MsgInput['type'],
+      scope: value.scope as MsgInput['scope'],
+      recipient_ids: value.scope === 'targeted' ? value.recipient_ids : [],
+      expired_at: value.expiry ? parseDateTime(value.expiry, zone) : null
+    };
+  }
   const form = useAppForm({
     defaultValues: {
       title: '',
       content: '',
       type: 'notice',
-      scope: 'all',
+      scope: '',
       recipient_ids: [] as number[],
       expiry: ''
     },
     onSubmit: async ({ value }) => {
       setError('');
-      const payload: MsgInput = {
-        title: value.title,
-        content: value.content,
-        type: value.type as MsgInput['type'],
-        scope: value.scope as MsgInput['scope'],
-        recipient_ids: value.scope === 'targeted' ? value.recipient_ids : [],
-        expired_at: value.expiry ? parseDateTime(value.expiry, zone) : null
-      };
-      const serialized = JSON.stringify(payload);
-      if (lastPayload.current !== serialized) {
-        lastPayload.current = serialized;
-        sendKey.current = crypto.randomUUID();
-      }
+      const payload = payloadFor(value);
+      const key = JSON.stringify(payload),
+        sendKey = pending.get(key) ?? crypto.randomUUID();
       try {
-        await msgApi.send(payload, sendKey.current);
+        const record = await msgApi.send(payload, sendKey);
+        setPending(new Map());
         msgChanged();
-        saved();
-      } catch (e) {
-        setError((e as Error).message);
+        saved(record);
+      } catch (error) {
+        const failure = error as Error & { status?: number; data?: { error_code?: string } };
+        if (failure.status === undefined || failure.status >= 500) {
+          setPending((old) => new Map(old).set(key, sendKey));
+        } else if (pending.has(key) && failure.status === 404) {
+          setPending((old) => {
+            const next = new Map(old);
+            next.delete(key);
+            return next;
+          });
+          setError(failure.message);
+        } else if (failure.data?.error_code === 'MSG_INVALID_RECIPIENT') {
+          setError(tr('invalidRecipients'));
+        } else setError(failure.message);
       }
     }
   });
   const scope = useStore(form.store, (s) => s.values.scope),
     dirty = useStore(form.store, (s) => s.isDirty),
     busy = useStore(form.store, (s) => s.isSubmitting);
+  const values = useStore(form.store, (state) => state.values);
+  const previous = pending.has(JSON.stringify(payloadFor(values)));
+  const sendText = tr(unknown ? (previous ? 'confirmSend' : 'sendAsNew') : 'send');
   useEffect(() => {
     if (attempted) void form.validateAllFields('submit');
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- repaint submitted validation errors when the application locale changes
@@ -86,19 +116,22 @@ export default function ComposeMessage({ close, saved }: { close: () => void; sa
       <AdminDrawer
         open
         title={tr('send')}
+        recordContext={{ entity: tr('manage'), mode: 'create', width: 600, busy }}
         onClose={requestClose}
         footer={
-          <DialogFooter className='mt-5'>
+          <DialogFooter className='w-full sm:justify-between'>
             <Button type='button' variant='outline' disabled={busy} onClick={requestClose}>
               {tr('cancel')}
             </Button>
             <Button type='submit' form='message-compose-form' disabled={busy} aria-busy={busy}>
-              {tr('send')}
+              <Icons.send />
+              {sendText}
             </Button>
           </DialogFooter>
         }
       >
         <form
+          data-testid='message-editor'
           id='message-compose-form'
           noValidate
           onSubmit={(e) => {
@@ -107,6 +140,11 @@ export default function ComposeMessage({ close, saved }: { close: () => void; sa
             void form.handleSubmit();
           }}
         >
+          {unknown && (
+            <p role='alert' className='mb-3 rounded border border-amber-500/50 p-3 text-sm'>
+              {tr('sendUnknown')}
+            </p>
+          )}
           <fieldset disabled={busy} className='space-y-4'>
             <form.AppField
               name='title'
@@ -141,10 +179,19 @@ export default function ComposeMessage({ close, saved }: { close: () => void; sa
                 />
               )}
             </form.AppField>
-            <form.AppField name='scope'>
+            <form.AppField
+              name='scope'
+              validators={{
+                onSubmit: ({ value }) =>
+                  !value
+                    ? { message: locale === 'zh-CN' ? '请选择发送范围' : 'Select an audience' }
+                    : undefined
+              }}
+            >
               {(field) => (
                 <field.SelectField
                   label={tr('scope')}
+                  required
                   options={['all', 'targeted'].map((value) => ({
                     value,
                     label: tr(value)
@@ -152,12 +199,12 @@ export default function ComposeMessage({ close, saved }: { close: () => void; sa
                 />
               )}
             </form.AppField>
-            {scope === 'targeted' && (
+            <div hidden={scope !== 'targeted'}>
               <form.Field
                 name='recipient_ids'
                 validators={{
                   onSubmit: ({ value }) =>
-                    !value.length || value.length > 1000
+                    scope === 'targeted' && (!value.length || value.length > 1000)
                       ? { message: tr('recipientError') }
                       : undefined
                 }}
@@ -169,7 +216,10 @@ export default function ComposeMessage({ close, saved }: { close: () => void; sa
                       resource='user'
                       kind='recipient'
                       value={field.state.value}
-                      onChange={(value) => field.handleChange(value.map(Number))}
+                      onChange={(value) => {
+                        setError('');
+                        field.handleChange(value.map(Number));
+                      }}
                     />
 
                     {field.state.meta.errors.map((err, i) => (
@@ -180,7 +230,7 @@ export default function ComposeMessage({ close, saved }: { close: () => void; sa
                   </div>
                 )}
               </form.Field>
-            )}
+            </div>
             <form.AppField
               name='expiry'
               validators={{

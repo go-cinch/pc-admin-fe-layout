@@ -1,9 +1,14 @@
 <script setup lang="ts">
-  import { computed, ref } from 'vue'
+  import { computed, ref, useId, watch } from 'vue'
   import { $t } from '@/locales'
   import { adminDate } from '@/utils/admin/model'
   import { useAdminTimezone } from '@/utils/admin/preferences'
+  import MessageTypeIcon from '@/components/common/MessageTypeIcon.vue'
   import { useInboxFeed } from './use-inbox-feed'
+  defineProps<{ messageTitle?: string }>()
+  const messageId = defineModel<number>('messageId')
+  const searchOptionsId = useId()
+  const activeSuggestion = ref(-1)
   const emit = defineEmits<{ close: [] }>(),
     zone = useAdminTimezone(),
     open = ref(false)
@@ -46,45 +51,98 @@
     readAll,
     confirmAction,
     check
-  } = useInboxFeed()
+  } = useInboxFeed(messageId)
   const text = (key: string, params: Record<string, string | number> = {}) =>
     $t(`pc.msg.${key}`, params)
   const all = computed(
     () => rows.value.length > 0 && rows.value.every((row) => selected.value.includes(row.id))
   )
+  const suggestionsOpen = computed(() => open.value && (options.value.length > 0 || suggesting.value))
+  watch(options, () => (activeSuggestion.value = -1))
   function changeFilter(value: string) {
     filter.value = value as typeof filter.value
   }
   function selectedOption(value: string) {
     open.value = false
+    activeSuggestion.value = -1
     choose(value)
+  }
+  function stepSuggestion(step: number) {
+    open.value = true
+    if (!options.value.length) return
+    const next = activeSuggestion.value < 0 && step < 0
+      ? options.value.length - 1
+      : activeSuggestion.value + step
+    activeSuggestion.value = (next + options.value.length) % options.value.length
+  }
+  function submitSearch() {
+    const option = suggestionsOpen.value ? options.value[activeSuggestion.value] : undefined
+    if (option) {
+      selectedOption(option.value)
+      return
+    }
+    open.value = false
+    search()
   }
 </script>
 <template>
   <section class="inbox-shell" data-testid="message-history" :aria-label="text('history')"
-    ><header
-      ><div class="inbox-heading"
-        ><div
-          ><p>{{ text('feedCenter') }}</p
-          ><h2>{{ text('inbox') }}</h2></div
-        ><ElButton text :aria-label="text('close')" @click="emit('close')"
-          ><ArtSvgIcon icon="ri:close-line" /></ElButton></div
-      ><div class="inbox-count"
-        ><ElTag v-if="unread !== undefined" data-testid="inbox-unread">{{
-          text('count', { count: unread })
-        }}</ElTag
-        ><ElButton
+  >
+    <header>
+      <div class="inbox-breadcrumb">
+        <span>{{ text('feedCenter') }}</span>
+        <span aria-hidden="true">/</span>
+        <span>{{ text('history') }}</span>
+        <ElButton text class="inbox-close" :aria-label="text('close')" @click="emit('close')">
+          <ArtSvgIcon icon="lucide:x" />
+        </ElButton>
+      </div>
+      <div class="inbox-title">
+        <h2>{{ text('inbox') }}</h2>
+        <ElTag v-if="unread !== undefined" data-testid="inbox-unread">
+          {{ text('count', { count: unread }) }}
+        </ElTag>
+        <ElButton
           v-if="canControl('read-all')"
-          text
-          :disabled="busy || loading || !unread"
+          link
+          type="primary"
+          :disabled="busy || loading"
           @click="readAll"
-          >{{ text('readAll') }}</ElButton
-        ></div
-      ><div class="inbox-search"
+        >
+          {{ text('readAll') }}
+        </ElButton>
+      </div>
+      <div
+        v-if="messageId !== undefined"
+        role="group"
+        :aria-label="text('activeFilters')"
+        data-testid="inbox-active-filters"
+        class="inbox-active-filters"
+      >
+        <ElTag>
+          {{ text('messageFilter', { title: messageTitle || rows.find((row) => row.id === messageId)?.title || text('selectedMessage') }) }}
+          <button
+            type="button"
+            class="inbox-filter-clear"
+            :disabled="busy"
+            :aria-label="text('clearMessageFilter')"
+            @click="messageId = undefined"
+          >
+            <ArtSvgIcon icon="lucide:x" />
+          </button>
+        </ElTag>
+      </div>
+      <div v-if="canControl('query')" class="inbox-search"
         ><ElInput
           v-model="draft"
+          container-role="combobox"
           :aria-label="text('searchMessages')"
+          aria-autocomplete="list"
+          :aria-expanded="suggestionsOpen"
+          :aria-controls="suggestionsOpen ? searchOptionsId : undefined"
+          :aria-activedescendant="suggestionsOpen && activeSuggestion >= 0 ? `${searchOptionsId}-${activeSuggestion}` : undefined"
           :placeholder="text('searchMessages')"
+          :disabled="busy"
           clearable
           autocomplete="off"
           @input="
@@ -99,26 +157,27 @@
               cancelSearch()
             }
           "
+          @click="open = true"
           @blur="
             () => {
               open = false
               scheduleSearch()
             }
           "
-          @keyup.enter="
-            () => {
-              open = false
-              search()
-            }
-          "
+          @keydown.down.prevent="stepSuggestion(1)"
+          @keydown.up.prevent="stepSuggestion(-1)"
+          @keyup.enter="submitSearch"
           @keydown.esc.stop="open = false"
-        /><div v-if="open && (options.length || suggesting)" role="listbox" class="search-options"
+        ><template #prefix><ArtSvgIcon icon="lucide:search" /></template></ElInput><div v-if="suggestionsOpen" :id="searchOptionsId" role="listbox" :aria-label="text('searchMessages')" class="search-options"
           ><ElSkeleton v-if="suggesting" animated :rows="2" /><button
-            v-for="option in options"
+            v-for="(option, index) in options"
             :key="option.value"
+            :id="`${searchOptionsId}-${index}`"
             type="button"
             role="option"
-            :aria-selected="false"
+            tabindex="-1"
+            :aria-selected="index === activeSuggestion"
+            :data-testid="option.source === 'backend' ? 'search-backend-result' : 'search-history-option'"
             @mousedown.prevent
             @click="selectedOption(option.value)"
             ><span
@@ -142,12 +201,13 @@
             @click="changeFilter(item.value)"
             >{{ item.label }}</button
           ></div
-        ><ElButton text :disabled="busy || loading" :aria-label="text('refresh')" @click="refresh()"
-          ><ArtSvgIcon icon="ri:refresh-line" /></ElButton
+        ><ElButton v-if="canControl('refresh')" text :disabled="busy || loading" :aria-label="text('refresh')" @click="refresh()"
+          ><ArtSvgIcon icon="lucide:refresh-cw" /></ElButton
         ><ElButton
           v-if="canSelect"
           text
           :disabled="busy || loading"
+          :aria-pressed="selecting"
           @click="
             () => {
               selecting = !selecting
@@ -202,7 +262,7 @@
         ><ElSkeleton v-for="id in 4" :key="id" animated :rows="3" /></div
       ><ElEmpty
         v-else-if="!rows.length && !error"
-        :description="text(query ? 'feedNoMatch' : filter === 'unread' ? 'feedNoUnread' : 'empty')"
+        :description="text(messageId !== undefined ? 'focusUnavailable' : query ? 'feedNoMatch' : filter === 'unread' ? 'feedNoUnread' : 'empty')"
       /><template v-for="(row, index) in rows" :key="row.id"
         ><div
           v-if="
@@ -212,19 +272,15 @@
           "
           class="inbox-day"
           >{{ adminDate(row.published_at, zone).slice(0, 10) }}</div
-        ><article class="inbox-message" data-testid="inbox-message" :aria-label="row.title"
+        ><article class="inbox-message" data-testid="inbox-message" :data-message-id="row.id" :aria-label="row.title" :class="{ 'is-target': messageId === row.id }"
           ><ElCheckbox
             v-if="selecting && canSelect"
             :model-value="selected.includes(row.id)"
             :disabled="busy || loading"
             :aria-label="`${text('select')} ${row.title}`"
             @change="check(row.id, Boolean($event))"
-          /><div v-else class="message-type"
-            ><ArtSvgIcon
-              :icon="
-                row.type === 'notice' ? 'ri:notification-3-line' : 'ri:information-line'
-              " /></div
-          ><div class="inbox-copy"
+          /><MessageTypeIcon v-else :type="row.type" />
+          <div class="inbox-copy"
             ><div class="inbox-meta"
               ><span>{{ text(row.type) }}</span
               ><time>{{ adminDate(row.published_at, zone) }}</time
@@ -302,8 +358,8 @@
     border-bottom: 1px solid var(--el-border-color);
     padding-bottom: 12px;
   }
-  .inbox-heading,
-  .inbox-count,
+  .inbox-breadcrumb,
+  .inbox-title,
   .inbox-toolbar,
   .inbox-selection {
     display: flex;
@@ -311,17 +367,34 @@
     justify-content: space-between;
     gap: 10px;
   }
-  .inbox-heading p {
+  .inbox-breadcrumb {
+    justify-content: start;
     font-size: 12px;
     color: var(--el-text-color-secondary);
   }
-  .inbox-heading h2 {
+  .inbox-close {
+    margin-inline-start: auto;
+  }
+  .inbox-title h2 {
     font-size: 22px;
     font-weight: 600;
-    margin-top: 10px;
   }
-  .inbox-count {
-    margin: 16px 0;
+  .inbox-title {
+    justify-content: start;
+    gap: 10px;
+    margin: 12px 0 16px;
+  }
+  .inbox-title .el-button {
+    margin-inline-start: auto;
+  }
+  .inbox-active-filters {
+    margin-bottom: 12px;
+  }
+  .inbox-filter-clear {
+    margin-inline-start: 4px;
+  }
+  .inbox-message.is-target {
+    background: var(--el-color-primary-light-9);
   }
   .inbox-search {
     position: relative;
@@ -351,7 +424,8 @@
     font-size: 13px;
     overflow-wrap: anywhere;
   }
-  .search-options button:hover {
+  .search-options button:hover,
+  .search-options button[aria-selected='true'] {
     background: var(--el-fill-color-light);
   }
   .search-options .el-tag {
@@ -413,18 +487,6 @@
     gap: 14px;
     padding: 20px 0;
     border-bottom: 1px solid var(--el-border-color-lighter);
-  }
-  .message-type {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-    width: 40px;
-    height: 40px;
-    border-radius: var(--el-border-radius-base);
-    background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
-    font-size: 21px;
   }
   .inbox-copy {
     flex: 1;

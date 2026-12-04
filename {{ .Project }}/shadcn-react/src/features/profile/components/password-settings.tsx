@@ -1,7 +1,6 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   changePassword,
@@ -10,47 +9,75 @@ import {
   type CaptchaPoint,
   type PointCaptcha
 } from '@/features/auth/api';
-import { PointCaptchaView } from '@/features/auth/components/point-captcha';
+import { PointCaptchaChallenge } from '@/features/auth/components/point-captcha';
+import {
+  AuthPasswordInput,
+  PasswordStrength
+} from '@/features/auth/components/auth-password-input';
 import { useLocale } from '@/features/i18n/locale-context';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { isValidPassword } from '@/features/auth/validation';
 
-export default function PasswordSettings() {
+export default function PasswordSettings({ onCancel }: { onCancel?: () => void }) {
   const [oldPassword, setOldPassword] = React.useState('');
   const [newPassword, setNewPassword] = React.useState('');
   const [confirm, setConfirm] = React.useState('');
   const { pick } = useLocale();
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [captcha, setCaptcha] = React.useState<PointCaptcha>();
+  const [challengeVersion, setChallengeVersion] = React.useState(0);
   const [points, setPoints] = React.useState<CaptchaPoint[]>([]);
   const [verified, setVerified] = React.useState(false);
+  const [checking, setChecking] = React.useState(false);
+  const [verificationFailed, setVerificationFailed] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
-  const updatePoints = React.useCallback(
-    async (next: CaptchaPoint[]) => {
-      setPoints(next);
-      setVerified(false);
-      if (!captcha || next.length !== captcha.target_count) return;
-      try {
-        const result = await request<{ verified: boolean; captcha?: PointCaptcha }>(
-          '/captcha/verify',
-          {
-            method: 'POST',
-            body: JSON.stringify({ captcha_id: captcha.captcha_id, captcha_points: next })
-          }
-        );
-        setVerified(result.verified);
-        if (!result.verified && result.captcha) setCaptcha(result.captcha);
-      } catch (error) {
-        toast.error(
-          error instanceof Error ? error.message : pick('Verification failed', '验证失败')
-        );
+  async function updatePoints(next: CaptchaPoint[]) {
+    setPoints(next);
+    setVerified(false);
+    if (!captcha || checking || next.length !== captcha.target_count) return;
+    setChecking(true);
+    setVerificationFailed(false);
+    try {
+      const result = await request<{ verified: boolean; captcha?: PointCaptcha }>(
+        '/captcha/verify',
+        {
+          method: 'POST',
+          body: JSON.stringify({ captcha_id: captcha.captcha_id, captcha_points: next })
+        }
+      );
+      setVerified(result.verified);
+      if (!result.verified) {
+        setPoints([]);
+        if (result.captcha) setCaptcha(result.captcha);
+        setVerificationFailed(true);
       }
-    },
-    [captcha, pick]
-  );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : pick('Verification failed', '验证失败'));
+    } finally {
+      setChecking(false);
+    }
+  }
+  async function refreshCaptcha() {
+    if (!captcha || checking) return;
+    setPoints([]);
+    setChecking(true);
+    setVerificationFailed(false);
+    try {
+      const next = await request<PointCaptcha>('/captcha', {
+        method: 'POST',
+        body: JSON.stringify({ captcha_id: captcha.captcha_id })
+      });
+      setCaptcha(next);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : pick('Verification failed', '验证失败'));
+    } finally {
+      setChecking(false);
+    }
+  }
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (busy || checking) return;
     const nextErrors: Record<string, string> = {};
     if (!oldPassword.trim())
       nextErrors.old = pick('Current password is required', '请输入当前密码');
@@ -87,8 +114,10 @@ export default function PasswordSettings() {
       ).data;
       if (data?.captcha_required && data.captcha) {
         setCaptcha(data.captcha);
+        setChallengeVersion((version) => version + 1);
         setPoints([]);
         setVerified(false);
+        setVerificationFailed(false);
       }
       toast.error(
         error instanceof Error ? error.message : pick('Password change failed', '密码修改失败')
@@ -98,7 +127,7 @@ export default function PasswordSettings() {
     }
   }
   return (
-    <form noValidate onSubmit={submit} className='space-y-4'>
+    <form noValidate onSubmit={submit} className='profile-password-form space-y-4'>
       {[
         {
           id: 'old',
@@ -124,10 +153,11 @@ export default function PasswordSettings() {
             {field.label}
             <span className='ml-1 text-destructive'>*</span>
           </Label>
-          <Input
+          <AuthPasswordInput
             id={field.id}
-            type='password'
+            autoComplete={field.id === 'old' ? 'current-password' : 'new-password'}
             value={field.value}
+            disabled={busy}
             aria-invalid={Boolean(errors[field.id])}
             aria-describedby={errors[field.id] ? `${field.id}-error` : undefined}
             onChange={(event) => {
@@ -139,6 +169,7 @@ export default function PasswordSettings() {
               });
             }}
           />
+          {field.id === 'new' && <PasswordStrength password={newPassword} />}
           {errors[field.id] && (
             <p id={`${field.id}-error`} role='alert' className='text-xs text-destructive'>
               {errors[field.id]}
@@ -147,21 +178,27 @@ export default function PasswordSettings() {
         </div>
       ))}
       {captcha && (
-        <PointCaptchaView
-          key={captcha.captcha_id}
+        <PointCaptchaChallenge
+          key={challengeVersion}
           captcha={captcha}
-          onChange={(value) => void updatePoints(value)}
-          onRefresh={() =>
-            void request<PointCaptcha>('/captcha', {
-              method: 'POST',
-              body: JSON.stringify({ captcha_id: captcha.captcha_id })
-            }).then(setCaptcha)
-          }
+          autoOpen={false}
+          passed={verified}
+          busy={busy || checking}
+          failed={verificationFailed}
+          onChange={(next) => void updatePoints(next)}
+          onRefresh={() => void refreshCaptcha()}
         />
       )}
-      <Button type='submit' disabled={busy}>
-        {busy ? pick('Saving…', '保存中…') : pick('Change password', '修改密码')}
-      </Button>
+      <div className='flex flex-wrap gap-2'>
+        <Button type='submit' disabled={busy || checking}>
+          {busy ? pick('Saving…', '保存中…') : pick('Update Password', '更新密码')}
+        </Button>
+        {onCancel && (
+          <Button type='button' variant='outline' disabled={busy} onClick={onCancel}>
+            {pick('Cancel', '取消')}
+          </Button>
+        )}
+      </div>
     </form>
   );
 }

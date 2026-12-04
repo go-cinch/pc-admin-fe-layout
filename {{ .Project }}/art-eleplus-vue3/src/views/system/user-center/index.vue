@@ -5,18 +5,26 @@
   import { AxiosError } from 'axios'
   import { changePassword, refreshPasswordCaptcha, verifyPasswordCaptcha } from '@/api/auth-service'
   import { fetchGetUserInfo } from '@/api/auth'
+  import PasswordStrength from '@/components/business/auth/PasswordStrength.vue'
+  import PointCaptcha from '@/components/business/auth/PointCaptcha.vue'
   import { useUserStore } from '@/store/modules/user'
   import { $t } from '@/locales'
+  import SecurityMethods from './SecurityMethods.vue'
   import ProfileCenter from './ProfileCenter.vue'
+  import ProfileSecuritySection from './ProfileSecuritySection.vue'
   import { isValidUserPassword } from '@/utils/auth-validation'
 
   defineOptions({ name: 'Profile' })
 
   const store = useUserStore()
-  const profileLoading = ref(false)
   const formRef = ref<FormInstance>()
+  const passwordSection = ref<InstanceType<typeof ProfileSecuritySection>>()
   const submitting = ref(false)
   const captcha = ref<PointCaptchaChallenge>()
+  const passwordOpen = ref(false)
+  const canChangePassword = computed(() =>
+    store.info.permission?.profile_actions?.includes('change_password')
+  )
   const form = reactive({
     oldPassword: '',
     newPassword: '',
@@ -39,7 +47,7 @@
     confirmPassword: [
       {
         validator: (_rule, value, callback) =>
-          String(value ?? '').trim() === form.newPassword.trim()
+          value === form.newPassword
             ? callback()
             : callback(new Error($t('profile.password.passwordMismatch'))),
         trigger: 'blur'
@@ -48,12 +56,7 @@
   }))
 
   async function loadProfile() {
-    profileLoading.value = true
-    try {
-      store.setUserInfo(await fetchGetUserInfo())
-    } finally {
-      profileLoading.value = false
-    }
+    store.setUserInfo(await fetchGetUserInfo())
   }
 
   function resetPasswordForm() {
@@ -65,8 +68,15 @@
     formRef.value?.clearValidate()
   }
 
+  async function cancelPassword() {
+    passwordOpen.value = false
+    resetPasswordForm()
+    await nextTick()
+    passwordSection.value?.focusAction()
+  }
+
   async function submitPassword() {
-    if (!(await formRef.value?.validate())) return
+    if (submitting.value || !(await formRef.value?.validate().catch(() => false))) return
     if (captcha.value && form.points.length !== captcha.value.target_count) {
       ElMessage.warning($t('auth.captchaRequired'))
       return
@@ -74,8 +84,8 @@
     submitting.value = true
     try {
       await changePassword(
-        form.oldPassword.trim(),
-        form.newPassword.trim(),
+        form.oldPassword,
+        form.newPassword,
         captcha.value ? { captchaId: captcha.value.captcha_id, points: form.points } : undefined
       )
       resetPasswordForm()
@@ -99,64 +109,99 @@
 </script>
 
 <template>
-  <div class="profile-page"
-    ><ProfileCenter>
-      <ElForm
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-position="top"
-        class="password-form"
-        @submit.prevent="submitPassword"
-      >
-        <ElFormItem :label="$t('profile.password.oldPassword')" prop="oldPassword">
-          <ElInput
-            v-model="form.oldPassword"
-            type="password"
-            show-password
-            autocomplete="current-password"
-            :placeholder="$t('profile.password.oldPasswordPlaceholder')"
-          />
-        </ElFormItem>
-        <ElFormItem :label="$t('profile.password.newPassword')" prop="newPassword">
-          <ElInput
-            v-model="form.newPassword"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            :placeholder="$t('profile.password.newPasswordPlaceholder')"
-          />
-        </ElFormItem>
-        <ElFormItem :label="$t('profile.password.confirmPassword')" prop="confirmPassword">
-          <ElInput
-            v-model="form.confirmPassword"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            :placeholder="$t('profile.password.confirmPasswordPlaceholder')"
-          />
-        </ElFormItem>
-        <ElFormItem v-if="captcha">
-          <PointCaptcha
-            v-model="form.points"
-            :captcha="captcha"
-            :refresh="refreshPasswordCaptcha"
-            :verify="verifyPasswordCaptcha"
-            @update="captcha = $event"
-          />
-        </ElFormItem>
-        <ElButton native-type="submit" type="primary" :loading="submitting">
-          {{ $t('profile.password.update') }}
-        </ElButton>
-      </ElForm></ProfileCenter
-    ></div
-  >
+  <div class="profile-page">
+    <ProfileCenter>
+      <SecurityMethods>
+        <template #password>
+          <ProfileSecuritySection
+            v-if="canChangePassword"
+            ref="passwordSection"
+            v-model:open="passwordOpen"
+            icon="lucide:lock-keyhole"
+            :title="$t('profile.tabs.changePassword')"
+            :action="$t('profile.tabs.changePassword')"
+            :busy="submitting"
+          >
+            <ElAlert
+              :title="$t('pc.profile-center.passwordNotice')"
+              type="warning"
+              show-icon
+              :closable="false"
+              class="password-notice"
+            />
+            <ElForm
+              ref="formRef"
+              class="profile-password-form"
+              data-testid="profile-password"
+              :model="form"
+              :rules="rules"
+              label-position="top"
+              @submit.prevent="submitPassword"
+            >
+              <ElFormItem :label="$t('profile.password.oldPassword')" prop="oldPassword">
+                <ElInput
+                  v-model="form.oldPassword"
+                  type="password"
+                  show-password
+                  autocomplete="current-password"
+                  :placeholder="$t('profile.password.oldPasswordPlaceholder')"
+                />
+              </ElFormItem>
+              <ElFormItem :label="$t('profile.password.newPassword')" prop="newPassword">
+                <ElInput
+                  v-model="form.newPassword"
+                  type="password"
+                  show-password
+                  autocomplete="new-password"
+                  :placeholder="$t('profile.password.newPasswordPlaceholder')"
+                />
+                <PasswordStrength :password="form.newPassword" />
+              </ElFormItem>
+              <ElFormItem :label="$t('profile.password.confirmPassword')" prop="confirmPassword">
+                <ElInput
+                  v-model="form.confirmPassword"
+                  type="password"
+                  show-password
+                  autocomplete="new-password"
+                  :placeholder="$t('profile.password.confirmPasswordPlaceholder')"
+                />
+              </ElFormItem>
+              <ElFormItem v-if="captcha">
+                <PointCaptcha
+                  v-model="form.points"
+                  :captcha="captcha"
+                  :refresh="refreshPasswordCaptcha"
+                  :verify="verifyPasswordCaptcha"
+                  :disabled="submitting"
+                  @update="captcha = $event"
+                />
+              </ElFormItem>
+              <ElButton native-type="submit" type="primary" :loading="submitting">
+                {{ $t('profile.password.update') }}
+              </ElButton>
+              <ElButton text :disabled="submitting" @click="cancelPassword">
+                {{ $t('common.cancel') }}
+              </ElButton>
+            </ElForm>
+          </ProfileSecuritySection>
+        </template>
+      </SecurityMethods>
+    </ProfileCenter>
+  </div>
 </template>
 <style scoped>
-  .password-form {
-    max-width: 520px;
-  }
   .profile-page {
     min-width: 0;
+  }
+
+  .password-notice {
+    width: max-content;
+    max-width: 100%;
+    margin-bottom: 20px;
+  }
+  .profile-password-form :deep(.el-form-item__error) {
+    position: static;
+    width: 100%;
+    margin-top: 4px;
   }
 </style>

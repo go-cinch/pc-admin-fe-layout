@@ -152,6 +152,8 @@
     "count": "{count} members"
   },
   "audit": {
+    "loginEvents": "Login events",
+    "mfaChallenge": "MFA required",
     "menu": "Audit",
     "login": "Login logs",
     "operation": "Operation logs",
@@ -237,6 +239,8 @@
     "copyTrace": "Copy trace ID",
     "copied": "Copied",
     "copyError": "Unable to copy. Select and copy the text.",
+    "verificationFingerprint": "Verification fingerprint",
+    "verifiedAt": "Verified at",
     "errorInfo": "Error information",
     "requestFailed": "The request did not complete successfully.",
     "noTrace": "Not recorded",
@@ -430,6 +434,9 @@
     "recipientsUnavailable": "Recipient information unavailable",
     "feedAll": "All",
     "feedCenter": "Message center",
+    "activeFilters": "Active filters",
+    "clearMessageFilter": "Clear message filter",
+    "messageFilter": "Message: {title}",
     "feedFilters": "Filter messages",
     "feedSelectLoaded": "Select loaded messages",
     "feedUpdates": "Messages updated. Refresh",

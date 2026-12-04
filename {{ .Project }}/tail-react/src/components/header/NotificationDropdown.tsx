@@ -6,7 +6,7 @@ import { useSelectedTimezone, readAdminTimezone } from "@/utils/admin/timezone";
 import { Dropdown } from "@/components/ui/dropdown/Dropdown";
 import { Modal } from "@/components/ui/modal";
 import Button from "@/components/ui/button/Button";
-import { BellAltIcon, CheckCircleIcon, CloseLineIcon } from "@/icons";
+import { BellIcon, CircleCheckBigIcon, CircleXIcon, MailCheckIcon } from "@/icons";
 import { useMessages, useUnreadCount } from "@/hooks/useMessages";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +14,11 @@ import MessagePage from "@/pages/System/MessagePage";
 function date(value: number, zone = readAdminTimezone()) {
   return adminDate(value, zone);
 }
-export default function NotificationDropdown() {
+export default function NotificationDropdown({ menu = false }: { menu?: boolean }) {
+  const auth=useAuth();
+  return messagePermissions(auth).canRead ? <AccountNotifications key={auth.user?.id} menu={menu} /> : null;
+}
+function AccountNotifications({ menu }: { menu: boolean }) {
   const { t } = useTranslation(),
     tr = (key: string) => t(`msg.${key}`);
 
@@ -22,29 +26,34 @@ export default function NotificationDropdown() {
   const timezone = useSelectedTimezone();
   const [open, setOpen] = useState(false),
     [historyOpen, setHistoryOpen] = useState(false),
+    [initialId, setInitialId] = useState<number>(),
     count = useUnreadCount(),
-    m = useMessages(false, open && canRead, tr, (v) => new Date(v).valueOf());
+    m = useMessages(false, open && canRead, tr, (v) => new Date(v).valueOf(), undefined, 5);
   return (
     <div className="relative">
       <button
-        aria-label={tr("inbox")}
+        data-testid="message-bell" aria-expanded={open} aria-label={tr("inbox")}
         aria-description={
           (count ?? 0) > 0 ? t("msg.count", { count }) : undefined
         }
-        className="relative flex size-10 items-center justify-center rounded-full border border-gray-200 text-gray-500 hover:bg-gray-100 dark:border-gray-800 dark:text-gray-400 dark:hover:bg-gray-800"
+        type="button"
+        className={menu
+          ? "relative flex w-full items-center gap-3 rounded-sm px-3 py-2 text-start text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/5"
+          : "relative flex size-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"}
         onClick={() => setOpen((v) => !v)}
         title={tr("inbox")}
       >
-        <BellAltIcon className="size-5" />
+        <BellIcon aria-hidden="true" className="size-4 shrink-0" />
+        {menu && <span>{tr("inbox")}</span>}
         {(count ?? 0) > 0 && (
           <span
-            className="absolute end-2 top-2 size-2 rounded-full bg-brand-500"
+            className={menu ? "ms-auto size-2 shrink-0 rounded-full bg-brand-500" : "absolute end-0.5 top-0.5 size-2 rounded-full bg-brand-500"}
             data-testid="message-unread-dot"
           />
         )}
       </button>
       <Dropdown
-        className="absolute end-0 mt-2 w-max max-w-[min(25rem,calc(100vw-1.5rem))] min-w-[min(18rem,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-gray-200 bg-white p-0 shadow-theme-lg dark:border-gray-800 dark:bg-gray-900"
+        className="absolute end-0 mt-2 w-max max-w-[min(25rem,calc(100vw-1.5rem))] min-w-[min(18rem,calc(100vw-1.5rem))] overflow-hidden rounded-lg border border-gray-200 bg-white p-0 shadow-theme-lg dark:border-gray-800 dark:bg-gray-900"
         isOpen={open}
         onClose={() => setOpen(false)}
       >
@@ -53,8 +62,8 @@ export default function NotificationDropdown() {
           role="region"
           aria-label={tr("notifications")}
         >
-          <header className="flex items-center justify-between gap-4 px-4 py-3">
-            <h2 className="text-sm font-medium text-gray-800 dark:text-gray-100">
+          <header className="flex min-h-14 items-center justify-between gap-4 px-4 py-3">
+            <h2 className="text-base text-gray-800 dark:text-gray-100">
               {tr("notifications")}
             </h2>
             {canControl("read-all") && <button
@@ -64,18 +73,31 @@ export default function NotificationDropdown() {
               disabled={m.busy || m.loading || !m.total}
               onClick={() => void m.readAll()}
             >
-              <CheckCircleIcon className="size-4" />
+              <MailCheckIcon aria-hidden="true" className="size-4" />
             </button>}
           </header>
-          {m.error && (
-            <p role="alert" className="px-4 text-sm text-error-500">
-              {m.error}
-            </p>
-          )}
           <ul className="max-h-90 overflow-y-auto">
+            {m.loading && m.rows.length === 0 && (
+              Array.from({ length: 4 }, (_, index) => (
+                <li
+                  key={index}
+                  aria-hidden="true"
+                  className="grid animate-pulse grid-cols-[40px_minmax(0,1fr)_24px] items-center gap-3 border-t border-gray-200 p-3 dark:border-gray-800"
+                >
+                  <span className="size-10 self-start rounded-lg bg-gray-100 dark:bg-gray-800" />
+                  <span className="grid gap-1">
+                    <span className="h-5 w-1/2 rounded bg-gray-100 dark:bg-gray-800" />
+                    <span className="h-5 w-full rounded bg-gray-100 dark:bg-gray-800" />
+                    <span className="h-5 w-2/3 rounded bg-gray-100 dark:bg-gray-800" />
+                  </span>
+                  <span className="size-6 rounded-md bg-gray-100 dark:bg-gray-800" />
+                </li>
+              ))
+            )}
             {m.rows.map((row) => (
               <li
                 className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 border-t border-gray-200 p-3 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800"
+                aria-busy={m.busy || m.loading}
                 key={row.id}
               >
                 <div data-testid="notification-avatar" className="self-start">
@@ -88,7 +110,8 @@ export default function NotificationDropdown() {
                   className="flex min-w-0 flex-col gap-1 text-start"
                   onClick={() => {
                     setOpen(false);
-                    void m.openDetail(row);
+                    setInitialId(row.id);
+                    setHistoryOpen(true);
                   }}
                 >
                   <span
@@ -122,22 +145,29 @@ export default function NotificationDropdown() {
                   }
                 >
                   {row.read_at ? (
-                    <CloseLineIcon className="size-4" />
+                    <CircleXIcon aria-hidden="true" className="size-4" />
                   ) : (
-                    <CheckCircleIcon className="size-4" />
+                    <CircleCheckBigIcon aria-hidden="true" className="size-4" />
                   )}
                 </button>}
               </li>
             ))}
           </ul>
-          {!m.rows.length && (
-            <p className="flex min-h-36 items-center justify-center px-4 text-sm text-gray-500">
-              {m.loading ? t("common.loading") : tr("empty")}
-            </p>
+          {!m.rows.length && !m.loading && (
+            <div className="flex min-h-24 flex-col items-center justify-center gap-2 p-6 text-sm text-gray-500 dark:text-gray-400">
+              {m.error ? (
+                <div role="alert" className="grid justify-items-center gap-2 text-center">
+                  <p>{m.error}</p>
+                  <button type="button" onClick={() => void m.load()} className="text-brand-500 hover:underline">
+                    {tr("retry")}
+                  </button>
+                </div>
+              ) : tr("empty")}
+            </div>
           )}
           <footer className="flex items-center justify-between gap-4 border-t border-gray-200 px-4 py-3 dark:border-gray-800">
             {canControl("delete-selected") && <button
-              className="rounded-md px-2 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+              className="h-8 rounded-md px-3 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
               disabled={m.busy || m.loading || !m.rows.length}
               onClick={m.clearPreview}
             >
@@ -146,8 +176,10 @@ export default function NotificationDropdown() {
             {canRead && <Button
               type="button"
               size="sm"
+              className="ms-auto h-8 !rounded-md !px-3 !py-0"
               onClick={() => {
                 setOpen(false);
+                setInitialId(undefined);
                 setHistoryOpen(true);
               }}
             >
@@ -156,29 +188,6 @@ export default function NotificationDropdown() {
           </footer>
         </section>
       </Dropdown>
-      <Modal
-        ariaLabel={tr("detail")}
-        isOpen={m.detail}
-        onClose={m.closeDetail}
-        showCloseButton={false}
-        className="m-4 max-w-xl p-6"
-      >
-        <h2 className="mb-4 text-xl">{tr("detail")}</h2>
-        {m.selected && (
-          <>
-            <h3>{m.selected.title}</h3>
-            <p className="text-xs text-gray-500">
-              {date(m.selected.published_at)}
-            </p>
-            <p className="my-4 max-h-96 overflow-auto break-words whitespace-pre-wrap">
-              {m.selected.content}
-            </p>
-          </>
-        )}
-        <Button type="button" variant="outline" onClick={m.closeDetail}>
-          {tr("cancel")}
-        </Button>
-      </Modal>
       <Modal
         ariaLabel={tr("confirm")}
         isOpen={!!m.confirmation}
@@ -212,7 +221,7 @@ export default function NotificationDropdown() {
         </div>
       </Modal>
       {historyOpen && (
-        <MessagePage embedded onClose={() => setHistoryOpen(false)} />
+        <MessagePage embedded initialId={initialId} onClose={() => setHistoryOpen(false)} />
       )}
     </div>
   );

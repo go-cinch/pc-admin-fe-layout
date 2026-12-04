@@ -19,6 +19,7 @@
   "all": "Everyone",
   "targeted": "Selected users",
   "recipients": "Recipients",
+  "viewRecipient": "View user {username}",
   "expiry": "Expires at",
   "noExpiry": "No expiry",
   "published": "Published at",
@@ -36,6 +37,7 @@
   "view": "View",
   "refresh": "Refresh",
   "empty": "No messages",
+  "focusUnavailable": "This message is unavailable or does not match the current filters.",
   "error": "Unable to load. Please retry.",
   "retry": "Retry",
   "cancel": "Cancel",
@@ -72,5 +74,10 @@
   "deleteSelected": "Delete selected",
   "readSelectedConfirm": "Mark selected messages as read?",
   "deleteSelectedConfirm": "Delete selected messages from your inbox?",
-  "deleteSelectedGlobalConfirm": "Delete selected messages for every recipient?"
+  "deleteSelectedGlobalConfirm": "Delete selected messages for every recipient?",
+  "sendUnknown": "Delivery is unconfirmed. Confirm the original send or send an edited draft as a new message.",
+  "confirmSend": "Confirm delivery",
+  "sendWithdrawn": "The message was sent and later withdrawn.",
+  "sendAsNew": "Send as new message",
+  "invalidRecipients": "Some recipients are no longer available. Remove or replace them before sending again."
 }

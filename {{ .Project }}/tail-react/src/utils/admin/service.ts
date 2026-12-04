@@ -51,14 +51,15 @@ export function associationOptions(
     `/${resource}?${queryText({ p: 1, s: 20, ...params, f })}`,
   );
 }
-export function getAuditList(kind: "login" | "operation", params: AdminQuery) {
-  return request<AdminPage<AuditEvent>>(`/audit/${kind}?${queryText(params)}`);
+export function getAuditList(kind: "login" | "operation", params: AdminQuery, signal?: AbortSignal) {
+  return request<AdminPage<AuditEvent>>(`/audit/${kind}?${queryText(params)}`, { signal });
 }
 export function getAuditSummary(
   kind: "login" | "operation",
   params: AdminQuery & { f: string },
+  signal?: AbortSignal,
 ) {
-  return request<AuditSummary>(`/audit/${kind}/summary?${queryText(params)}`);
+  return request<AuditSummary>(`/audit/${kind}/summary?${queryText(params)}`, { signal });
 }
 export function getAuditDetail(kind: "login" | "operation", id: number) {
   return request<AuditEvent>(`/audit/${kind}/detail/${id}?f=${auditDetailFields[kind]}`);

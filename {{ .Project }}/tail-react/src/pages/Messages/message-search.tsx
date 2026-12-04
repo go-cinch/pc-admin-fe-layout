@@ -49,17 +49,19 @@ export default function MessageSearch({
     onSearch(next);
   }
   return (
-    <div className="relative min-w-60 flex-1">
-      <label className="mb-2 block text-sm">{text("msg.keyword")}</label>
+    <div className="relative flex w-full items-center gap-2 sm:w-auto" data-testid="message-search">
+      <label aria-hidden="true" className="shrink-0 text-sm after:content-[':']">{text("msg.keyword")}</label>
       <input
+        role="combobox" aria-autocomplete="list" aria-expanded={open && (history.length > 0 || suggestions.length > 0)} aria-controls="sent-message-options"
         aria-label={text("msg.searchMessages")}
         placeholder={text("msg.searchMessages")}
-        className="w-full rounded-lg border bg-transparent p-2.5 text-sm"
+        className="h-8 min-w-0 flex-1 rounded-md border border-gray-300 bg-transparent px-2.5 text-sm sm:w-70 dark:border-gray-700"
         value={draft}
         onChange={(event) => {
           setDraft(event.target.value);
           if (!event.target.value.trim()) search("");
         }}
+        onClick={()=>setOpen(true)}
         onFocus={() => {
           clearTimeout(timer.current);
           setOpen(true);
@@ -69,6 +71,7 @@ export default function MessageSearch({
           timer.current = setTimeout(() => search(), 300);
         }}
         onKeyDown={(event) => {
+          if(event.key === "Escape"){event.stopPropagation();setOpen(false);}
           if (event.key === "Enter") {
             event.preventDefault();
             search();
@@ -76,14 +79,14 @@ export default function MessageSearch({
         }}
       />
       {open && (
-        <div className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border bg-white p-2 shadow-lg dark:bg-gray-900">
+        <div role="listbox" id="sent-message-options" className="absolute end-0 top-full z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border bg-white p-2 shadow-lg sm:w-70 dark:bg-gray-900">
           {[...new Set([...history, ...suggestions])]
             .filter((value) =>
               value.toLocaleLowerCase().includes(draft.toLocaleLowerCase()),
             )
             .map((value) => (
               <button
-                type="button"
+                role="option" aria-selected={false} type="button"
                 key={value}
                 className="block w-full p-2 text-start text-sm break-words hover:bg-gray-100 dark:bg-gray-800"
                 onMouseDown={(event) => event.preventDefault()}

@@ -41,6 +41,15 @@ const mocks = new Map([
     "import {ref}from'vue';export const useAdminTimezone=()=>ref('UTC')"
   ],
   [`${root}/src/utils/admin/statistics-warning.ts`, 'export const useStatisticsWarning=()=>false'],
+  [`${root}/src/directives/skeleton.ts`, 'export const vSkeleton={}'],
+  [
+    `${root}/src/components/catalog/element-adapter.ts`,
+    "export const Alert='section',Button='button',IconifyIcon='span'"
+  ],
+  [
+    `${root}/src/views/system/components/action-groups.ts`,
+    "export { applyGroupOrder } from './action-group-model'; export const savePermissionGroupOrder=async()=>{}"
+  ],
   [
     `${root}/src/locales/catalog.ts`,
     stub(
@@ -49,7 +58,8 @@ const mocks = new Map([
   ],
   [
     `${root}/src/locales/index.ts`,
-    stub(`export const catalogLabel=(_kind,key)=>state.names[state.locale.value][key]??key;
+    stub(`export const catalogLabel=(_kind,key)=>{void state.revision.value;return state.names[state.locale.value][key]??key};
+    export const refreshI18nCatalog=async()=>{};
     export const $t=(key,params={})=>{
       const zh=state.locale.value==='zh';
       if(key.endsWith('.ungrouped'))return zh?'未分组':'Ungrouped';
@@ -60,6 +70,15 @@ const mocks = new Map([
   ]
 ])
 const folder = await mkdtemp(resolve(tmpdir(), 'art-overview-labels-'))
+const views = `${root}/src/views/system/components`
+const entry = `${folder}/entry.ts`
+await writeFile(
+  entry,
+  `
+  export { default as Overview } from ${JSON.stringify(`${views}/ManagementOverview.vue`)};
+  export { default as ActionGroupNav } from ${JSON.stringify(`${views}/action-group-nav.vue`)};
+`
+)
 const built = await build({
   root,
   configFile: false,
@@ -69,7 +88,7 @@ const built = await build({
   build: {
     write: false,
     minify: false,
-    lib: { entry: `${root}/src/views/system/components/ManagementOverview.vue`, formats: ['es'] },
+    lib: { entry, formats: ['es'] },
     rollupOptions: { external: ['vue'] }
   }
 })
@@ -78,7 +97,7 @@ const chunk = output.find((item) => item.type === 'chunk')
 if (!chunk || chunk.type !== 'chunk') throw new Error('Missing overview module')
 await writeFile(`${folder}/overview.mjs`, chunk.code)
 await symlink(resolve(root, 'node_modules'), `${folder}/node_modules`)
-const { default: Overview } = await import(pathToFileURL(`${folder}/overview.mjs`).href)
+const { Overview, ActionGroupNav } = await import(pathToFileURL(`${folder}/overview.mjs`).href)
 
 type HostNode = {
   type: string
@@ -127,7 +146,8 @@ function renderer() {
 }
 const flush = () => new Promise((resolve) => setImmediate(resolve))
 const nodes = (root: HostNode): HostNode[] => [root, ...root.children.flatMap(nodes)]
-const text = (root: HostNode): string => root.text + root.children.map(text).join('')
+const text = (root: HostNode): string =>
+  root.type === 'comment' ? '' : root.text + root.children.map(text).join('')
 async function mount(resource = 'role', overrides: Record<string, unknown> = {}) {
   state.locale.value = 'en'
   const props = reactive({
@@ -141,13 +161,22 @@ async function mount(resource = 'role', overrides: Record<string, unknown> = {})
   })
   const filters: unknown[] = []
   const groups: unknown[] = []
+  const selections: unknown[] = []
   const app = renderer().createApp({
     render: () =>
-      h(Overview, {
-        ...props,
-        onFilter: (value: unknown) => filters.push(value),
-        onGroup: (value: unknown) => groups.push(value)
-      })
+      resource === 'action'
+        ? h(ActionGroupNav, {
+            groups: state.summary.groups,
+            selected: ['admin:system:role'],
+            editable: false,
+            loading: false,
+            onSelect: (value: unknown) => selections.push(value)
+          })
+        : h(Overview, {
+            ...props,
+            onFilter: (value: unknown) => filters.push(value),
+            onGroup: (value: unknown) => groups.push(value)
+          })
   })
   const block = defineComponent({
     setup:
@@ -161,10 +190,12 @@ async function mount(resource = 'role', overrides: Record<string, unknown> = {})
   app.mount(root)
   await flush()
   const buttons = () =>
-    nodes(root)
-      .find((item) => item.props.class === 'overview-groups')!
-      .children.filter((item) => item.type === 'button')
-  return { props, filters, groups, buttons, close: () => app.unmount() }
+    resource === 'action'
+      ? nodes(root).filter((item) => item.type === 'button' && item.props.class === 'group-select')
+      : nodes(root)
+          .find((item) => item.props.class === 'group-bars')!
+          .children.filter((item) => item.type === 'button')
+  return { props, filters, groups, selections, buttons, close: () => app.unmount() }
 }
 test('Role distribution uses localized names and accessible labels while preserving canonical AND keys', async () => {
   const page = await mount()
@@ -198,25 +229,31 @@ test('Role distribution uses localized names and accessible labels while preserv
     page.close()
   }
 })
-test('Action distribution refreshes catalog names without changing exact filter payloads', async () => {
-  const page = await mount('action', {
-    filters: { groups_exact: JSON.stringify(['admin:system:role']) }
-  })
+test('Action group navigation refreshes catalog names while selecting canonical group keys', async () => {
+  const page = await mount('action')
   try {
-    page.buttons()[0].props.onClick()
-    assert.deepEqual(page.filters, [
-      { groups_exact: JSON.stringify(['admin:system:role', 'admin:system:user']) }
-    ])
+    const user = () => page.buttons().find((button) => text(button).endsWith('8'))!
+    const role = () => page.buttons().find((button) => text(button).endsWith('2'))!
+    assert.equal(role().props['aria-pressed'], true)
+    user().props.onClick()
+    assert.deepEqual(page.selections, ['admin:system:user'])
     state.names.en!['admin:system:user'] = 'People'
     state.revision.value++
     await flush()
-    assert.equal(text(page.buttons()[0]), 'People8')
-    assert.equal(page.buttons()[0].props['aria-label'], 'Filter permission group: People')
-    assert.equal(
-      page.buttons()[2].props['aria-label'],
-      'Filter permission group: admin:custom:unknown'
+    assert.equal(text(user()), 'People8')
+    assert.equal(user().props['aria-label'], 'Filter permission group: People')
+    assert.ok(
+      page
+        .buttons()
+        .some(
+          (button) => button.props['aria-label'] === 'Filter permission group: admin:custom:unknown'
+        )
     )
-    assert.equal(page.buttons()[3].props['aria-label'], 'Filter permission group: Ungrouped')
+    assert.ok(
+      page
+        .buttons()
+        .some((button) => button.props['aria-label'] === 'Filter permission group: Ungrouped')
+    )
   } finally {
     state.names.en!['admin:system:user'] = 'User'
     state.revision.value++

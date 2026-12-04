@@ -202,6 +202,7 @@ export interface RingChartProps extends BaseChartProps, InteractionProps {
   data: PieDataItem[]
   /** 内外半径 */
   radius?: string[]
+  roseType?: 'radius' | 'area'
   /** 边框圆角 */
   borderRadius?: number
   /** 中心文本 */

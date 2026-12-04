@@ -32,7 +32,7 @@ Range changes show a fixed-height native Skeleton until the matching summary is 
 
 ## Validation and design references
 
-The generated preview runs on port 5666 with auth on port 8081. The E2E repository covers login audits in `tests/vben-antd-vue3/audit-login/` and operation audits in `tests/vben-antd-vue3/audit-operation/`. See the E2E repository README for the deployed test environment and Make commands.
+The generated development frontend uses port `[[scaffold .Computed.http_port scaffold]]` and targets Auth on port `8080` by default. The E2E repository covers login audits in `tests/vben-antd-vue3/audit-login/` and operation audits in `tests/vben-antd-vue3/audit-operation/`. See the E2E repository README for the deployed test environment and Make commands.
 
 Research informed interaction concepts, not copied layouts or source code:
 

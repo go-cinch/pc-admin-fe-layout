@@ -13,12 +13,13 @@
   import { IconifyIcon } from '@/components/catalog/element-adapter'
   import { $te } from '@/locales'
   import { getPermissionCatalog } from '@/api/permission-catalog'
-  import { $t, catalogLabel, refreshI18nCatalog } from '@/locales'
+  import { $t, catalogLabel } from '@/locales'
   import {
     catalogDefaultLocale,
     catalogGroupOrder,
     catalogGroupWords,
-    catalogLanguages
+    catalogLanguages,
+    ensureI18nCatalog
   } from '@/locales/catalog'
   import { actionWordPattern } from './action-config'
   import { automaticActionName } from './action-name'
@@ -266,7 +267,7 @@
     loading.value = true
     failed.value = false
     try {
-      const [result] = await Promise.all([getPermissionCatalog(), refreshI18nCatalog()])
+      const [result] = await Promise.all([getPermissionCatalog(), ensureI18nCatalog()])
       catalog.value = result
       if (!languages.value.length) throw new Error('Missing catalog languages')
     } catch {
@@ -279,11 +280,10 @@
 </script>
 <template>
   <div class="action-editor" data-testid="action-editor">
-    <Alert v-if="failed" type="warning" show-icon :message="$t('action-editor.catalogError')"
-      ><template #action
-        ><Button size="small" @click="loadCatalog">{{ $t('common.retry') }}</Button></template
-      ></Alert
-    >
+    <div v-if="failed" role="status" class="mb-4 flex min-h-16 items-center justify-center">
+      <span class="sr-only">{{ $t('action-editor.catalogError') }}</span>
+      <Button size="small" @click="loadCatalog">{{ $t('common.retry') }}</Button>
+    </div>
     <Spin :spinning="loading" :tip="$t('action-editor.catalogLoading')">
       <section class="permission-identity" :aria-label="$t('system-editor.basic')">
         <FormItem name="group" :label="$t('system-insights.businessGroups')" required>

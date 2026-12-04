@@ -1,62 +1,66 @@
+import { useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
+import { useAuth } from "@/context/AuthContext";
 import Avatar from "@/components/ui/avatar/Avatar";
 import { Dropdown } from "@/components/ui/dropdown/Dropdown";
-import { useAuth } from "@/context/AuthContext";
-import { LogoutIcon, UserCircleIcon } from "@/icons";
-import { useState } from "react";
-import { useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router";
+import { UserStrokeIcon } from "@/icons";
 
-export default function UserDropdown() {
-  const { t } = useTranslation();
-  const auth = useAuth();
-  const navigate = useNavigate();
+export default function UserDropdown({
+  accountActions,
+  items,
+}: {
+  accountActions: (close: () => void) => ReactNode;
+  items: (close: () => void) => ReactNode;
+}) {
+  const { t } = useTranslation(),
+    { user } = useAuth();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <div className="relative">
+    <div
+      className="relative"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        event.stopPropagation();
+        setOpen(false);
+        trigger.current?.focus();
+      }}
+    >
       <button
-        aria-label={t("header.account")}
-        className="flex items-center gap-3 text-gray-700 dark:text-gray-300"
-        onClick={() => setOpen((value) => !value)}
+        ref={trigger}
         type="button"
+        aria-label={user?.username || t("header.account")}
+        title={t("header.account")}
+        data-testid="user-avatar"
+        aria-expanded={open}
+        className="dropdown-toggle ms-1 me-2 rounded-full p-1.5 text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+        onClick={() => setOpen((v) => !v)}
       >
-        <Avatar alt={auth.user?.username || ""} size="medium" />
-        <span className="hidden text-sm font-medium lg:block">
-          {auth.user?.username}
-        </span>
-        <span className="text-xs">⌄</span>
+        <Avatar alt={user?.username || ""} size="small" status="online" />
       </button>
       <Dropdown
-        className="absolute inset-e-0 mt-3 flex w-64 flex-col rounded-2xl border border-gray-200 bg-white p-3 shadow-theme-lg dark:border-gray-800 dark:bg-gray-dark"
+        className="end-2 mt-1 flex min-w-60 flex-col rounded-lg p-0 pb-1"
         isOpen={open}
         onClose={() => setOpen(false)}
       >
-        <div className="border-b border-gray-200 px-2 pb-3 dark:border-gray-800">
-          <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
-            {auth.user?.username}
-          </p>
-          <p className="text-xs text-gray-500">
-            {auth.user?.role?.name || auth.user?.code}
-          </p>
+        <div className="flex items-center gap-2 border-b border-gray-200 p-3 dark:border-gray-800">
+          <Avatar alt={user?.username || ""} size="large" status="online" className="shrink-0" />
+          <div className="min-w-0">
+            <p className="mb-1 break-all text-sm font-medium">{user?.username}</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400">{t("app.name")}</p>
+          </div>
         </div>
         <Link
-          className="mt-2 flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/5"
-          onClick={() => setOpen(false)}
           to="/profile"
+          className="mx-1 flex items-center gap-3 rounded-sm px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-white/5"
+          onClick={() => setOpen(false)}
         >
-          <UserCircleIcon className="size-5" />
+          <UserStrokeIcon aria-hidden="true" className="size-4" />
           {t("nav.profile")}
         </Link>
-        <button
-          className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/5"
-          onClick={async () => {
-            await auth.logout();
-            navigate("/auth/login", { replace: true });
-          }}
-          type="button"
-        >
-          <LogoutIcon className="size-5" />
-          {t("auth.logout")}
-        </button>
+        {accountActions(() => setOpen(false))}
+        {items(() => setOpen(false))}
       </Dropdown>
     </div>
   );

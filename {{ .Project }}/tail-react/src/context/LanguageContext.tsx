@@ -57,7 +57,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [i18n, language]);
 
   useEffect(() => {
-    document.documentElement.lang = language;
+    document.documentElement.lang = language === "zh" ? "zh-CN" : "en-US";
     document.documentElement.dir = dir;
     localStorage.setItem("i18nextLng", language);
     localStorage.setItem("language", language);

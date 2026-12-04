@@ -1,374 +1,369 @@
-import CommandSearch from "@/components/header/CommandSearch";
-import {
-  useSelectedTimezone,
-  setAdminTimezone,
-  timezoneOptions,
-} from "@/utils/admin/timezone";
-import SearchableSelect from "@/pages/System/SearchableSelect";
-import {
-  useDefaultPageSize,
-  setDefaultPageSize,
-} from "@/utils/admin/page-size";
-import { ThemeToggleButton } from "@/components/common/ThemeToggleButton";
-import NotificationDropdown from "@/components/header/NotificationDropdown";
-import Switch from "@/components/form/switch/Switch";
-import UserDropdown from "@/components/header/UserDropdown";
-import { useLanguage } from "@/context/LanguageContext";
-import { useCopyright } from "@/context/CopyrightContext";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { useLocation, useNavigate } from "react-router";
+import { useAuth } from "@/context/AuthContext";
+import { useTheme } from "@/context/ThemeContext";
 import { useSidebar } from "@/context/SidebarContext";
 import {
+  widgetOrder,
+  widgetPosition,
+  widgetLabels,
+  type Widget,
+} from "@/utils/headerWidgets";
+import {
   FullscreenIcon,
-  ClockIcon,
-  GlobeIcon,
-  LockIcon,
+  GearIcon,
+  ChevronLeftIcon,
+  LockKeyholeIcon,
+  LogoutIcon,
+  MinimizeIcon,
+  MoonStarIcon,
+  RotateCwIcon,
   SearchIcon,
-  SettingsAltIcon,
+  SidebarFoldIcon,
+  SunIcon,
 } from "@/icons";
-import { useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Modal } from "@/components/ui/modal";
+import Button from "@/components/ui/button/Button";
+import LanguageControl from "@/components/common/LanguageControl";
+import TimezoneControl from "@/components/common/TimezoneControl";
+import CommandSearch from "@/components/header/CommandSearch";
+import NotificationDropdown from "@/components/header/NotificationDropdown";
+import UserDropdown from "@/components/header/UserDropdown";
+import { navigationPresentation, navigationTrail } from "./navigationPresentation";
+import BrandLink from "./BrandLink";
 
-export default function AppHeader() {
-  const { t } = useTranslation();
-  const timezone = useSelectedTimezone();
-  const { language, setLanguage } = useLanguage();
-  const { isMobileOpen, toggleSidebar, toggleMobileSidebar } = useSidebar();
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+export default function AppHeader({
+  onLock,
+  onPreferences,
+  showSidebar,
+  sidebarVisible,
+  toggleSidebarVisibility,
+  navigation,
+  showBrand = false,
+}: {
+  onLock: () => void;
+  onPreferences: () => void;
+  showSidebar: boolean;
+  sidebarVisible: boolean;
+  toggleSidebarVisibility: () => void;
+  navigation?: ReactNode;
+  showBrand?: boolean;
+}) {
+  const auth = useAuth(),
+    { theme, toggleTheme } = useTheme(),
+    { t } = useTranslation(),
+    navigate = useNavigate();
+  const { isMobile, isMobileOpen, toggleMobileSidebar } =
+    useSidebar();
+  const sidebarExpanded = isMobile ? isMobileOpen : sidebarVisible;
+  const { pathname } = useLocation();
+  const [searchOpen, setSearchOpen] = useState(false),
+    [logout, setLogout] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const [fullscreen, setFullscreen] = useState(() => !!document.fullscreenElement);
+  const pref = auth.user?.ui_preferences?.tail_pc;
+  const ordered = widgetOrder(pref);
+  const shortcuts = pref?.shortcut_keys;
+  const family = "/" + pathname.split("/")[1];
+  const trail = navigationTrail(auth.user?.permission.navigation ?? [], pathname);
+  const breadcrumbs = trail.length ? trail.map((node, index) => {
+    const item = navigationPresentation(node.menu_path ?? (index === 0 ? family : undefined));
+    return {
+      key: node.resource_key,
+      label: t(`resources.${node.resource_key}`, { defaultValue: item ? t(item.label) : node.resource_key }),
+      Icon: item?.Icon,
+    };
+  }) : [...new Set([family, pathname])].flatMap((path) => {
+    const item = navigationPresentation(path);
+    return item ? [{ key: path, label: t(item.label), Icon: item.Icon }] : [];
+  });
+  const searchOpener = useRef<HTMLElement | null>(null);
+  const openSearch = useCallback((origin = document.activeElement) => {
+    searchOpener.current = origin instanceof HTMLElement ? origin : document.body;
+    setSearchOpen(true);
+  }, []);
   useEffect(() => {
-    const toggle = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setSearchOpen((value) => !value);
+    const updateFullscreen = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", updateFullscreen);
+    return () => document.removeEventListener("fullscreenchange", updateFullscreen);
+  }, []);
+  useLayoutEffect(() => {
+    if (searchOpen || !searchOpener.current) return;
+    const origin = searchOpener.current;
+    searchOpener.current = null;
+    const target = origin.isConnected && origin !== document.body ? origin :
+      document.querySelector<HTMLElement>('[data-testid="global-search-trigger"], [data-testid="user-avatar"]');
+    target?.focus({ preventScroll: true });
+  }, [searchOpen]);
+  useEffect(() => {
+    if (shortcuts?.enable === false) return;
+    const shortcut = (e: KeyboardEvent) => {
+      if (e.repeat || e.isComposing) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && shortcuts?.global_search !== false && widgetPosition(pref, "globalSearch") !== "none") {
+        e.preventDefault();
+        if (searchOpen) setSearchOpen(false);
+        else openSearch();
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !document.querySelector('[aria-modal="true"]')) {
+        if (e.code === "KeyL" && shortcuts?.global_lock_screen !== false && widgetPosition(pref, "lockScreenBtn") !== "none") {
+          e.preventDefault();
+          onLock();
+        }
+        if (e.code === "KeyQ" && shortcuts?.global_logout !== false && widgetPosition(pref, "logoutBtn") !== "none") {
+          e.preventDefault();
+          setLogout(true);
+        }
       }
     };
-    window.addEventListener("keydown", toggle);
-    return () => window.removeEventListener("keydown", toggle);
-  }, []);
-  const defaultSize = useDefaultPageSize();
-  const { preferences: copyright, update: updateCopyright } = useCopyright();
-  const [lockSetup, setLockSetup] = useState(false);
-  const [locked, setLocked] = useState(false);
-  const [lockPassword, setLockPassword] = useState("");
-  const [lockEntry, setLockEntry] = useState("");
-  const [lockError, setLockError] = useState("");
-  const toggle = () =>
-    window.innerWidth >= 1280 ? toggleSidebar() : toggleMobileSidebar();
-  const iconClass =
-    "flex size-10 items-center justify-center rounded-full border border-gray-200 text-gray-500 hover:bg-gray-100 dark:border-gray-800 dark:text-gray-400 dark:hover:bg-gray-800";
-  const toggleAccent = () => {
-    const next =
-      document.documentElement.dataset.accent === "purple" ? "blue" : "purple";
-    document.documentElement.dataset.accent = next;
-    localStorage.setItem("color-accent", next);
-  };
-
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [onLock, openSearch, pref, searchOpen, shortcuts]);
+  function render(id: Widget, menu = false, close = () => {}) {
+    const pos = widgetPosition(pref, id);
+    if (
+      menu
+        ? pos !== "user-dropdown"
+        : pos !== "header" && !(id === "preferences" && pos === "auto")
+    )
+      return null;
+    if (id === "notification" && !auth.canMenu("/msg/inbox")) return null;
+    const label = t(id === "fullscreen" && fullscreen ? "table.exitFullscreen" : widgetLabels[id]);
+    const classes = menu
+      ? "mx-1 flex w-[calc(100%-0.5rem)] items-center gap-3 rounded-sm px-3 py-2 text-start text-sm hover:bg-gray-100 dark:hover:bg-white/5"
+      : "flex size-8 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800";
+    if (id === "languageToggle")
+      return (
+        <LanguageControl
+          key={id}
+          className={classes}
+          authenticated
+          caption={menu}
+        />
+      );
+    if (id === "timezone")
+      return (
+        <TimezoneControl
+          key={id}
+          className={classes}
+          authenticated
+          caption={menu}
+        />
+      );
+    if (id === "notification")
+      return <NotificationDropdown key={id} menu={menu} />;
+    const button = (icon: ReactNode, action: (origin: HTMLButtonElement) => void, testId?: string, className = classes) => (
+      <button
+        key={id}
+        type="button"
+        aria-label={label}
+        title={label}
+        data-testid={testId}
+        className={className}
+        onClick={(event) => {
+          close();
+          action(event.currentTarget);
+        }}
+      >
+        {icon}
+        {menu && label}
+        {menu && shortcuts?.enable !== false && (
+          (id === "lockScreenBtn" && shortcuts?.global_lock_screen !== false) ||
+          (id === "logoutBtn" && shortcuts?.global_logout !== false)
+        ) && (
+          <kbd aria-hidden="true" className="ms-auto text-xs text-gray-500 dark:text-gray-400">
+            {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌥" : "Alt"} {id === "lockScreenBtn" ? "L" : "Q"}
+          </kbd>
+        )}
+      </button>
+    );
+    switch (id) {
+      case "globalSearch":
+        return button(
+          <>
+            <SearchIcon className="size-4 shrink-0" aria-hidden="true" />
+            {!menu && (
+              <>
+                <span className="hidden md:block">{label}</span>
+                {shortcuts?.enable !== false && shortcuts?.global_search !== false && <kbd aria-hidden="true" className="hidden rounded-sm rounded-e-xl bg-white px-1.5 py-1 leading-none dark:bg-gray-900 md:block">
+                  {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl"} K
+                </kbd>}
+              </>
+            )}
+          </>,
+          openSearch,
+          "global-search-trigger",
+          menu ? classes : "me-1 flex h-8 shrink-0 items-center gap-3 rounded-md px-2 text-xs text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800 sm:me-3 md:bg-gray-100 md:dark:bg-gray-800",
+        );
+      case "preferences":
+        return button(
+          <GearIcon className="size-4" />,
+          onPreferences,
+          "preferences-open",
+        );
+      case "themeToggle":
+        return button(
+          theme === "dark" ? (
+            <SunIcon className="size-4" />
+          ) : (
+            <MoonStarIcon className="size-4" />
+          ),
+          () => {
+            if (!pref) {
+              toggleTheme();
+              return;
+            }
+            void auth
+              .savePreferences({
+                theme: { mode: theme === "dark" ? "light" : "dark" },
+              })
+              .catch((err) => setError(err.message));
+          },
+        );
+      case "fullscreen":
+        return button(fullscreen ? <MinimizeIcon className="size-4" /> : <FullscreenIcon className="size-4" />, () => {
+          void (
+            document.fullscreenElement
+              ? document.exitFullscreen()
+              : document.documentElement.requestFullscreen()
+          ).catch((err) => setError(err.message));
+        });
+      case "refresh":
+        return button(<RotateCwIcon className="size-4" />, () =>
+          window.location.reload(),
+        );
+      case "lockScreenBtn":
+        return button(<LockKeyholeIcon className="size-4" />, onLock);
+      case "logoutBtn":
+        return button(<LogoutIcon className="size-4" />, () => setLogout(true));
+    }
+  }
   return (
     <>
-      <header className="sticky top-0 z-999 flex w-full border-b border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
-        <div className="flex w-full items-center justify-between gap-3 px-4 py-3 xl:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <button
+      {error && (
+        <p role="alert" className="text-error-600">
+          {error}
+        </p>
+      )}
+      <header
+        data-layout-region="header"
+        className="flex h-[var(--tail-header-height)] w-full border-b border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900"
+      >
+        <div className="flex w-full min-w-0 items-center justify-between gap-3 ps-2 pe-1">
+          <div className="flex min-w-0 items-center gap-1">
+            {isMobile && <BrandLink iconOnly className="w-10 shrink-0" />}
+            {!isMobile && showBrand && <BrandLink className="min-w-[var(--tail-sidebar-width)] shrink-0 ps-2 pe-3" />}
+            {showSidebar && <button
+              type="button"
               aria-label={t("header.toggleSidebar")}
-              className={`flex size-11 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-500 dark:border-gray-800 dark:text-gray-400 ${isMobileOpen ? "bg-gray-100 dark:bg-white/3" : ""}`}
-              onClick={toggle}
-              type="button"
-            >
-              <span className="text-xl">☰</span>
-            </button>
-            <Link className="xl:hidden" to="/dashboard/overview">
-              <img
-                alt="Go Cinch"
-                className="h-9 dark:hidden"
-                src="/images/logo/go-cinch.svg"
-              />
-              <img
-                alt="Go Cinch"
-                className="hidden h-9 dark:block"
-                src="/images/logo/go-cinch-white.svg"
-              />
-            </Link>
-          </div>
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <button
-              aria-label={t("header.search")}
-              className={iconClass}
-              onClick={() => setSearchOpen((value) => !value)}
-              title={t("header.search")}
-              type="button"
-            >
-              <SearchIcon className="size-5" />
-            </button>
-            <button
-              aria-label={t("header.advanced")}
-              className={`${iconClass} hidden sm:flex`}
-              onClick={() => setSettingsOpen(true)}
-              title={t("header.advanced")}
-              type="button"
-            >
-              <SettingsAltIcon className="size-5" />
-            </button>
-            <ThemeToggleButton />
-            <button
-              aria-label={t("header.language")}
-              className={`${iconClass} hidden sm:flex`}
-              onClick={() => setLanguage(language === "zh" ? "en" : "zh")}
-              title={t("header.language")}
-              type="button"
-            >
-              <GlobeIcon className="size-5" />
-            </button>
-            <details className="relative">
-              <summary
-                role="button"
-                className={`${iconClass} cursor-pointer list-none`}
-                aria-label={t("header.timezone", { timezone })}
-              >
-                <ClockIcon className="size-5" />
-              </summary>
-              <div className="absolute end-0 z-9999 mt-2 w-72 rounded-xl border border-gray-200 bg-white p-4 shadow-theme-lg dark:border-gray-700 dark:bg-gray-900">
-                <label
-                  htmlFor="selected-timezone"
-                  className="mb-2 block text-sm text-gray-700 dark:text-gray-300"
-                >
-                  {t("header.chooseTimezone")}
-                </label>
-                <SearchableSelect
-                  id="selected-timezone"
-                  name="selected-timezone"
-                  value={timezone}
-                  onChange={(value) =>
-                    setAdminTimezone(
-                      typeof value === "string" ? value : "local",
-                    )
-                  }
-                  initialOptions={[{ value: timezone, label: timezone }]}
-                  onSearch={async (query) =>
-                    timezoneOptions
-                      .filter((value) =>
-                        value.toLowerCase().includes(query.toLowerCase()),
-                      )
-                      .map((value) => ({ value, label: value }))
-                  }
-                />
-              </div>
-            </details>
-            <button
-              aria-label={t("header.fullscreen")}
-              className={`${iconClass} hidden md:flex`}
-              onClick={() =>
-                document.fullscreenElement
-                  ? void document.exitFullscreen()
-                  : void document.documentElement.requestFullscreen()
-              }
-              title={t("header.fullscreen")}
-              type="button"
-            >
-              <FullscreenIcon className="size-5" />
-            </button>
-            <NotificationDropdown />
-            <button
-              aria-label={t("header.lock")}
-              className={`${iconClass} hidden sm:flex`}
+              data-layout-action="toggle-sidebar"
+              className="grid size-8 shrink-0 place-items-center rounded-md text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
               onClick={() => {
-                setLockPassword("");
-                setLockError("");
-                setLockSetup(true);
+                if (isMobile) {
+                  toggleMobileSidebar();
+                  return;
+                }
+                toggleSidebarVisibility();
               }}
-              title={t("header.lock")}
-              type="button"
+              aria-expanded={sidebarExpanded}
             >
-              <LockIcon className="size-5" />
-            </button>
-            <UserDropdown />
+              <SidebarFoldIcon aria-hidden="true" className={`size-4 ${sidebarExpanded ? "rtl:-scale-x-100" : "-scale-x-100 rtl:scale-x-100"}`} />
+            </button>}
+            {!navigation && breadcrumbs.length > 0 && (
+              <nav aria-label={t("header.breadcrumb")} className="hidden min-w-0 xl:block">
+                <ol className="flex min-w-0 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  {breadcrumbs.map(({ key, label, Icon }, index) => (
+                    <li key={key} className="flex min-w-0 items-center gap-2" aria-current={index === breadcrumbs.length - 1 ? "page" : undefined}>
+                      {index > 0 && <ChevronLeftIcon aria-hidden="true" className="size-3 shrink-0 rotate-180 rtl:rotate-0" />}
+                      {Icon && <Icon aria-hidden="true" className="size-4 shrink-0" />}
+                      <span className="truncate">{label}</span>
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+            )}
+          </div>
+          {navigation}
+          <div className="flex min-w-0 items-center gap-1">
+            {ordered.map((id) => {
+              const node = render(id);
+              return (
+                node && (
+                  <div className="contents" key={id} data-header-widget={id}>
+                    {node}
+                  </div>
+                )
+              );
+            })}
+            <UserDropdown
+              accountActions={(close) => (["lockScreenBtn", "logoutBtn"] as const).map((id) => {
+                const node = render(id, true, close);
+                return node && (
+                  <div key={id} className="border-t border-gray-200 py-1 dark:border-gray-800" data-account-widget={id}>
+                    {node}
+                  </div>
+                );
+              })}
+              items={(close) =>
+                ordered.filter((id) => id !== "lockScreenBtn" && id !== "logoutBtn").map((id) => {
+                  const node = render(id, true, close);
+                  return (
+                    node && (
+                      <div
+                        className="contents"
+                        key={id}
+                        data-account-widget={id}
+                      >
+                        {node}
+                      </div>
+                    )
+                  );
+                })
+              }
+            />
           </div>
         </div>
       </header>
-      <CommandSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
-      {settingsOpen && (
-        <div
-          className="fixed inset-0 z-999999 flex justify-end bg-gray-950/40"
-          onClick={() => setSettingsOpen(false)}
-        >
-          <aside
-            className="h-full w-full max-w-md overflow-y-auto bg-white p-6 shadow-theme-xl dark:bg-gray-900"
-            onClick={(event) => event.stopPropagation()}
+      {searchOpen && <CommandSearch key={auth.user?.id} onClose={() => setSearchOpen(false)} />}
+      <Modal
+        isOpen={logout}
+        onClose={() => {
+          if (!busy) setLogout(false);
+        }}
+        ariaLabel={t("auth.logout")}
+        showCloseButton={false}
+        className="mx-4 max-w-lg rounded-lg p-5"
+      >
+        <h2 className="text-lg font-semibold dark:text-white">
+          {t("auth.logout")}
+        </h2>
+        <p className="px-3 py-5 text-sm text-gray-600 dark:text-gray-300">{t("header.logoutPrompt")}</p>
+        <div className="flex justify-end gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => setLogout(false)}
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
-                {t("settings.title")}
-              </h2>
-              <button
-                type="button"
-                className={iconClass}
-                onClick={() => setSettingsOpen(false)}
-              >
-                ×
-              </button>
-            </div>
-            <h3 className="mt-8 text-sm font-semibold tracking-wide text-gray-500 uppercase">
-              {t("settings.layout")}
-            </h3>
-            <button
-              type="button"
-              className="mt-4 rounded-lg border border-gray-300 px-3 py-2 text-sm dark:border-gray-700"
-              onClick={toggleAccent}
-            >
-              {t("settings.accent")}
-            </button>
-            <label className="mt-5 block text-sm">
-              <span>{t("settings.defaultTableSize")}</span>
-              <input
-                type="number"
-                min={10}
-                max={200}
-                step={10}
-                className="mt-2 h-10 w-full rounded-lg border border-gray-300 bg-transparent px-3 dark:border-gray-700"
-                value={defaultSize}
-                onChange={(event) =>
-                  setDefaultPageSize(Number(event.target.value))
-                }
-              />
-            </label>
-            <h4 className="mt-8 font-semibold text-gray-900 dark:text-white">
-              {t("settings.copyright")}
-            </h4>
-            <div className="mt-4 flex items-center justify-between gap-4 text-sm">
-              <span>{t("settings.enabled")}</span>
-              <Switch
-                checked={copyright.enabled}
-                onChange={(enabled) => updateCopyright({ enabled })}
-              />
-            </div>
-            {(
-              [
-                ["date", "date"],
-                ["company", "company"],
-                ["companyLink", "companyLink"],
-                ["icp", "icp"],
-                ["icpLink", "icpLink"],
-              ] as const
-            ).map(([key, label]) => (
-              <label className="mt-4 block text-sm" key={key}>
-                <span>{t(`settings.${label}`)}</span>
-                <input
-                  className="mt-1 h-10 w-full rounded-lg border border-gray-300 bg-transparent px-3 dark:border-gray-700"
-                  value={copyright[key]}
-                  onChange={(event) =>
-                    updateCopyright({ [key]: event.target.value })
-                  }
-                />
-              </label>
-            ))}
-          </aside>
-        </div>
-      )}
-      {lockSetup && (
-        <div className="fixed inset-0 z-999999 flex items-center justify-center bg-gray-950/60 p-6 backdrop-blur-sm">
-          <form
-            className="w-full max-w-sm rounded-2xl bg-white p-8 shadow-theme-xl dark:bg-gray-900"
-            noValidate
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!lockPassword) {
-                setLockError(t("header.lockPasswordRequired"));
-                return;
+            {t("common.cancel")}
+          </Button>
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await auth.logout();
+              } finally {
+                navigate("/auth/login", { replace: true });
               }
-              setLockEntry("");
-              setLockError("");
-              setLockSetup(false);
-              setLocked(true);
             }}
           >
-            <LockIcon className="mx-auto mb-4 size-10 text-brand-500" />
-            <h2 className="text-center text-xl font-semibold text-gray-800 dark:text-white">
-              {t("header.lock")}
-            </h2>
-            <input
-              autoFocus
-              className={`mt-6 h-11 w-full rounded-lg border bg-transparent px-4 text-sm outline-none ${lockError ? "border-error-500" : "border-gray-300 focus:border-brand-400 dark:border-gray-700"}`}
-              onChange={(event) => {
-                setLockPassword(event.target.value);
-                setLockError("");
-              }}
-              placeholder={t("header.lockPassword")}
-              type="password"
-              value={lockPassword}
-            />
-            {lockError && (
-              <p className="mt-1.5 text-xs text-error-500" role="alert">
-                {lockError}
-              </p>
-            )}
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                className="rounded-lg border border-gray-300 px-4 py-2 text-sm dark:border-gray-700"
-                onClick={() => setLockSetup(false)}
-                type="button"
-              >
-                {t("common.cancel")}
-              </button>
-              <button
-                className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white"
-                type="submit"
-              >
-                {t("header.lock")}
-              </button>
-            </div>
-          </form>
+            {t("security.confirmAction")}
+          </Button>
         </div>
-      )}
-      {locked && (
-        <div className="fixed inset-0 z-999999 flex items-center justify-center bg-gray-950/80 p-6 backdrop-blur-sm">
-          <form
-            className="w-full max-w-sm rounded-2xl bg-white p-8 text-center shadow-theme-xl dark:bg-gray-900"
-            noValidate
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (lockEntry !== lockPassword) {
-                setLockError(t("header.lockPasswordError"));
-                return;
-              }
-              setLocked(false);
-              setLockEntry("");
-              setLockError("");
-            }}
-          >
-            <LockIcon className="mx-auto mb-4 size-10 text-brand-500" />
-            <h2 className="text-xl font-semibold text-gray-800 dark:text-white">
-              {t("header.locked")}
-            </h2>
-            <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-              {t("header.lockedHint")}
-            </p>
-            <input
-              autoFocus
-              className={`mt-6 h-11 w-full rounded-lg border bg-transparent px-4 text-start text-sm outline-none ${lockError ? "border-error-500" : "border-gray-300 focus:border-brand-400 dark:border-gray-700"}`}
-              onChange={(event) => {
-                setLockEntry(event.target.value);
-                setLockError("");
-              }}
-              placeholder={t("header.lockPassword")}
-              type="password"
-              value={lockEntry}
-            />
-            {lockError && (
-              <p
-                className="mt-1.5 text-start text-xs text-error-500"
-                role="alert"
-              >
-                {lockError}
-              </p>
-            )}
-            <button
-              className="mt-6 rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-600"
-              type="submit"
-            >
-              {t("header.unlock")}
-            </button>
-          </form>
-        </div>
-      )}
+      </Modal>
     </>
   );
 }

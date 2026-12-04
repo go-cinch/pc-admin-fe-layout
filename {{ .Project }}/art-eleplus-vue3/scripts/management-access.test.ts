@@ -30,14 +30,14 @@ test('read features are independent and never inferred from another granted feat
   assert.equal(hasManagementControl('role', 'query', grants), false)
 })
 
-test('action CRUD and batch deletion require their own key and matching action operation scope', () => {
+test('action CRUD controls follow their individual catalog grants', () => {
   for (const [control, operation] of [
     ['create', 'create'],
     ['edit', 'update'],
     ['delete', 'delete'],
     ['delete-selected', 'delete']
   ]) {
-    assert.equal(hasManagementControl('action', control, access('action', [control])), false)
+    assert.equal(hasManagementControl('action', control, access('action', [control])), true)
     assert.equal(
       hasManagementControl('action', control, access('action', [control], [`action:${operation}`])),
       true
@@ -53,35 +53,17 @@ test('action CRUD and batch deletion require their own key and matching action o
   )
 })
 
-test('batch-only users may select one eligible row without acquiring single-record delete', () => {
-  const grants = access('role', ['delete-selected'])
+test('batch and single deletion follow separate grants, including records with assignments', () => {
+  const batch = access('role', ['delete-selected'])
+  const assigned = { id: 1, action_codes: ['A'] }
+  assert.equal(canRemoveManagementRecord('role', assigned, 'delete-selected', batch), true)
+  assert.equal(canRemoveManagementRecord('role', assigned, 'delete', batch), false)
+  const groups = access('user-group', ['delete'])
   assert.equal(
-    canRemoveManagementRecord('role', { id: 1, action_codes: [] }, 'delete-selected', grants),
+    canRemoveManagementRecord('user-group', { id: 1, member_count: 2 }, 'delete', groups),
     true
   )
-  assert.equal(
-    canRemoveManagementRecord('role', { id: 1, action_codes: [] }, 'delete', grants),
-    false
-  )
-  assert.equal(canRemoveManagementRecord('role', { id: 1 }, 'delete-selected', grants), false)
-  assert.equal(
-    canRemoveManagementRecord('role', { id: 1, action_codes: ['A'] }, 'delete-selected', grants),
-    false
-  )
-  const groups = access('user-group', ['delete-selected'])
-  assert.equal(
-    canRemoveManagementRecord('user-group', { id: 1, action_codes: [] }, 'delete-selected', groups),
-    false
-  )
-  assert.equal(
-    canRemoveManagementRecord(
-      'user-group',
-      { id: 1, action_codes: [], member_count: 0 },
-      'delete-selected',
-      groups
-    ),
-    true
-  )
+  assert.equal(canRemoveManagementRecord('role', assigned, 'delete', groups), false)
 })
 
 test('unknown and reserved action definitions remain protected for scoped managers', () => {

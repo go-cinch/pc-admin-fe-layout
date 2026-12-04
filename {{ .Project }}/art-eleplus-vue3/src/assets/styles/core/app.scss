@@ -293,3 +293,9 @@
 html[data-auth-panel='left'] .auth-page {
   flex-direction: row-reverse;
 }
+
+@media (width >= 1024px) {
+  html[data-auth-panel='center'] .auth-page .login-left-view {
+    display: none;
+  }
+}

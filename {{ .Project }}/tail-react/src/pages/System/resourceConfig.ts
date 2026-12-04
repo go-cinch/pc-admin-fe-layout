@@ -38,7 +38,8 @@ export interface ColumnConfig {
 export interface FilterConfig {
   key: string;
   label: string;
-  type?: "text" | "status" | "boolean" | "category";
+  type?: "text" | "tags" | "status" | "boolean" | "category";
+  splitLines?: boolean;
 }
 
 export interface ResourceConfig {
@@ -80,12 +81,12 @@ export const resourceConfigs: Record<ResourceKind, ResourceConfig> = {
     ],
     filters: [
       { key: "name", label: "fields.name" },
-      { key: "group", label: "fields.group" },
-      { key: "word", label: "fields.word" },
-      { key: "code", label: "fields.code" },
-      { key: "resource", label: "fields.resource" },
-      { key: "menu", label: "fields.menuPaths" },
-      { key: "button", label: "fields.buttonPermission" },
+      { key: "group", label: "fields.group", type: "tags" },
+      { key: "word", label: "fields.word", type: "tags" },
+      { key: "code", label: "fields.code", type: "tags" },
+      { key: "resource", label: "fields.resource", type: "tags", splitLines: true },
+      { key: "menu", label: "fields.menuPaths", type: "tags", splitLines: true },
+      { key: "button", label: "fields.buttonPermission", type: "tags", splitLines: true },
     ],
   },
   role: {
@@ -112,8 +113,8 @@ export const resourceConfigs: Record<ResourceKind, ResourceConfig> = {
     ],
     filters: [
       { key: "name", label: "fields.name" },
-      { key: "word", label: "fields.word" },
-      { key: "action_code", label: "fields.actionCode" },
+      { key: "word", label: "fields.word", type: "tags" },
+      { key: "action_code", label: "fields.actionCode", type: "tags" },
     ],
   },
   user: {
@@ -151,7 +152,7 @@ export const resourceConfigs: Record<ResourceKind, ResourceConfig> = {
     ],
     filters: [
       { key: "username", label: "fields.username" },
-      { key: "code", label: "fields.userCode" },
+      { key: "code", label: "fields.userCode", type: "tags" },
       { key: "status", label: "fields.status", type: "status" },
     ],
   },
@@ -181,8 +182,8 @@ export const resourceConfigs: Record<ResourceKind, ResourceConfig> = {
     ],
     filters: [
       { key: "name", label: "fields.name" },
-      { key: "word", label: "fields.word" },
-      { key: "action_code", label: "fields.actionCode" },
+      { key: "word", label: "fields.word", type: "tags" },
+      { key: "action_code", label: "fields.actionCode", type: "tags" },
     ],
   },
   dictionary: {

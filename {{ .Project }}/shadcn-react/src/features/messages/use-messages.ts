@@ -115,7 +115,7 @@ export function useMessages(sent: boolean, readable: boolean, fields = msgPrevie
     };
   }, [load]);
   async function openDetail(row: Msg) {
-    if (!readable) return;
+    if (!readable || !permissions.control(sent, 'view-detail')) return;
     const current = ++detailGeneration.current;
     setDetail(true);
     setSelected(null);

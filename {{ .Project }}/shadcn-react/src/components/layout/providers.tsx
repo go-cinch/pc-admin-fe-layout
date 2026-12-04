@@ -4,7 +4,10 @@ import { LocaleProvider } from '@/features/i18n/locale-context';
 import React from 'react';
 import { ActiveThemeProvider } from '../themes/active-theme';
 import QueryProvider from './query-provider';
-import { CopyrightProvider } from '@/features/preferences/copyright-context';
+import { PreferenceProvider } from '@/features/preferences/context';
+import { SensitiveDialog } from '@/features/auth/components/sensitive-dialog';
+import { ApplyTheme } from '@/features/preferences/theme';
+import { loadCatalog } from '@/features/permissions/catalog-context';
 
 export default function Providers({
   activeThemeValue,
@@ -13,16 +16,19 @@ export default function Providers({
   activeThemeValue: string;
   children: React.ReactNode;
 }) {
+  React.useEffect(loadCatalog, []);
   return (
     <>
       <ActiveThemeProvider initialTheme={activeThemeValue}>
-        <LocaleProvider>
-          <CopyrightProvider>
-            <AuthProvider>
+        <AuthProvider>
+          <LocaleProvider>
+            <PreferenceProvider>
+              <ApplyTheme />
+              <SensitiveDialog />
               <QueryProvider>{children}</QueryProvider>
-            </AuthProvider>
-          </CopyrightProvider>
-        </LocaleProvider>
+            </PreferenceProvider>
+          </LocaleProvider>
+        </AuthProvider>
       </ActiveThemeProvider>
     </>
   );

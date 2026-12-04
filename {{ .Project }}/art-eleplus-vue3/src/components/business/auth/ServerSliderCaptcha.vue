@@ -3,9 +3,10 @@
   import { createSliderChallenge, verifySlider } from '@/api/auth-service'
   import { isBadGatewayError } from '@/utils/admin/request-error'
   import { $t } from '@/locales'
-  const props = defineProps<{ purpose: 'login' | 'register'; username: string }>(),
+  const props = defineProps<{ purpose: 'login' | 'register' | 'email_login'; username: string }>(),
     model = defineModel<string>({ default: '' })
   const rail = ref<HTMLElement>(),
+    handle = ref<HTMLButtonElement>(),
     dragging = ref(false),
     loading = ref(false),
     passed = ref(false),
@@ -17,9 +18,11 @@
     subject = '',
     tracks: Array<{ t: number; x: number }> = [],
     challenge: ReturnType<typeof createSliderChallenge> | undefined
-  const maxDistance = computed(() => Math.max(0, (rail.value?.clientWidth ?? 320) - 40)),
-    progressStyle = computed(() => ({ width: `${distance.value + 40}px` })),
-    handleStyle = computed(() => ({ transform: `translateX(${distance.value}px)` }))
+  const handleStyle = computed(() => ({ transform: `translateX(${distance.value}px)` }))
+  const progressStyle = computed(() => ({ width: `${distance.value}px` }))
+  function maxDistance() {
+    return Math.max(0, (rail.value?.clientWidth ?? 0) - (handle.value?.offsetWidth ?? 0))
+  }
   function reset(clear = true) {
     generation++
     model.value = ''
@@ -32,7 +35,7 @@
     if (clear) errorMessage.value = ''
   }
   function begin(event: PointerEvent) {
-    if (passed.value || loading.value) return
+    if (passed.value || loading.value || !event.isPrimary || event.button !== 0) return
     if (!props.username.trim()) {
       errorMessage.value = $t('auth.usernameFirst')
       return
@@ -52,16 +55,18 @@
     })
   }
   function move(event: PointerEvent) {
-    if (!dragging.value) return
-    distance.value = Math.min(maxDistance.value, Math.max(0, event.clientX - startX))
+    if (!dragging.value || !event.isPrimary) return
+    distance.value = Math.min(maxDistance(), Math.max(0, event.clientX - startX))
     if (tracks.length < 127)
       tracks.push({ t: Math.round(performance.now() - startedAt), x: Math.round(distance.value) })
   }
-  async function end() {
-    if (!dragging.value) return
+  async function end(event: PointerEvent) {
+    if (!dragging.value || !event.isPrimary) return
     dragging.value = false
-    if (distance.value < maxDistance.value - 3) {
-      reset()
+    const width = maxDistance()
+    if (width === 0 || distance.value < width - 3) {
+      if (!errorMessage.value) errorMessage.value = $t('auth.sliderIncomplete')
+      reset(false)
       return
     }
     const run = generation,
@@ -72,8 +77,7 @@
     try {
       const value = await pending
       if (run !== generation) return
-      const duration = Math.max(1, Math.round(performance.now() - startedAt)),
-        width = Math.round(maxDistance.value)
+      const duration = Math.max(1, Math.round(performance.now() - startedAt))
       const result = await verifySlider({
         captcha_id: value.captcha_id,
         distance: width,
@@ -89,9 +93,7 @@
       errorMessage.value = ''
     } catch (error) {
       if (run === generation) {
-        errorMessage.value = $t(
-          isBadGatewayError(error) ? 'auth.serverLost' : 'auth.verificationFailed'
-        )
+        errorMessage.value = $t(isBadGatewayError(error) ? 'auth.serverLost' : 'auth.sliderFailed')
         reset(false)
       }
     } finally {
@@ -124,7 +126,9 @@
             : $t('auth.sliderTip')
       }}</span>
       <button
+        ref="handle"
         type="button"
+        name="captcha-action"
         class="handle"
         :aria-label="passed ? $t('auth.sliderPassed') : $t('auth.sliderTip')"
         :style="handleStyle"
@@ -132,9 +136,9 @@
         @pointerdown="begin"
         @pointermove="move"
         @pointerup="end"
-        @pointercancel="end"
+        @pointercancel="reset()"
       >
-        <ArtSvgIcon :icon="passed ? 'ri:check-line' : 'ri:arrow-right-double-line'" />
+        <ArtSvgIcon :icon="passed ? 'lucide:check' : 'lucide:chevrons-right'" class="handle-icon" />
       </button> </div
     ><p v-if="errorMessage" class="slider-error" role="alert">{{ errorMessage }}</p></div
   >
@@ -165,13 +169,13 @@
   .server-slider {
     position: relative;
     width: 100%;
-    height: var(--el-component-size-large, 40px);
+    height: 40px;
     overflow: hidden;
     touch-action: none;
     user-select: none;
     background: var(--el-fill-color-light);
     border: 1px solid var(--el-border-color);
-    border-radius: 8px;
+    border-radius: var(--el-border-radius-base);
     transition:
       border-color 160ms ease,
       box-shadow 160ms ease;
@@ -203,13 +207,18 @@
     left: 0;
     display: grid;
     place-items: center;
-    width: 40px;
-    height: calc(var(--el-component-size-large, 40px) - 2px);
+    width: 44px;
+    height: 100%;
     color: var(--el-color-primary);
-    cursor: grab;
+    cursor: move;
     background: var(--el-bg-color);
     border: 0;
-    border-right: 1px solid var(--el-border-color);
+    box-shadow: var(--el-box-shadow-lighter);
+  }
+
+  .handle-icon {
+    width: 16px;
+    height: 16px;
   }
 
   .handle:focus-visible {
@@ -217,6 +226,9 @@
     outline: none;
   }
 
+  .handle:active {
+    cursor: grabbing;
+  }
   .passed {
     border-color: var(--el-color-success);
   }

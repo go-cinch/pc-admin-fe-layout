@@ -47,52 +47,61 @@ export default function MessageSearch({
     onSearch(next);
   }
   return (
-    <div className='relative min-w-60 flex-1'>
-      <label className='mb-2 block text-sm'>{text('msg.keyword')}</label>
-      <input
-        aria-label={text('msg.searchMessages')}
-        placeholder={text('msg.searchMessages')}
-        className='w-full rounded-lg border bg-transparent p-2.5 text-sm'
-        value={draft}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          if (!event.target.value.trim()) search('');
-        }}
-        onFocus={() => {
-          clearTimeout(timer.current);
-          setOpen(true);
-        }}
-        onBlur={() => {
-          setOpen(false);
-          timer.current = setTimeout(() => search(), 300);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            search();
-          }
-        }}
-      />
-      {open && (
-        <div className='absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border bg-card p-2 shadow-lg'>
-          {[...new Set([...history, ...suggestions])]
-            .filter((value) => value.toLocaleLowerCase().includes(draft.toLocaleLowerCase()))
-            .map((value) => (
-              <button
-                type='button'
-                key={value}
-                className='block w-full break-words p-2 text-start text-sm hover:bg-muted'
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => search(value)}
-              >
-                {value}
-                {history.includes(value) && (
-                  <span className='ms-2 text-xs opacity-60'>{text('msg.searchHistory')}</span>
-                )}
-              </button>
-            ))}
-        </div>
-      )}
+    <div data-testid='message-search' className='flex w-full items-center gap-2 sm:w-auto'>
+      <label htmlFor='message-keyword' className='shrink-0 text-sm'>
+        {text('msg.keyword')}
+      </label>
+      <div className='relative min-w-0 flex-1 sm:w-[280px]'>
+        <input
+          id='message-keyword'
+          role='combobox'
+          aria-autocomplete='list'
+          aria-expanded={open && (history.length > 0 || suggestions.length > 0)}
+          aria-label={text('msg.searchMessages')}
+          placeholder={text('msg.searchMessages')}
+          className='h-9 w-full rounded-lg border bg-transparent px-3 text-sm'
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            if (!event.target.value.trim()) search('');
+          }}
+          onFocus={() => {
+            clearTimeout(timer.current);
+            setOpen(true);
+          }}
+          onBlur={() => {
+            setOpen(false);
+            timer.current = setTimeout(() => search(), 300);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              search();
+            }
+          }}
+        />
+        {open && (history.length > 0 || suggestions.length > 0) && (
+          <div className='absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border bg-card p-2 shadow-lg'>
+            {[...new Set([...history, ...suggestions])]
+              .filter((value) => value.toLocaleLowerCase().includes(draft.toLocaleLowerCase()))
+              .map((value) => (
+                <button
+                  type='button'
+                  key={value}
+                  data-testid={history.includes(value) ? 'search-history-option' : undefined}
+                  className='block w-full break-words p-2 text-start text-sm hover:bg-muted'
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => search(value)}
+                >
+                  {value}
+                  {history.includes(value) && (
+                    <span className='ms-2 text-xs opacity-60'>{text('msg.searchHistory')}</span>
+                  )}
+                </button>
+              ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

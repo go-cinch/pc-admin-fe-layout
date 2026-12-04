@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+  import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue'
   import { IconifyIcon } from '@/components/catalog/element-adapter'
   import {
     Alert,
@@ -20,7 +20,7 @@
   import { $t } from '@/locales'
   import { preferences } from '@/components/catalog/runtime'
   import type { Catalog, ResourceEditor, ResourceFeatureDraft } from './catalog-model'
-  import { text } from './catalog-model'
+  import { menuPathConflicts, text } from './catalog-model'
   import { resourceBreadcrumb } from '../components/resource-catalog'
   import { supportsResourceReferences } from '../components/resource-references'
   import { resourceChildren } from '../components/resource-order'
@@ -38,6 +38,12 @@
   }>()
   const emit = defineEmits<{ save: []; cancel: [] }>()
   const t = (key: string) => $t(`developer.${key}`)
+  const conflictingPaths = computed(() =>
+    menuPathConflicts(props.catalog, { scope: props.scope, draft: props.draft })
+  )
+  const hasPathConflict = computed(() =>
+    props.draft.entries.some((entry) => conflictingPaths.value.has(entry.key))
+  )
   const siblings = computed(() =>
     resourceChildren(props.catalog.resource_catalog, props.draft.parent, props.scope)
   )
@@ -83,9 +89,23 @@
   const expanded = reactive<Record<string, string[]>>({})
   const entryExpanded = ref<string[]>(props.draft.entries.length ? ['0'] : [])
   const editorRoot = ref<HTMLElement>()
+  const featureIds = new WeakMap<ResourceFeatureDraft, string>()
+  const pendingFeature = ref<string>()
+  const highlightedFeature = ref<string>()
+  let nextFeatureId = 0
+  let highlightTimeout: ReturnType<typeof setTimeout> | undefined
+  function featureId(feature: ResourceFeatureDraft) {
+    const raw = toRaw(feature)
+    const existing = featureIds.get(raw)
+    if (existing !== undefined) return existing
+    const id = String(++nextFeatureId)
+    featureIds.set(raw, id)
+    return id
+  }
   onMounted(() => {
     editorRoot.value?.scrollIntoView({ block: 'start' })
   })
+  onBeforeUnmount(() => clearTimeout(highlightTimeout))
   const section = computed({
     get: () => props.draft.editorTab || 'basic',
     set: (value: 'basic' | 'entries' | 'operations') => {
@@ -106,8 +126,8 @@
   watch(
     activeOperation,
     (operation) => {
-      const index = props.draft.features.findIndex((feature) => feature.operation === operation)
-      if (!expanded[operation]) expanded[operation] = index < 0 ? [] : [String(index)]
+      const feature = props.draft.features.find((item) => item.operation === operation)
+      expanded[operation] ??= feature ? [featureId(feature)] : []
     },
     { immediate: true }
   )
@@ -142,13 +162,13 @@
         section.value = 'entries'
         entryExpanded.value = [String(entryIndex)]
       } else if (featureIndex >= 0) {
-        const operation = props.draft.features[featureIndex]!.operation
+        const feature = props.draft.features[featureIndex]!
         section.value = 'operations'
-        activeOperation.value = operation
-        expanded[operation] = [String(featureIndex)]
+        activeOperation.value = feature.operation
+        expanded[feature.operation] = [featureId(feature)]
       } else section.value = 'basic'
       await nextTick()
-      editorRoot.value?.querySelector<HTMLElement>('.el-form-item-has-error input')?.focus()
+      editorRoot.value?.querySelector<HTMLElement>('.el-form-item.is-error input')?.focus()
     }
   )
   const label = (key: string) =>
@@ -224,8 +244,8 @@
       operations: props.draft.operations.includes('read') ? ['read'] : []
     })
   }
-  function addFeature(operation: string) {
-    props.draft.features.push({
+  async function addFeature(operation: string) {
+    const feature: ResourceFeatureDraft = {
       key: `${props.draft.key}:`,
       zh: '',
       en: '',
@@ -233,11 +253,41 @@
       buttons: [],
       http: [],
       grpc: []
+    }
+    const id = featureId(feature)
+    pendingFeature.value = id
+    props.draft.features.push(feature)
+    expanded[operation] = [id]
+    clearTimeout(highlightTimeout)
+    highlightedFeature.value = undefined
+    await nextTick()
+    if (pendingFeature.value !== id) return
+    pendingFeature.value = undefined
+    if (operation !== activeOperation.value) return
+
+    const header = editorRoot.value
+      ?.querySelector(`[data-feature-panel="${id}"]`)
+      ?.querySelector<HTMLElement>('[role="button"][aria-controls]')
+    if (!header) return
+    header.focus({ preventScroll: true })
+    header.scrollIntoView({
+      block: 'start',
+      inline: 'nearest',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'instant'
+        : 'smooth'
     })
-    ;(expanded[operation] ??= []).push(String(props.draft.features.length - 1))
+    highlightedFeature.value = id
+    highlightTimeout = setTimeout(() => {
+      highlightedFeature.value = undefined
+    }, 2200)
   }
   function removeFeature(feature: ResourceFeatureDraft) {
-    props.draft.features.splice(props.draft.features.indexOf(feature), 1)
+    const index = props.draft.features.indexOf(feature)
+    if (index < 0) return
+    const id = featureId(feature)
+    expanded[feature.operation] = (expanded[feature.operation] ?? []).filter((key) => key !== id)
+    props.draft.features.splice(index, 1)
   }
 </script>
 
@@ -271,7 +321,7 @@
         <Button @click="emit('cancel')">{{ t('cancel') }}</Button>
         <Button
           type="primary"
-          :disabled="disabled"
+          :disabled="disabled || hasPathConflict"
           data-testid="save-resource-node"
           @click="emit('save')"
         >
@@ -372,6 +422,7 @@
             /></FormItem>
             <FormItem :label="t('parent')" :extra="draft.original ? t('useTreeToMove') : undefined"
               ><Select
+                class="catalog-parent-select"
                 :value="draft.parent || undefined"
                 :disabled="disabled || !!draft.original"
                 :options="parents"
@@ -503,8 +554,12 @@
                   class="catalog-node-wide"
                   :label="t('route')"
                   required
-                  :validate-status="status(entry.path)"
-                  :help="help(entry.path)"
+                  :validate-status="conflictingPaths.has(entry.key) ? 'error' : status(entry.path)"
+                  :help="
+                    conflictingPaths.has(entry.key)
+                      ? $t('developer.menuPathConflictOwner', { key: conflictingPaths.get(entry.key) ?? '' })
+                      : help(entry.path)
+                  "
                   ><Input
                     v-model:value="entry.path"
                     :disabled="disabled"
@@ -632,12 +687,15 @@
                   v-else
                   v-model:active-key="expanded[activeOperation]"
                   class="catalog-feature-editor"
+                  :class="{ 'catalog-feature-editor--inserting': pendingFeature }"
                   expand-icon-position="end"
                 >
                   <CollapsePanel
                     v-for="feature in features(activeOperation)"
-                    :key="String(draft.features.indexOf(feature))"
-                    :panel-key="String(draft.features.indexOf(feature))"
+                    :key="featureId(feature)"
+                    :panel-key="featureId(feature)"
+                    :data-feature-panel="featureId(feature)"
+                    :class="{ 'catalog-feature-panel--highlighted': highlightedFeature === featureId(feature) }"
                   >
                     <template #header
                       ><div class="catalog-feature-editor-title">

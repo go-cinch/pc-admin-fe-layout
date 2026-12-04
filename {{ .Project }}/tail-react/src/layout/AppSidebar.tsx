@@ -2,78 +2,19 @@ import type { PermissionNavigation } from "@/api/auth";
 import { useAuth } from "@/context/AuthContext";
 import { useSidebar } from "@/context/SidebarContext";
 import {
-  BellAltIcon,
-  GroupIcon,
-  ShieldIcon,
-  DocsIcon,
-  ClockIcon,
   ChevronDownIcon,
-  DashboardAltIcon,
-  GridIcon,
-  KeyIcon,
-  ListIcon,
-  SettingsAltIcon,
-  UserCircleIcon,
-  UserIcon,
+  ChevronsRightIcon,
+  PinIcon,
+  PinOffIcon,
 } from "@/icons";
-import { useEffect, useState, type ComponentType, type SVGProps } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode, type SVGProps } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router";
+import { navigationNodePresentation } from "./navigationPresentation";
+import BrandLink from "./BrandLink";
+import { cn } from "@/utils";
 
 type MenuIcon = ComponentType<SVGProps<SVGSVGElement>>;
-
-const dashboardItems = [
-  {
-    path: "/dashboard/overview",
-    label: "dashboard.overview",
-    icon: DashboardAltIcon,
-  },
-  {
-    path: "/dashboard/workspace",
-    label: "dashboard.workspace",
-    icon: GridIcon,
-  },
-];
-
-const systemItems = [
-  { permission: "/system/developer", path: "/system/developer", label: "developer.title", icon: SettingsAltIcon },
-  {
-    permission: "/system/user",
-    path: "/system/user",
-    label: "system.users",
-    icon: UserIcon,
-  },
-  {
-    permission: "/system/role",
-    path: "/system/role",
-    label: "system.roles",
-    icon: ShieldIcon,
-  },
-  {
-    permission: "/system/user-group",
-    path: "/system/user-group",
-    label: "system.userGroups",
-    icon: GroupIcon,
-  },
-  {
-    permission: "/system/action",
-    path: "/system/action",
-    label: "system.actions",
-    icon: KeyIcon,
-  },
-  {
-    permission: "/system/dictionary",
-    path: "/system/dictionary",
-    label: "system.dictionaries",
-    icon: DocsIcon,
-  },
-  {
-    permission: "/system/msg",
-    path: "/system/msg",
-    label: "msg.manage",
-    icon: BellAltIcon,
-  },
-];
 
 function MenuSection({
   icon: Icon,
@@ -88,190 +29,160 @@ function MenuSection({
   open: boolean;
   showText: boolean;
   toggle: () => void;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <li>
       <button
+        aria-label={label}
         aria-expanded={open}
-        className={`group menu-item w-full menu-item-inactive ${showText ? "xl:justify-start" : "xl:justify-center"}`}
+        className={`group menu-item menu-item-inactive min-h-10 gap-2 !rounded-md ${showText ? "xl:justify-start" : "xl:justify-center"}`}
         onClick={toggle}
         type="button"
       >
-        <Icon className="menu-item-icon-size" />
+        <Icon className="size-4 shrink-0" aria-hidden="true" />
         {showText && (
           <>
             <span className="menu-item-text flex-1 text-start">{label}</span>
-            <ChevronDownIcon
+            <ChevronDownIcon aria-hidden="true"
               className={`size-4 transition-transform ${open ? "rotate-180" : ""}`}
             />
           </>
         )}
       </button>
       {showText && open && (
-        <ul className="mt-1 space-y-1 overflow-hidden ps-9">{children}</ul>
+        <ul className="mt-1 space-y-1 overflow-hidden [&>li>a]:ps-7">{children}</ul>
       )}
     </li>
   );
 }
 
 
-function CatalogNavigation({ nodes, showText }: { nodes: PermissionNavigation[]; showText: boolean }) {
-  const { t } = useTranslation(); const location = useLocation();
-  const [opened, setOpened] = useState<Record<string,boolean>>({});
-  const contains = (node: PermissionNavigation): boolean => node.menu_path === location.pathname || (node.children ?? []).some(contains);
-  const visible = (node: PermissionNavigation): PermissionNavigation[] => {
-    if (node.menu_path) return node.menu_path.startsWith('/dashboard/') ? [] : [node];
-    const children = (node.children ?? []).flatMap(visible); return children.length ? [{...node,children}] : [];
-  };
-  return <>{nodes.flatMap(visible).map(node => {
-    const fallback = systemItems.find(item => item.path === node.menu_path)?.label ?? (node.menu_path?.startsWith('/audit/') ? `pc.audit.${node.menu_path.split('/').at(-1)}` : node.resource_key);
-    const label = String(t(`resources.${node.resource_key}`,{defaultValue:String(t(fallback))}));
-    const Icon = systemItems.find(item => item.path === node.menu_path)?.icon
-      ?? (node.menu_path === '/audit/login' ? UserCircleIcon : node.menu_path === '/audit/operation' ? ClockIcon : SettingsAltIcon);
-    if (node.menu_path) return <li key={`${node.resource_key}:${node.menu_key}`}><Link className={`menu-item ${location.pathname === node.menu_path ? 'menu-item-active' : 'menu-item-inactive'}`} to={node.menu_path}><Icon className="size-5"/>{showText&&<span className="break-words">{label}</span>}</Link></li>;
-    const open = opened[node.resource_key] ?? contains(node);
-    return <MenuSection key={node.resource_key} icon={SettingsAltIcon} label={label} open={open} showText={showText} toggle={()=>setOpened(old=>({...old,[node.resource_key]:!open}))}><CatalogNavigation nodes={node.children??[]} showText={showText}/></MenuSection>;
-  })}</>;
+export function CatalogNavigation({ nodes, showText, onSelect, onExpandGroup }: {
+  nodes: PermissionNavigation[];
+  showText: boolean;
+  onSelect?: () => void;
+  onExpandGroup?: (node: PermissionNavigation) => void;
+}) {
+  const { t } = useTranslation();
+  const { pathname } = useLocation();
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const contains = (node: PermissionNavigation): boolean =>
+    node.menu_path === pathname || (node.children ?? []).some(contains);
+
+  return (
+    <>
+      {nodes.map((node) => {
+        const { label: fallback, Icon } = navigationNodePresentation(node);
+        const label = t(`resources.${node.resource_key}`, { defaultValue: t(fallback) });
+        if (node.menu_path) {
+          const selected = pathname === node.menu_path;
+          return (
+            <li key={`${node.resource_key}:${node.menu_key}`}>
+              <Link
+                title={showText ? undefined : label}
+                aria-label={showText ? undefined : label}
+                aria-current={selected ? "page" : undefined}
+                className={cn("menu-item min-h-10 !gap-2 !rounded-md", !showText && "justify-center", selected ? "menu-item-active" : "menu-item-inactive")}
+                to={node.menu_path}
+                onClick={onSelect}
+              >
+                <Icon aria-hidden="true" className="size-4 shrink-0" />
+                {showText && <span className="break-words">{label}</span>}
+              </Link>
+            </li>
+          );
+        }
+        const open = opened[node.resource_key] ?? contains(node);
+        return (
+          <MenuSection
+            key={node.resource_key}
+            icon={Icon}
+            label={label}
+            open={open}
+            showText={showText}
+            toggle={() => {
+              setOpened((current) => ({ ...current, [node.resource_key]: !open }));
+              if (!open) onExpandGroup?.(node);
+            }}
+          >
+            <CatalogNavigation nodes={node.children ?? []} showText={showText} onSelect={onSelect} />
+          </MenuSection>
+        );
+      })}
+    </>
+  );
 }
-export default function AppSidebar() {
+export default function AppSidebar({ nodes, underHeader = false, onExpandGroup }: {
+  nodes: PermissionNavigation[];
+  underHeader?: boolean;
+  onExpandGroup?: (node: PermissionNavigation) => void;
+}) {
   const { t } = useTranslation();
   const auth = useAuth();
   const location = useLocation();
-  const { isExpanded, isMobileOpen, isHovered, setIsHovered, setIsMobileOpen } =
+  const { isExpanded, isMobileOpen, isHovered, setIsHovered, setIsMobileOpen, toggleSidebar } =
     useSidebar();
+  const sidebar = auth.user?.ui_preferences?.tail_pc?.sidebar;
+  const fixed = sidebar?.expand_on_hover ?? false;
   const showText = isExpanded || isHovered || isMobileOpen;
-  const [sections, setSections] = useState({
-    dashboard: location.pathname.startsWith("/dashboard"),
-    system: location.pathname.startsWith("/system"),
-    audit: location.pathname.startsWith("/audit"),
-  });
-
+  const [error, setError] = useState("");
+  const previousPath = useRef(location.pathname);
   useEffect(() => {
-    if (isMobileOpen) setIsMobileOpen(false);
-    if (location.pathname.startsWith("/dashboard"))
-      setSections((value) => ({ ...value, dashboard: true }));
-    if (location.pathname.startsWith("/system"))
-      setSections((value) => ({ ...value, system: true }));
-  }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (previousPath.current !== location.pathname) {
+      previousPath.current = location.pathname;
+      setIsMobileOpen(false);
+    }
+  }, [location.pathname, setIsMobileOpen]);
 
-  const itemClass = (path: string) =>
-    `menu-dropdown-item block ${location.pathname === path ? "menu-dropdown-item-active" : "menu-dropdown-item-inactive"}`;
-  const toggleSection = (section: "dashboard" | "system" | "audit") =>
-    setSections((value) => ({ ...value, [section]: !value[section] }));
+  const sidebarTool = "grid size-6 place-items-center rounded-sm bg-gray-100 text-gray-500 hover:text-gray-800 dark:bg-gray-800 dark:text-gray-400 dark:hover:text-gray-100";
+  function saveSidebar(change: Record<string, boolean>) {
+    setError("");
+    void auth.savePreferences({ sidebar: change }).catch((reason: Error) => setError(reason.message));
+  }
 
   return (
     <aside
-      className={`fixed start-0 top-0 z-9999 mt-16 flex h-screen flex-col border-e border-gray-200 bg-white px-5 text-gray-900 transition-all duration-300 ease-in-out xl:mt-0 dark:border-gray-800 dark:bg-gray-900 ${isExpanded || isMobileOpen ? "w-72.5" : isHovered ? "w-72.5" : "w-22.5"} ${isMobileOpen ? "translate-x-0" : "-translate-x-full rtl:translate-x-full"} xl:translate-x-0`}
-      onMouseEnter={() => !isExpanded && setIsHovered(true)}
+      data-layout-region="sidebar"
+      className={cn(
+        "fixed start-0 top-[var(--tail-header-height)] z-9999 flex h-[calc(100dvh-var(--tail-header-height))] flex-col border-e border-gray-200 bg-white px-2 text-gray-900 transition-all duration-300 ease-in-out xl:translate-x-0 dark:border-gray-800 dark:bg-gray-900",
+        !underHeader && "xl:top-0 xl:h-dvh",
+        showText ? "w-[var(--tail-sidebar-width)]" : "w-[var(--tail-sidebar-collapse-width)]",
+        isMobileOpen ? "translate-x-0" : "-translate-x-full rtl:translate-x-full",
+      )}
+      onMouseEnter={() => !isExpanded && !fixed && !isMobileOpen && setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
-      <div
-        className={`flex py-8 ${showText ? "justify-start" : "justify-center"}`}
+      {!underHeader && <div
+        className={`flex h-[var(--tail-header-height)] shrink-0 items-center ${showText ? "justify-start px-2" : "justify-center"}`}
       >
-        <Link className="flex items-center gap-3" to="/dashboard/overview">
-          <img
-            alt="Go Cinch"
-            className="size-10 shrink-0 dark:hidden"
-            src="/images/logo/go-cinch.svg"
-          />
-          <img
-            alt="Go Cinch"
-            className="hidden size-10 shrink-0 dark:block"
-            src="/images/logo/go-cinch-white.svg"
-          />
-          {showText && (
-            <span className="text-lg font-semibold text-gray-800 dark:text-white">
-              {t("app.name")}
-            </span>
-          )}
-        </Link>
-      </div>
-      <nav className="no-scrollbar flex flex-col overflow-y-auto pb-24">
-        <h2
-          className={`mb-4 flex text-xs leading-5 text-gray-400 uppercase ${showText ? "justify-start" : "justify-center"}`}
-        >
-          {showText ? t("nav.main") : "•••"}
-        </h2>
+        <BrandLink iconOnly={!showText} short={(sidebar?.width ?? 224) < 260} />
+      </div>}
+      <nav className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto pt-2" aria-label={t("nav.main")}>
         <ul className="flex flex-col gap-1">
-          <MenuSection
-            icon={GridIcon}
-            label={t("dashboard.title")}
-            open={sections.dashboard}
-            showText={showText}
-            toggle={() => toggleSection("dashboard")}
-          >
-            {dashboardItems
-              .filter((item) => auth.canMenu(item.path))
-              .map((item) => {
-                const Icon = item.icon;
-                return (
-                  <li key={item.path}>
-                    <Link
-                      className={`${itemClass(item.path)} flex items-center gap-2`}
-                      to={item.path}
-                    >
-                      <Icon className="size-4" />
-                      {t(item.label)}
-                    </Link>
-                  </li>
-                );
-              })}
-          </MenuSection>
-          {auth.user?.permission.navigation?.length ? <CatalogNavigation nodes={auth.user.permission.navigation} showText={showText} /> : <>
-          {systemItems.some((item) => auth.canMenu(item.permission)) && (
-            <MenuSection
-              icon={SettingsAltIcon}
-              label={t("nav.management")}
-              open={sections.system}
-              showText={showText}
-              toggle={() => toggleSection("system")}
-            >
-              {systemItems
-                .filter((item) => auth.canMenu(item.permission))
-                .map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <li key={item.path}>
-                      <Link
-                        className={`${itemClass(item.path)} flex items-center gap-2`}
-                        to={item.path}
-                      >
-                        <Icon className="size-4" />
-                        {t(item.label)}
-                      </Link>
-                    </li>
-                  );
-                })}
-            </MenuSection>
-          )}
-          {["login", "operation"].some((kind) =>
-            auth.canMenu(`/audit/${kind}`),
-          ) && (
-            <MenuSection
-              icon={ListIcon}
-              label={t("pc.audit.menu")}
-              open={sections.audit}
-              showText={showText}
-              toggle={() => toggleSection("audit")}
-            >
-              {["login", "operation"]
-                .filter((kind) => auth.canMenu(`/audit/${kind}`))
-                .map((kind) => (
-                  <li key={kind}>
-                    <Link
-                      className={itemClass(`/audit/${kind}`)}
-                      to={`/audit/${kind}`}
-                    >
-                      {t(`pc.audit.${kind}`)}
-                    </Link>
-                  </li>
-                ))}
-            </MenuSection>
-          )}
-          </>}
+          <CatalogNavigation nodes={nodes} showText={showText} onExpandGroup={onExpandGroup} />
         </ul>
       </nav>
+      {error && <p role="alert" className="px-1 py-2 text-sm text-error-500">{error}</p>}
+      <div className="hidden h-10 shrink-0 items-end justify-between px-1 pb-2 xl:flex">
+        {sidebar?.collapsed_button !== false && (
+          <button type="button" data-layout-action="toggle-sidebar-collapse" className={sidebarTool} aria-pressed={!isExpanded} aria-label={t(isExpanded ? "header.collapseSidebar" : "header.expandSidebar")} onClick={() => {
+            setIsHovered(false);
+            if (sidebar) saveSidebar({ collapsed: isExpanded });
+            else toggleSidebar();
+          }}>
+            <ChevronsRightIcon className={`size-4 ${isExpanded ? "rotate-180 rtl:rotate-0" : "rtl:rotate-180"}`} aria-hidden="true" />
+          </button>
+        )}
+        {sidebar?.fixed_button !== false && showText && sidebar && (
+          <button type="button" className={`ms-auto ${sidebarTool}`} aria-label={t(fixed ? "header.unpinSidebar" : "header.pinSidebar")} aria-pressed={fixed} onClick={() => {
+            setIsHovered(!fixed);
+            saveSidebar({ expand_on_hover: !fixed, collapsed: fixed });
+          }}>
+            {fixed ? <PinIcon aria-hidden="true" className="size-3.5" /> : <PinOffIcon aria-hidden="true" className="size-3.5" />}
+          </button>
+        )}
+      </div>
     </aside>
   );
 }

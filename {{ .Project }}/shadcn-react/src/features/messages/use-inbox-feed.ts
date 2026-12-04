@@ -6,7 +6,8 @@ const pageSize = 10;
 export function useInboxFeed(
   identity: number | undefined,
   viewport: RefObject<HTMLDivElement | null>,
-  can: (control: string) => boolean
+  can: (control: string) => boolean,
+  targetId?:number
 ) {
   const [rows, setRows] = useState<Msg[]>([]),
     [total, setTotal] = useState(0),
@@ -49,11 +50,12 @@ export function useInboxFeed(
   }, [rows, expanded, selected, loading, loadingMore, error, busy, total]);
   const params = useMemo(
     () => ({
+      ...(targetId ? {id:targetId} : {}),
       ...(query ? { q: query } : {}),
       ...(['notice', 'system'].includes(filter) ? { type: filter } : {}),
       ...(['read', 'unread'].includes(filter) ? { read: filter === 'read' } : {})
     }),
-    [query, filter]
+    [query, filter,targetId]
   );
   const count = useCallback(
     async (notify = false) => {

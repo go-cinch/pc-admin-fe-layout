@@ -1,18 +1,21 @@
 import { Skeleton } from '@/components/ui/skeleton';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 
-export function PieGraphSkeleton() {
+export function PieGraphSkeleton({ legend = true }: { legend?: boolean }) {
   return (
-    <Card className='flex h-full flex-col'>
-      <CardHeader className='items-center pb-0'>
-        <div className='flex items-center gap-2'>
-          <Skeleton className='h-6 w-[100px]' />
-          <Skeleton className='h-5 w-[60px] rounded-full' />
-        </div>
-        <Skeleton className='h-4 w-[150px]' />
+    <Card className='h-full min-w-0'>
+      <CardHeader>
+        <Skeleton className='h-7 w-32' />
       </CardHeader>
-      <CardContent className='flex flex-1 items-center justify-center pb-0'>
-        <Skeleton className='h-[250px] w-[250px] rounded-full' />
+      <CardContent>
+        <div className='grid h-[300px] place-items-center'>
+          <Skeleton
+            className={
+              legend ? 'size-44 max-w-full rounded-full' : 'size-56 max-w-full rounded-full'
+            }
+          />
+          {legend && <Skeleton className='h-3 w-full max-w-64' />}
+        </div>
       </CardContent>
     </Card>
   );

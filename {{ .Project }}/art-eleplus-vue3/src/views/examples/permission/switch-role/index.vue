@@ -189,7 +189,7 @@
       }
 
       // 存储token和用户信息
-      userStore.acceptSession(session)
+      userStore.acceptSession(session, true)
       const userInfo = await fetchGetUserInfo()
       userStore.setUserInfo(userInfo)
 

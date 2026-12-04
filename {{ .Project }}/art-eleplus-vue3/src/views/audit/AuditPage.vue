@@ -1,12 +1,15 @@
 <script setup lang="ts">
+  import { auditOutcome, auditTag } from '@/utils/admin/model'
   import { useStatisticsWarning } from '@/utils/admin/statistics-warning'
-  import { computed, ref, watch } from 'vue'
+  import { computed, ref, useId, watch } from 'vue'
+  import { useDebounceFn } from '@vueuse/core'
   import { $t } from '@/locales'
-  import { useAudit } from './use-audit'
-  import { adminDate, type AuditHeatCell, type AuditEvent } from '@/utils/admin/model'
+  import { useAudit, type AuditExactField } from './use-audit'
+  import { adminDate, type AuditHeatCell, type AuditEvent, type AuditSummary } from '@/utils/admin/model'
   import AuditHeatmap from './AuditHeatmap.vue'
   import AuditTrend from './AuditTrend.vue'
   import AuditDetail from './AuditDetail.vue'
+  import AuditPagination from './AuditPagination.vue'
   import ResultToolbar from '@/views/system/components/ResultToolbar.vue'
   const props = defineProps<{ kind: 'login' | 'operation' }>()
   const a = useAudit(props.kind)
@@ -40,26 +43,26 @@
     history,
     canRead,
     canExport,
+    canControl,
     hasScope,
+    scopeLabel,
     timezone
   } = a
   const text = (key: string, params: Record<string, string | number> = {}) =>
     $t(`pc.audit.${key}`, params)
   const expanded = ref(false),
     view = ref('heat'),
+    operationView = ref<'time' | 'module'>('module'),
     level = ref<'day' | 'hour'>('day'),
     exporting = ref(false),
     exportError = ref(false)
+  const defaultColumns = props.kind === 'login'
+    ? ['operation', 'username', 'status', 'ip', 'user_agent']
+    : ['module', 'path', 'operation', 'username', 'status', 'duration_ms']
   const root = ref<HTMLElement>(),
     fullscreen = ref(false),
     tableSize = ref<'small' | 'default' | 'large'>('default'),
-    visible = ref([
-      'occurred_at',
-      'username',
-      'status',
-      'ip',
-      ...(props.kind === 'operation' ? ['module', 'path', 'duration_ms'] : ['user_agent'])
-    ]),
+    visible = ref([...defaultColumns]),
     bordered = ref(false),
     striped = ref(false)
   watch(
@@ -69,14 +72,25 @@
         ...new Set([
           'id',
           'occurred_at',
-          ...(props.kind === 'operation' ? ['module', 'method', 'path'] : []),
-          ...keys
+          ...(props.kind === 'operation'
+            ? ['module', 'method', 'path', 'operation']
+            : ['operation']),
+          ...keys,
+          ...(props.kind === 'login' && keys.includes('status') ? ['outcome'] : [])
         ])
       ].join(',')
     },
     { immediate: true, deep: true }
   )
-  const fields = computed(() => visible.value.map((key) => ({ key, title: text(key) })))
+  const fields = computed(() =>
+    ['occurred_at', ...visible.value].map((key) => ({ key, title: text(key) }))
+  )
+  const columnOptions = computed(() => defaultColumns.map((key) => ({ key, title: text(key) })))
+  const sortOptions = computed(() => [
+    { value: 'newest', label: text('timeFirst') },
+    { value: 'failure', label: text('failureFirst') },
+    ...(props.kind === 'operation' ? [{ value: 'duration', label: text('byDuration') }] : [])
+  ])
   const heatData = computed(() =>
     level.value === 'hour' && heatmapDay.value
       ? (dayHeatmap.value?.heatmap ?? [])
@@ -84,38 +98,54 @@
         ? heatmapPlaceholder.value
         : (overview.value?.heatmap ?? [])
   )
-  const metricItems = computed(() => [
-    { key: 'total', value: overview.value?.total ?? 0 },
-    { key: 'successRate', value: `${Math.round(overview.value?.success_rate ?? 0)}%` },
-    { key: 'failed', value: overview.value?.failed ?? 0 },
-    { key: 'uniqueUsers', value: overview.value?.unique_users ?? 0 },
-    { key: 'p95', value: `${Math.round(overview.value?.p95_ms ?? 0)} ms` }
+  const metricItems = computed(() => {
+    const stats = overview.value
+    const rate =
+      stats && (stats.success ?? 0) + (stats.failed ?? 0) > 0
+        ? (stats.success_rate ?? 0).toFixed(1) + '%'
+        : '—'
+    const summary = [
+      { key: props.kind === 'login' ? 'loginEvents' : 'operationCount', value: stats?.total ?? 0 },
+      { key: 'successRate', value: rate }
+    ]
+    return [
+      ...summary,
+      ...(props.kind === 'login'
+        ? [
+            { key: 'failed', value: stats?.failed ?? 0 },
+            { key: 'uniqueUsers', value: stats?.unique_users ?? 0 },
+            { key: 'uniqueIPs', value: stats?.unique_ips ?? 0 }
+          ]
+        : [
+            { key: 'average', value: (stats?.average_ms ?? 0).toFixed(1) + ' ms' },
+            { key: 'p95', value: (stats?.p95_ms ?? 0).toFixed(1) + ' ms' },
+            { key: 'failed', value: stats?.failed ?? 0 }
+          ])
+    ]
+  })
+  const ranks = computed(() => [
+    {
+      key: 'accounts',
+      title: 'failedAccounts',
+      icon: 'lucide:user-round',
+      field: 'username' as const,
+      rows: context.value?.accounts?.filter((entry) => entry.failed > 0) ?? []
+    },
+    {
+      key: 'sources',
+      title: 'sourceFocus',
+      icon: 'lucide:network',
+      field: 'ip' as const,
+      rows: context.value?.sources ?? []
+    }
   ])
-  const ranks = computed(() =>
-    props.kind === 'login'
-      ? [
-          {
-            key: 'accounts',
-            title: 'failedAccounts',
-            field: 'username' as const,
-            rows: context.value?.accounts ?? []
-          },
-          {
-            key: 'sources',
-            title: 'sourceFocus',
-            field: 'ip' as const,
-            rows: context.value?.sources ?? []
-          }
-        ]
-      : [
-          {
-            key: 'modules',
-            title: 'moduleDistribution',
-            field: undefined,
-            rows: context.value?.modules ?? []
-          }
-        ]
+  const operationSummary = computed<AuditSummary | undefined>(() =>
+    operationView.value === 'module' ? context.value : overview.value
   )
+  function selectModule(value: string) {
+    module.value = module.value === value ? '' : value
+    void a.applyFilters()
+  }
   function selectHeat(value: AuditHeatCell) {
     if (days.value === 30 && level.value === 'day') heatmapDay.value = value
     void a.selectCell(value)
@@ -185,29 +215,54 @@
     }
     hoveredHeatCell.value = undefined
   }
+  function suggestionItems(query: string, values: typeof a.options.value) {
+    const needle = query.trim().toLocaleLowerCase()
+    const fields = ['username', 'ip', 'path', 'trace_id'] as const
+    const matches = values.flatMap((event) => fields.flatMap((field) => {
+      const value = event[field]
+      return needle && value?.toLocaleLowerCase().includes(needle) ? [{ value, field }] : []
+    }))
+    return [
+      ...new Map(matches.map((item) => [`${item.field}:${item.value}`, item])).values(),
+      ...history.value
+        .filter((value) => value.toLocaleLowerCase().includes(needle))
+        .map((value) => ({ value, field: 'history' }))
+    ]
+  }
   function suggest(query: string, callback: (items: Array<Record<string, unknown>>) => void) {
     void a.suggest(query).then((values) => {
       // An older response must never replace suggestions for the current input.
-      if (q.value.trim() !== query.trim()) return
-      const needle = query.trim().toLocaleLowerCase()
-      const matches = values.flatMap((event, index) =>
-        ['username', 'ip', 'path', 'trace_id']
-          .filter(
-            (key) =>
-              needle &&
-              String(event[key as keyof typeof event] ?? '')
-                .toLocaleLowerCase()
-                .includes(needle)
-          )
-          .map((key) => ({ value: String(event[key as keyof typeof event]), field: key, index }))
-      )
-      callback([
-        ...new Map(matches.map((item) => [`${item.field}:${item.value}`, item])).values(),
-        ...history.value
-          .filter((value) => value.toLocaleLowerCase().includes(needle))
-          .map((value) => ({ value, field: 'search' }))
-      ])
+      if (q.value.trim() === query.trim()) callback(suggestionItems(query, values))
     })
+  }
+  function suggestionLabel(field: string) {
+    return field === 'history' ? $t('system.suggestions.history') : text(field)
+  }
+  const operationSearchActive = ref(false)
+  const operationOptionsId = useId()
+  const activeOperationOption = ref(-1)
+  const operationOptions = computed(() => suggestionItems(q.value, a.options.value))
+  const operationOptionsOpen = computed(() => operationSearchActive.value && (operationOptions.value.length > 0 || a.optionsLoading.value))
+  const loadOperationOptions = useDebounceFn((query: string) => {
+    if (operationSearchActive.value && q.value === query) void a.suggest(query)
+  }, 200)
+  watch(operationOptions, () => (activeOperationOption.value = -1))
+  function showOperationOptions() {
+    operationSearchActive.value = true
+    void loadOperationOptions(q.value)
+  }
+  function moveOperationOption(direction: number) {
+    operationSearchActive.value = true
+    const count = operationOptions.value.length
+    if (!count) return
+    const next = activeOperationOption.value < 0 && direction < 0 ? count - 1 : activeOperationOption.value + direction
+    activeOperationOption.value = (next + count) % count
+  }
+  function submitOperationSearch(option?: string) {
+    if (option !== undefined) q.value = option
+    operationSearchActive.value = false
+    activeOperationOption.value = -1
+    void a.applyFilters()
   }
   function segments(value: string) {
     const needle = q.value.trim()
@@ -239,9 +294,19 @@
       exporting.value = false
     }
   }
+  function recordRowClass({ row }: { row: AuditEvent }) {
+    return row.id === selectedID.value ? 'selected-audit-row' : ''
+  }
   function selectRecord(row: AuditEvent) {
-    void a.detail(row.id)
-    if (props.kind === 'login') expanded.value = true
+    if (!loading.value && canControl('view-detail')) void a.detail(row.id)
+  }
+  function toggleFailures() {
+    result.value = result.value === 'failure' ? '' : 'failure'
+    void a.applyFilters()
+  }
+  function follow(field: AuditExactField, value: string) {
+    expanded.value = false
+    a.related(field, value)
   }
   async function toggleFullscreen() {
     if (!document.fullscreenElement) {
@@ -256,35 +321,70 @@
   const showScopeWarning = useStatisticsWarning(scopeError)
 </script>
 <template>
-  <div ref="root" class="audit-page" :class="{ fullscreen }" data-testid="audit-page"
-    ><ElAlert v-if="!canRead" :title="text('noAccess')" type="warning" :closable="false" /><template
-      v-else
-      ><ElCard shadow="never"
-        ><div class="section-heading"
-          ><h2>{{ text(kind) }}</h2
-          ><ElRadioGroup v-model="days" :aria-label="text('period')" @change="changePeriod"
-            ><ElRadioButton v-for="value in [1, 7, 30]" :key="value" :value="value">{{
-              text(`period${value}`)
-            }}</ElRadioButton></ElRadioGroup
-          ></div
-        ><ElAlert
+  <div ref="root" class="audit-page" :class="{ fullscreen }" data-testid="audit-page">
+    <header class="audit-page-toolbar">
+      <ElSelect
+        v-model="days"
+        :aria-label="text('period')"
+        class="audit-period"
+        data-testid="audit-period"
+        @change="changePeriod"
+      >
+        <ElOption v-for="value in [1, 7, 30]" :key="value" :value="value" :label="text(`period${value}`)" />
+      </ElSelect>
+      <ElButton
+        v-if="canRead && canExport"
+        :loading="exporting"
+        :aria-busy="exporting"
+        :disabled="loading || error || total === 0"
+        @click="download"
+      >
+        <template #icon><ArtSvgIcon icon="lucide:download" /></template>
+        {{ text('export') }}
+      </ElButton>
+    </header>
+    <ElAlert v-if="!canRead" :title="text('noAccess')" type="warning" :closable="false" />
+    <template v-else>
+      <ElAlert
           v-if="showOverviewWarning"
           :title="text('loadError')"
           type="error"
           :closable="false"
-          ><ElButton @click="a.refresh()">{{ text('retry') }}</ElButton></ElAlert
-        ><div class="audit-metrics" :aria-busy="overviewLoading"
-          ><div v-for="metric in metricItems" :key="metric.key"
-            ><span>{{ text(metric.key) }}</span
-            ><strong>{{ overviewLoading || overviewError ? '—' : metric.value }}</strong></div
-          ></div
-        ><div class="success-rate"
-          ><div :style="{ width: `${overview?.success_rate ?? 0}%` }" /></div
-      ></ElCard>
-      <div class="audit-visuals"
-        ><ElCard shadow="never"
+      >
+        <ElButton @click="a.refresh()">{{ text('retry') }}</ElButton>
+      </ElAlert>
+      <ElCard shadow="never" class="audit-ribbon">
+        <div data-testid="audit-metrics" class="audit-metrics" :aria-busy="overviewLoading">
+          <div v-for="metric in metricItems" :key="metric.key" data-testid="audit-metric">
+            <span>{{ text(metric.key) }}</span>
+            <ElButton
+              v-if="metric.key === 'failed'"
+              class="audit-failure-filter"
+              data-testid="audit-failure-filter"
+              link
+              type="danger"
+              :aria-label="text('failed')"
+              :aria-pressed="result === 'failure'"
+              :disabled="overviewLoading || !overview"
+              @click="toggleFailures"
+            >
+              <strong>{{ overviewLoading || overviewError ? '—' : metric.value }}</strong>
+            </ElButton>
+            <strong v-else>{{ overviewLoading || overviewError ? '—' : metric.value }}</strong>
+            <div
+              v-if="metric.key === 'successRate'"
+              class="success-rate"
+              :style="{ visibility: overviewLoading || !overview ? 'hidden' : undefined }"
+            >
+              <div :style="{ width: `${overview?.success_rate ?? 0}%` }" />
+            </div>
+          </div>
+        </div>
+      </ElCard>
+      <div v-if="kind === 'login'" class="audit-visuals" data-testid="login-activity"
+        ><ElCard shadow="never" class="audit-login-activity"
           ><div class="section-heading"
-            ><h3>{{ text(kind === 'login' && view === 'heat' ? 'heatmap' : 'trend') }}</h3
+            ><h3>{{ text('loginActivity') }}</h3
             ><div class="view-controls"
               ><ElRadioGroup v-if="kind === 'login'" v-model="view" size="small"
                 ><ElRadioButton value="heat">{{ text('heatView') }}</ElRadioButton
@@ -305,6 +405,7 @@
             :rows="8"
             class="visual-skeleton" /><div
             v-else-if="kind === 'login' && view === 'heat'"
+            class="audit-heatmap-stage"
             @wheel="wheel"
             ><AuditHeatmap
               :data="heatData"
@@ -322,9 +423,12 @@
             :timezone="timezone.timezone"
             @scope="a.selectInterval"
         /></ElCard>
-        <ElCard shadow="never" :aria-label="text('insight')"
-          ><h3>{{ text('insight') }}</h3
-          ><div class="scope-title"
+        <ElCard shadow="never" data-testid="period-insight" :aria-label="text('insight')"
+          ><div class="insight-heading">
+            <h3>{{ text('insight') }}</h3>
+            <ElTag v-if="hasScope" size="small">{{ text('selectedPeriod') }}</ElTag>
+          </div>
+          <div class="scope-title" data-testid="insight-period"
             ><template v-if="hasScope"
               ><span>{{
                 adminDate(
@@ -339,28 +443,37 @@
                   timezone.timezone
                 )
               }}</span
-              ><ElButton text @click="a.clearScope()">{{ text('allPeriods') }}</ElButton></template
+              ></template
             ><span v-else>{{ text(`period${days}`) }}</span></div
           ><ElAlert
             v-if="showScopeWarning"
             :title="text('loadError')"
             type="error"
             :closable="false"
-          /><section v-for="rank in ranks" :key="rank.key" class="rank-section"
-            ><h4>{{ text(rank.title) }} · {{ text('topEntries', { count: 10 }) }}</h4
+          ><ElButton size="small" @click="a.loadScope()">{{ text('retry') }}</ElButton></ElAlert>
+          <div v-loading="scopeLoading || overviewLoading" class="insight-counts">
+            <div>
+              <span>{{ text('loginEvents') }}</span>
+              <strong>{{ context?.total ?? 0 }}</strong>
+            </div>
+            <div>
+              <span>{{ text('failed') }}</span>
+              <strong :class="{ 'insight-failed': context?.failed }">{{ context?.failed ?? 0 }}</strong>
+            </div>
+          </div>
+          <section v-for="rank in ranks" :key="rank.key" class="rank-section"
+            ><h4>
+              <ArtSvgIcon :icon="rank.icon" aria-hidden="true" />
+              <span>{{ text(rank.title) }}</span>
+              <small>{{ text('topEntries', { count: 10 }) }}</small>
+            </h4
             ><div v-loading="scopeLoading" class="rank-list"
               ><button
                 v-for="entry in rank.rows.slice(0, 10)"
                 :key="entry.name"
                 type="button"
-                :aria-pressed="
-                  rank.field ? exact[rank.field] === entry.name : module === entry.name
-                "
-                @click="
-                  rank.field
-                    ? a.related(rank.field, entry.name, true)
-                    : ((module = module === entry.name ? '' : entry.name), a.applyFilters())
-                "
+                :aria-pressed="exact[rank.field] === entry.name"
+                @click="a.related(rank.field, entry.name, true)"
                 ><span>{{ entry.name || text('anonymous') }}</span
                 ><b>{{ rank.key === 'accounts' ? entry.failed : entry.total }}</b></button
               ><p v-if="!rank.rows.length">{{
@@ -368,18 +481,87 @@
               }}</p></div
             ></section
           ></ElCard
-        ></div
-      >
-      <ElCard shadow="never"
-        ><div class="filter-tags"
-          ><ElTag v-for="(value, key) in exact" :key="key" closable @close="a.removeExact(key)"
-            >{{ text(key) }}: {{ value }}</ElTag
-          ><ElTag v-if="hasScope" closable @close="a.clearScope()">{{
-            text('selectedPeriod')
-          }}</ElTag></div
-        ><ElForm inline @submit.prevent="a.applyFilters()"
-          ><ElFormItem :label="text('search')"
-            ><ElAutocomplete
+        ></div>
+      <ElCard v-else shadow="never" data-testid="operation-activity">
+        <div class="section-heading">
+          <h3>{{ text('operationActivity') }}</h3>
+          <div class="view-controls">
+            <span class="audit-series-key">
+              <template v-if="result !== 'failure'"><i></i>{{ text('success') }}</template>
+              <template v-if="result !== 'success'"><i class="series-failure"></i>{{ text('failure') }}</template>
+            </span>
+            <ElRadioGroup v-model="operationView" size="small">
+              <ElRadioButton value="time">{{ text('timeDistribution') }}</ElRadioButton>
+              <ElRadioButton value="module">{{ text('moduleDistribution') }}</ElRadioButton>
+            </ElRadioGroup>
+          </div>
+        </div>
+        <ElAlert v-if="operationView === 'module' && showScopeWarning" type="error" :title="text('loadError')" :closable="false">
+          <ElButton @click="a.loadScope()">{{ text('retry') }}</ElButton>
+        </ElAlert>
+        <AuditTrend
+          v-else
+          :key="operationView"
+          :loading="overviewLoading || (operationView === 'module' && scopeLoading)"
+          :summary="operationSummary"
+          :result="result"
+          :timezone="timezone.timezone"
+          :mode="operationView"
+          @scope="a.selectInterval"
+          @module="selectModule"
+        />
+      </ElCard>
+      <ElCard shadow="never" class="audit-search-card" data-testid="audit-search-region"
+        ><div v-if="hasScope || Object.keys(exact).length" data-testid="audit-active-filters" class="filter-tags"
+          ><ElTag v-if="hasScope" closable @close="a.clearScope()">{{ scopeLabel }}</ElTag>
+          <ElTag v-for="(value, key) in exact" :key="key" closable @close="a.removeExact(key)"
+            >{{ text(key) }}: {{ value }}</ElTag></div
+        ><ElForm data-testid="audit-search-form" class="audit-filters" inline @submit.prevent="a.applyFilters()"
+          ><ElFormItem :label="text('search')">
+            <div v-if="kind === 'operation'" class="audit-search operation-search">
+              <ElInput
+                v-model="q"
+                container-role="combobox"
+                :aria-label="text('search')"
+                :placeholder="text('searchHint')"
+                aria-autocomplete="list"
+                :aria-expanded="operationOptionsOpen"
+                :aria-controls="operationOptionsOpen ? operationOptionsId : undefined"
+                :aria-activedescendant="operationOptionsOpen && activeOperationOption >= 0 ? `${operationOptionsId}-${activeOperationOption}` : undefined"
+                autocomplete="off"
+                clearable
+                @focus="showOperationOptions"
+                @input="showOperationOptions"
+                @click="showOperationOptions"
+                @blur="operationSearchActive = false; a.searchSoon()"
+                @keydown.down.prevent="moveOperationOption(1)"
+                @keydown.up.prevent="moveOperationOption(-1)"
+                @keydown.esc.stop="operationSearchActive = false"
+                @keydown.enter.prevent="submitOperationSearch(operationOptionsOpen ? operationOptions[activeOperationOption]?.value : undefined)"
+              >
+                <template #prefix><ArtSvgIcon icon="lucide:search" /></template>
+              </ElInput>
+              <div v-if="operationOptionsOpen" :id="operationOptionsId" role="listbox" :aria-label="text('search')" class="operation-search-options">
+                <ElSkeleton v-if="a.optionsLoading.value" :rows="2" animated />
+                <button
+                  v-for="(item, index) in operationOptions"
+                  :id="`${operationOptionsId}-${index}`"
+                  :key="`${item.field}:${item.value}`"
+                  type="button"
+                  role="option"
+                  :data-testid="item.field === 'history' ? 'search-history-option' : 'search-backend-result'"
+                  :aria-selected="index === activeOperationOption"
+                  tabindex="-1"
+                  @mousedown.prevent
+                  @click="submitOperationSearch(item.value)"
+                >
+                  <span class="suggestion-label">{{ suggestionLabel(item.field) }}: </span>
+                  <span v-for="(segment, i) in segments(item.value)" :key="i" :class="{ match: segment.match }">{{ segment.text }}</span>
+                </button>
+              </div>
+            </div>
+            <ElAutocomplete
+              v-else
               v-model="q"
               :aria-label="text('search')"
               :placeholder="text('searchHint')"
@@ -395,30 +577,22 @@
               @blur="a.searchSoon"
               @select="a.applyFilters()"
               @keyup.enter="a.applyFilters()"
-              ><template #default="{ item }"
-                ><span class="suggestion-label">{{ text(item.field) }}: </span
-                ><span
-                  v-for="(segment, index) in segments(item.value)"
-                  :key="index"
-                  :class="{ match: segment.match }"
-                  >{{ segment.text }}</span
-                ></template
+              ><template #default="{ item }">
+                <span :data-testid="item.field === 'history' ? 'search-history-option' : 'search-backend-result'">
+                  <span class="suggestion-label">{{ suggestionLabel(item.field) }}: </span>
+                  <span
+                    v-for="(segment, index) in segments(item.value)"
+                    :key="index"
+                    :class="{ match: segment.match }"
+                  >{{ segment.text }}</span>
+                </span>
+              </template
               ></ElAutocomplete
             ></ElFormItem
-          ><ElFormItem :label="text('status')"
-            ><ElSelect
-              v-model="result"
-              :aria-label="text('status')"
-              class="audit-select"
-              @change="a.applyFilters()"
-              ><ElOption
-                v-for="value in ['', 'success', 'failure']"
-                :key="value"
-                :value="value"
-                :label="text(value || 'all')" /></ElSelect></ElFormItem
           ><ElFormItem v-if="kind === 'operation'" :label="text('module')"
             ><ElSelect
               v-model="module"
+              :empty-values="[null, undefined]"
               :aria-label="text('module')"
               class="audit-select"
               @change="a.applyFilters()"
@@ -440,56 +614,70 @@
                 :label="
                   value ? text(`modules.${value}`) : text('allModules')
                 " /></ElSelect></ElFormItem
+          ><ElFormItem :label="text('status')"
+            ><ElSelect
+              v-model="result"
+              :empty-values="[null, undefined]"
+              :id="`audit-${kind}-result`"
+              :aria-label="text('status')"
+              class="audit-select"
+              @change="a.applyFilters()"
+              ><ElOption
+                v-for="value in ['', 'success', 'failure']"
+                :key="value"
+                :value="value"
+                :label="text(value || 'all')" /></ElSelect></ElFormItem
           ><ElFormItem
-            ><ElButton type="primary" @click="a.applyFilters()">{{ text('search') }}</ElButton
-            ><ElButton @click="a.reset()">{{ text('reset') }}</ElButton></ElFormItem
+            v-if="canControl('reset-query') || canControl('query')"
+            class="audit-filter-actions"
+          >
+            <ElButton v-if="canControl('reset-query')" @click="a.reset()">{{ text('reset') }}</ElButton>
+            <ElButton v-if="canControl('query')" type="primary" :loading="loading" :aria-busy="loading" native-type="submit">
+              {{ text('search') }}
+            </ElButton>
+          </ElFormItem
           ></ElForm
         ></ElCard
       >
-      <ElCard shadow="never"
-        ><div class="section-heading"
-          ><h3>{{ text(kind === 'login' ? 'loginRecords' : 'operationRecords') }}</h3
-          ><div class="view-controls"
-            ><ElSelect
+      <div class="audit-results">
+      <ElCard shadow="never" data-testid="audit-records"
+        ><h3 class="audit-record-title">{{ text(kind === 'login' ? 'loginRecords' : 'operationRecords') }}</h3>
+          <div class="audit-record-order"
+            ><ElSegmented
               v-model="sort"
+              :options="sortOptions"
               :aria-label="text('recordOrder')"
-              class="audit-select"
+              :disabled="loading"
               @change="a.loadRecords(true)"
-              ><ElOption
-                v-for="(value, index) in ['newest', 'failure', 'duration']"
-                :key="value"
-                :value="value"
-                :label="text(['allRecords', 'failureFirst', 'byDuration'][index])" /></ElSelect
-            ><ElButton
-              v-if="canExport"
-              :loading="exporting"
-              :disabled="loading || error || total === 0"
-              @click="download"
-              >{{ text('export') }}</ElButton
-            ><ResultToolbar
+            />
+            <ResultToolbar
               v-model:size="tableSize"
               v-model:visible="visible"
               v-model:bordered="bordered"
               v-model:striped="striped"
-              :columns="fields"
+              :columns="columnOptions"
               :fullscreen="fullscreen"
+              :can-refresh="canControl('refresh')"
+              :loading="loading || overviewLoading"
               @refresh="a.refresh()"
-              @fullscreen="toggleFullscreen" /></div></div
+              @fullscreen="toggleFullscreen" /></div
         ><ElAlert
           v-if="error || exportError"
           :title="text(exportError ? 'exportError' : 'loadError')"
           type="error"
           :closable="false"
-          ><ElButton @click="a.loadRecords()">{{ text('retry') }}</ElButton></ElAlert
-        ><div class="audit-results" :class="{ operation: kind === 'operation' }"
-          ><div class="audit-table"
+          role="status"
+          ><ElButton @click="exportError ? download() : a.loadRecords()">{{ text('retry') }}</ElButton></ElAlert
+        ><div class="audit-table"
             ><ElTable
+              data-testid="audit-record-table"
               v-loading="loading"
               :data="rows"
-              :height="kind === 'operation' ? 660 : 420"
+              :height="660"
               :size="tableSize"
               :border="bordered"
               :stripe="striped"
+              :row-class-name="recordRowClass"
               highlight-current-row
               @row-click="selectRecord"
               ><ElTableColumn
@@ -499,34 +687,28 @@
                 :label="field.title"
                 :min-width="field.key === 'path' ? 240 : field.key === 'occurred_at' ? 175 : 120"
                 ><template #default="{ row }"
-                  ><span v-if="field.key === 'occurred_at'">{{
-                    adminDate(row.occurred_at, timezone.timezone)
-                  }}</span
-                  ><ElTag
-                    v-else-if="field.key === 'status'"
-                    :type="row.status < 400 ? 'primary' : 'danger'"
-                    >{{ text(row.status < 400 ? 'success' : 'failure') }}</ElTag
+                  ><template v-if="field.key === 'occurred_at'">
+                    <button
+                      type="button"
+                      class="audit-record-open"
+                      :aria-label="text('openEvent', { id: row.id })"
+                      :aria-pressed="row.id === selectedID"
+                      :disabled="loading || !canControl('view-detail')"
+                      @click.stop="selectRecord(row)"
+                    >
+                      <time>{{ adminDate(row.occurred_at, timezone.timezone) }}</time>
+                    </button>
+                  </template
+                  ><ElTag v-else-if="field.key === 'status'" :type="auditTag[auditOutcome(row)]">{{
+                    text(auditOutcome(row))
+                  }}</ElTag
                   ><span v-else>{{ row[field.key] ?? '—' }}</span></template
                 ></ElTableColumn
-              ><ElTableColumn :label="text('details')" width="90"
-                ><template #default="{ row }"
-                  ><ElButton
-                    link
-                    type="primary"
-                    :aria-label="text('openEvent', { id: row.id })"
-                    @click.stop="selectRecord(row)"
-                    >{{ text('details') }}</ElButton
-                  ></template
-                ></ElTableColumn
+              ><template #empty><ElEmpty :description="text('empty')" :image-size="56" /></template
               ></ElTable
-            ><ElPagination
-              v-model:current-page="page"
-              v-model:page-size="size"
-              :total="total"
-              :page-sizes="[10, 20, 50, 100]"
-              layout="total,sizes,prev,pager,next"
-              @change="a.loadRecords()" /></div
-          ><aside v-if="kind === 'operation'" class="detail-pane"
+            ><AuditPagination v-model:page="page" v-model:size="size" :total="total" @change="a.loadRecords()" />
+          </div></ElCard
+          ><aside class="detail-pane" :aria-label="text('eventDetail')" tabindex="0"
             ><AuditDetail
               :event="selected"
               :loading="detailLoading"
@@ -534,8 +716,8 @@
               @close="a.closeDetail()"
               @expand="expanded = true"
               @retry="selectedID && a.detail(selectedID)"
-              @related="(field, value) => a.related(field, value)" /></aside></div></ElCard
-      ><ElDrawer v-model="expanded" :title="text('eventDetail')" size="min(680px,100vw)"
+              @related="follow" /></aside></div>
+      <ElDrawer v-model="expanded" :title="text('eventDetail')" :with-header="false" size="min(580px,100vw)"
         ><AuditDetail
           :event="selected"
           :loading="detailLoading"
@@ -543,10 +725,13 @@
           expanded
           @close="expanded = false"
           @retry="selectedID && a.detail(selectedID)"
-          @related="(field, value) => a.related(field, value)" /></ElDrawer></template
+          @related="follow" /></ElDrawer></template
   ></div>
 </template>
 <style scoped>
+  .audit-table :deep(.selected-audit-row td.el-table__cell) {
+    background: var(--el-color-primary-light-9);
+  }
   .audit-page {
     display: grid;
     gap: 16px;
@@ -563,6 +748,39 @@
   .audit-page h4 {
     font-weight: 600;
   }
+  .audit-page-toolbar,
+  .audit-record-order {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .audit-page-toolbar {
+    justify-content: flex-end;
+  }
+  .audit-period {
+    width: 145px;
+  }
+  .audit-record-open {
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    background: none;
+    border: 0;
+  }
+  .audit-record-open:not(:disabled) {
+    cursor: pointer;
+  }
+  .audit-record-open:focus-visible {
+    outline: 2px solid var(--el-color-primary);
+    outline-offset: 2px;
+  }
+  .audit-record-title,
+  .audit-record-order {
+    margin-bottom: 12px;
+  }
   .section-heading {
     display: flex;
     flex-wrap: wrap;
@@ -577,32 +795,57 @@
     align-items: center;
     gap: 10px;
   }
+  .audit-series-key {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+  .audit-series-key i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--el-color-primary);
+  }
+  .audit-series-key .series-failure {
+    background: var(--el-color-danger);
+  }
   .audit-metrics {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-    gap: 12px;
   }
   .audit-metrics > div {
-    padding: 16px;
-    border: 1px solid var(--el-border-color);
-    border-radius: var(--el-border-radius-base);
+    min-height: 76px;
+    padding: 0 20px;
+  }
+  .audit-metrics > div + div {
+    border-inline-start: 1px solid var(--el-border-color);
   }
   .audit-metrics span {
     font-size: 13px;
     color: var(--el-text-color-secondary);
   }
-  .audit-metrics strong {
+  .audit-metrics > div > strong,
+  .audit-metrics .audit-failure-filter {
     display: block;
+    height: auto;
+    padding: 0;
     font-size: 26px;
     font-variant-numeric: tabular-nums;
     margin-top: 8px;
   }
+  .audit-metrics .audit-failure-filter:hover,
+  .audit-metrics .audit-failure-filter[aria-pressed='true'] {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
   .success-rate {
-    height: 6px;
+    height: 3px;
     overflow: hidden;
     background: var(--el-color-danger);
     border-radius: 4px;
-    margin-top: 16px;
+    margin-top: 6px;
   }
   .success-rate > div {
     height: 100%;
@@ -610,8 +853,22 @@
   }
   .audit-visuals {
     display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+    grid-template-columns: minmax(0, 1fr) 300px;
     gap: 16px;
+  }
+  .audit-login-activity,
+  .audit-login-activity :deep(.el-card__body) {
+    display: flex;
+    flex-direction: column;
+  }
+  .audit-login-activity :deep(.el-card__body),
+  .audit-heatmap-stage {
+    flex: 1;
+    min-height: 0;
+  }
+  .audit-heatmap-stage {
+    display: grid;
+    min-height: 312px;
   }
   .visual-skeleton {
     height: 280px;
@@ -620,10 +877,44 @@
   .scope-title {
     display: grid;
     align-content: start;
-    min-height: 80px;
+    min-height: 56px;
     margin: 12px 0;
     font-size: 12px;
     color: var(--el-text-color-secondary);
+  }
+  .insight-heading,
+  .rank-section h4 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .insight-heading {
+    justify-content: space-between;
+  }
+  .rank-section h4 small {
+    margin-inline-start: auto;
+    font-weight: 400;
+    color: var(--el-text-color-secondary);
+  }
+  .insight-counts {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    padding: 12px 0 16px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--el-border-color);
+  }
+  .insight-counts span {
+    display: block;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+  .insight-counts strong {
+    font-size: 24px;
+    font-variant-numeric: tabular-nums;
+  }
+  .insight-failed {
+    color: var(--el-color-danger);
   }
   .rank-section h4 {
     margin-bottom: 8px;
@@ -669,10 +960,58 @@
     margin-bottom: 12px;
   }
   .audit-search {
-    width: min(360px, 100%);
+    width: 360px;
+    max-width: 100%;
+  }
+  .audit-search-card {
+    overflow: visible;
+  }
+  .audit-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 24px;
+  }
+  .audit-filters :deep(.el-form-item) {
+    margin: 0;
+  }
+  .audit-filters .audit-filter-actions {
+    margin-inline-start: auto;
+  }
+  .operation-search {
+    position: relative;
+  }
+  .operation-search-options {
+    position: absolute;
+    top: calc(100% + 4px);
+    z-index: 4;
+    width: 100%;
+    max-height: 240px;
+    overflow: auto;
+    padding: 4px;
+    background: var(--el-bg-color-overlay);
+    border: 1px solid var(--el-border-color);
+    border-radius: var(--el-border-radius-base);
+    box-shadow: var(--el-box-shadow-light);
+  }
+  .operation-search-options button {
+    display: block;
+    width: 100%;
+    padding: 5px 8px;
+    color: var(--el-text-color-primary);
+    text-align: start;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .operation-search-options button:hover,
+  .operation-search-options button[aria-selected='true'] {
+    background: var(--el-fill-color-light);
   }
   .audit-select {
     width: 150px;
+  }
+  .audit-select :deep(.el-select__placeholder) {
+    pointer-events: none;
   }
   .suggestion-label {
     color: var(--el-text-color-secondary);
@@ -684,11 +1023,9 @@
   }
   .audit-results {
     min-width: 0;
-  }
-  .audit-results.operation {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 340px;
-    gap: 16px;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 14px;
   }
   .audit-table {
     min-width: 0;
@@ -699,8 +1036,12 @@
     gap: 8px;
   }
   .detail-pane {
-    height: 720px;
+    min-width: 0;
+    min-height: 0;
     overflow: auto;
+    overscroll-behavior-y: contain;
+    contain: size;
+    background: var(--el-bg-color);
     border: 1px solid var(--el-border-color);
     border-radius: var(--el-border-radius-base);
     padding: 16px;
@@ -709,7 +1050,7 @@
     .audit-visuals {
       grid-template-columns: 1fr;
     }
-    .audit-results.operation {
+    .audit-results {
       grid-template-columns: 1fr;
     }
     .detail-pane {

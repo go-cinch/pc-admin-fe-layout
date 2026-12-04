@@ -1,8 +1,10 @@
 <script setup lang="ts">
+  import { auditOutcome, auditTag } from '@/utils/admin/model'
   import { ref } from 'vue'
   import { $t } from '@/locales'
   import { adminDate, type AuditEvent } from '@/utils/admin/model'
   import { useAdminTimezone } from '@/utils/admin/preferences'
+  import type { AuditExactField } from './use-audit'
   defineProps<{
     event?: AuditEvent
     loading: boolean
@@ -13,7 +15,7 @@
     close: []
     expand: []
     retry: []
-    related: [field: 'path' | 'username' | 'ip', value: string]
+    related: [field: AuditExactField, value: string]
   }>()
   const timezone = useAdminTimezone(),
     copyStatus = ref('')
@@ -24,13 +26,9 @@
     'status',
     'duration_ms',
     'ip',
-    'method',
-    'path',
     'operation',
     'resource_type',
     'resource_id',
-    'error_code',
-    'trace_id',
     'user_agent'
   ]
   const label = (key: string) =>
@@ -47,7 +45,11 @@
   }
 </script>
 <template>
-  <section class="audit-detail" :aria-label="$t('pc.audit.eventDetail')" :aria-busy="loading"
+  <section
+    data-testid="audit-detail-scroll"
+    class="audit-detail"
+    :aria-label="$t('pc.audit.eventDetail')"
+    :aria-busy="loading"
     ><header
       ><h3>{{ $t('pc.audit.eventDetail') }}</h3
       ><div
@@ -56,13 +58,13 @@
           text
           :aria-label="$t('pc.audit.expandDetail')"
           @click="emit('expand')"
-          ><ArtSvgIcon icon="ri:fullscreen-line" /></ElButton
+          ><ArtSvgIcon icon="lucide:expand" /></ElButton
         ><ElButton
           v-if="event || loading || error"
           text
           :aria-label="$t('pc.audit.closeDetail')"
           @click="emit('close')"
-          ><ArtSvgIcon icon="ri:close-line" /></ElButton></div></header
+          ><ArtSvgIcon icon="lucide:x" /></ElButton></div></header
     ><ElSkeleton v-if="loading" animated :rows="8" /><ElAlert
       v-else-if="error"
       type="error"
@@ -70,11 +72,11 @@
       :title="$t('pc.audit.loadError')"
       ><ElButton @click="emit('retry')">{{ $t('pc.audit.retry') }}</ElButton></ElAlert
     ><template v-else-if="event"
-      ><p class="muted">{{ adminDate(event.occurred_at, timezone) }}</p
-      ><ElTag :type="event.status < 400 ? 'primary' : 'danger'">{{
-        $t(event.status < 400 ? 'pc.audit.success' : 'pc.audit.failure')
+      ><ElTag :type="auditTag[auditOutcome(event)]">{{
+        $t('pc.audit.' + auditOutcome(event))
       }}</ElTag
-      ><dl class="facts"
+      ><p class="muted">{{ adminDate(event.occurred_at, timezone) }}</p>
+      <dl class="facts"
         ><template
           v-for="key in keys.filter(
             (key) =>
@@ -83,23 +85,38 @@
           )"
           :key="key"
           ><dt>{{ label(key) }}</dt
-          ><dd>{{
+          ><dd :data-testid="key === 'resource_id' ? 'audit-resource-id' : undefined">{{
             key === 'operation' && event.operation
               ? $t(`pc.audit.operationTypes.${event.operation}`)
               : (event[key] ?? '—')
           }}</dd></template
         ></dl
-      ><div class="investigation"
-        ><ElButton size="small" @click="copy(event.path)">{{ $t('pc.audit.copyPath') }}</ElButton
-        ><ElButton size="small" :disabled="!event.trace_id" @click="copy(event.trace_id)">{{
-          $t('pc.audit.copyTrace')
-        }}</ElButton></div
-      ><p v-if="copyStatus" role="status">{{ copyStatus }}</p
+      >
+      <p class="audit-fact-title">{{ $t('pc.audit.request') }}</p>
+      <div class="audit-code">
+        <code>{{ event.method }} {{ event.path }}</code>
+        <ElButton text size="small" :aria-label="$t('pc.audit.copyPath')" @click="copy(event.path)">
+          <ArtSvgIcon icon="lucide:copy" />
+        </ElButton>
+      </div>
+      <template v-if="auditOutcome(event) === 'failure'">
+        <p class="audit-fact-title">{{ $t('pc.audit.errorInfo') }}</p>
+        <div class="audit-code">{{ event.error_code || $t('pc.audit.requestFailed') }}</div>
+      </template>
+      <p class="audit-fact-title">{{ $t('pc.audit.trace_id') }}</p>
+      <div class="audit-code" data-testid="audit-trace-id">
+        <code>{{ event.trace_id || $t('pc.audit.noTrace') }}</code>
+        <ElButton v-if="event.trace_id" text size="small" :aria-label="$t('pc.audit.copyTrace')" @click="copy(event.trace_id)">
+          <ArtSvgIcon icon="lucide:copy" />
+        </ElButton>
+      </div>
+      <p v-if="copyStatus" role="status">{{ copyStatus }}</p
       ><section v-if="event.kind === 'operation'"
         ><p class="muted">{{ $t('pc.audit.paramsHint') }}</p
         ><section
           v-for="key in ['request_params', 'response_params']"
           :key="key"
+          :data-testid="key === 'request_params' ? 'audit-request-params' : 'audit-response-params'"
           :aria-label="
             $t(key === 'request_params' ? 'pc.audit.requestParams' : 'pc.audit.responseParams')
           "
@@ -113,13 +130,15 @@
       ><h4>{{ $t('pc.audit.continue') }}</h4
       ><div class="investigation"
         ><ElButton
-          v-if="event.username"
+          :disabled="!event.user_id"
           size="small"
-          @click="emit('related', 'username', event.username)"
-          >{{ $t('pc.audit.sameActor') }}</ElButton
-        ><ElButton size="small" @click="emit('related', 'path', event.path)">{{
-          $t('pc.audit.samePath')
-        }}</ElButton
+          @click="emit('related', 'user_id', String(event.user_id))"
+          ><template #icon><ArtSvgIcon icon="lucide:user-round" /></template>
+          {{ $t('pc.audit.sameActor') }}</ElButton
+        ><ElButton size="small" @click="emit('related', 'path', event.path)">
+          <template #icon><ArtSvgIcon icon="lucide:link" /></template>
+          {{ $t('pc.audit.samePath') }}
+        </ElButton
         ><ElButton size="small" @click="emit('related', 'ip', event.ip)">{{
           $t('pc.audit.ip')
         }}</ElButton></div
@@ -162,6 +181,20 @@
   }
   .facts dd {
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .audit-fact-title {
+    margin: 12px 0 5px;
+    color: var(--el-text-color-secondary);
+  }
+  .audit-code {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    background: var(--el-fill-color-light);
+    border-radius: var(--el-border-radius-base);
     overflow-wrap: anywhere;
   }
   .audit-params {

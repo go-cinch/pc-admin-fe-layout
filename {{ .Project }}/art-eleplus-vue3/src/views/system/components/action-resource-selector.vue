@@ -472,7 +472,6 @@
     <section
       class="resource-config"
       data-permission-region="button"
-      :aria-label="$t('action-editor.selectedResources')"
     >
       <div class="panel-heading"
         ><span>{{
@@ -491,7 +490,14 @@
       <p v-if="defaultMode && !readOnly" class="secondary default-hint">{{
         $t('action-editor.defaultPermissionHint')
       }}</p>
-      <div class="selected-resources">
+      <div
+        class="selected-resources"
+        role="region"
+        :aria-label="
+          $t(effectiveView ? 'permission-display.effectiveResources' : 'action-editor.selectedResources')
+        "
+        tabindex="0"
+      >
         <article
           v-for="resource in resources"
           :key="resource.resource_key"
@@ -634,7 +640,7 @@
 <style scoped>
   .resource-workspace {
     display: grid;
-    grid-template-columns: minmax(300px, 34%) minmax(0, 1fr);
+    grid-template-columns: minmax(180px, 34%) minmax(0, 1fr);
     margin-bottom: 20px;
     overflow: hidden;
     border: 1px solid var(--el-border-color);
@@ -727,6 +733,10 @@
     overflow: auto;
     overscroll-behavior: contain;
     padding-right: 4px;
+  }
+  .selected-resources:focus-visible {
+    outline: 2px solid var(--el-color-primary);
+    outline-offset: 2px;
   }
   .default-hint {
     margin: 0 0 18px;
@@ -878,7 +888,7 @@
       padding: 12px;
     }
   }
-  @media (max-width: 760px) {
+  @container permission-editor (max-width: 640px) {
     .resource-workspace {
       grid-template-columns: minmax(0, 1fr);
     }

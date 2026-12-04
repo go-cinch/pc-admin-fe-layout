@@ -25,7 +25,7 @@ export default function PieStatsError({ error, reset }: { error: Error; reset: (
 
   return (
     <StatsErrorAlert
-      message={`Failed to load pie statistics: ${error.message}`}
+      message={`Failed to load visit sources: ${error.message}`}
       action={
         <>
           <Button variant='outline' size='sm' onClick={retry} disabled={isPending}>

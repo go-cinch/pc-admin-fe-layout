@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CollapsePanel, Drawer, Input, Modal } from '../src/components/catalog/element-adapter'
+import {
+  CollapsePanel,
+  Drawer,
+  Input,
+  Modal,
+  Tree
+} from '../src/components/catalog/element-adapter'
 
 function renderControl(
   component: any,
@@ -139,4 +145,23 @@ test('collapse extras render beside their header without changing default panel 
   }
   assert.equal(stopped, 3)
   assert.equal(prevented, 0)
+})
+
+test('selecting a second permission preserves expanded siblings and explicit collapses', () => {
+  const attrs = {
+    treeData: [
+      { key: 'system', children: [{ key: 'user' }] },
+      { key: 'audit', children: [{ key: 'login' }] }
+    ],
+    defaultExpandAll: true,
+    selectedKeys: [] as string[]
+  }
+  const render = renderControl(Tree, attrs)
+  assert.deepEqual(render().props.defaultExpandedKeys, ['system', 'user', 'audit', 'login'])
+  attrs.selectedKeys = ['user']
+  assert.ok(render().props.defaultExpandedKeys.includes('audit'))
+  render().props.onNodeCollapse({ key: 'audit' })
+  assert.ok(!render().props.defaultExpandedKeys.includes('audit'))
+  render().props.onNodeExpand({ key: 'audit' })
+  assert.ok(render().props.defaultExpandedKeys.includes('audit'))
 })

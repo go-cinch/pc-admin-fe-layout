@@ -19,7 +19,14 @@
 
     <!-- 锁屏弹窗 -->
     <div v-if="!isLock">
-      <ElDialog v-model="visible" :width="370" :show-close="false" @open="handleDialogOpen">
+      <ElDialog
+        v-model="visible"
+        :title="$t('lockScreen.lock.title')"
+        :close-on-press-escape="shortcutEnabled('global_escape')"
+        width="min(500px, 92vw)"
+        @open="handleDialogOpen"
+        @closed="formData.password = ''"
+      >
         <div class="flex-c flex-col">
           <img class="w-16 h-16 rounded-full" src="@imgs/user/avatar.webp" alt="用户头像" />
           <div class="mt-7.5 mb-3.5 text-base font-medium">{{ userInfo.userName }}</div>
@@ -38,17 +45,10 @@
                 :show-password="true"
                 autocomplete="new-password"
                 ref="lockInputRef"
-                class="w-full mt-9"
-                @keyup.enter="handleLock"
-              >
-                <template #suffix>
-                  <ElIcon class="c-p" @click="handleLock">
-                    <Lock />
-                  </ElIcon>
-                </template>
-              </ElInput>
+                class="w-full"
+              />
             </ElFormItem>
-            <ElButton type="primary" class="w-full mt-0.5" @click="handleLock" v-ripple>
+            <ElButton type="primary" native-type="submit" class="w-full mt-0.5" v-ripple>
               {{ $t('lockScreen.lock.btnText') }}
             </ElButton>
           </ElForm>
@@ -57,8 +57,18 @@
     </div>
 
     <!-- 解锁界面 -->
-    <div v-else class="unlock-content">
-      <div class="flex-c flex-col w-80">
+    <div v-else class="unlock-content" :aria-label="$t('lockScreen.lock.title')">
+      <template v-if="!showUnlockForm">
+        <button type="button" class="unlock-trigger" @click="toggleUnlockForm">
+          <ArtSvgIcon icon="lucide:lock-keyhole" />
+          {{ $t('lockScreen.unlock.open') }}
+        </button>
+        <div class="lock-clock" aria-hidden="true">
+          <div>{{ clock.hour }}</div>
+          <div>{{ clock.minute }}</div>
+        </div>
+      </template>
+      <div v-else class="flex-c flex-col unlock-form">
         <img class="w-16 h-16 mt-5 rounded-full" src="@imgs/user/avatar.webp" alt="用户头像" />
         <div class="mt-3 mb-3.5 text-base font-medium">
           {{ userInfo.userName }}
@@ -70,25 +80,23 @@
           class="w-full !px-2.5"
           @submit.prevent="handleUnlock"
         >
-          <ElFormItem prop="password">
+          <ElFormItem prop="password" :error="unlockError">
             <ElInput
               v-model="unlockForm.password"
+              name="password"
               type="password"
               :placeholder="$t('lockScreen.unlock.inputPlaceholder')"
+              :aria-label="$t('auth.password')"
+              :aria-invalid="!!unlockError"
               :show-password="true"
               autocomplete="new-password"
               ref="unlockInputRef"
               class="mt-5"
-            >
-              <template #suffix>
-                <ElIcon class="c-p" @click="handleUnlock">
-                  <Unlock />
-                </ElIcon>
-              </template>
-            </ElInput>
+              @input="unlockError = ''"
+            />
           </ElFormItem>
 
-          <ElButton type="primary" class="w-full mt-2" @click="handleUnlock" v-ripple>
+          <ElButton type="primary" native-type="submit" class="w-full mt-2" v-ripple>
             {{ $t('lockScreen.unlock.btnText') }}
           </ElButton>
           <div class="w-full text-center">
@@ -100,22 +108,32 @@
               {{ $t('lockScreen.unlock.backBtnText') }}
             </ElButton>
           </div>
+          <div class="w-full text-center">
+            <ElButton text @click="toggleUnlockForm">{{ $t('lockScreen.unlock.back') }}</ElButton>
+          </div>
         </ElForm>
+      </div>
+      <div class="lock-date">
+        <div v-if="showUnlockForm">{{ clock.hour }}:{{ clock.minute }}</div>
+        {{ lockDate }}
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-  import { Lock, Unlock } from '@element-plus/icons-vue'
+  import { useNow } from '@vueuse/core'
   import type { FormInstance, FormRules } from 'element-plus'
   import { useI18n } from 'vue-i18n'
   import CryptoJS from 'crypto-js'
+  import { localeTag } from '@/locales/choices'
   import { useUserStore } from '@/store/modules/user'
+  import { shortcutEnabled } from '@/store/art-preferences'
+  import { useAdminTimezone } from '@/utils/admin/preferences'
   import { mittBus } from '@/utils/sys'
 
   // 国际化
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
 
   // 环境变量
   const ENCRYPT_KEY = import.meta.env.VITE_LOCK_ENCRYPT_KEY
@@ -129,6 +147,37 @@
   const lockInputRef = ref<any>(null)
   const unlockInputRef = ref<any>(null)
   const showDevToolsWarning = ref<boolean>(false)
+  const showUnlockForm = ref(false)
+  const unlockError = ref('')
+  const now = useNow({ interval: 1000 })
+  const timeZone = useAdminTimezone()
+  const clockFormatter = computed(
+    () =>
+      new Intl.DateTimeFormat('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+        timeZone: timeZone.value
+      })
+  )
+  const clock = computed(() => {
+    const parts = clockFormatter.value.formatToParts(now.value)
+    return {
+      hour: parts.find(({ type }) => type === 'hour')?.value,
+      minute: parts.find(({ type }) => type === 'minute')?.value
+    }
+  })
+  const dateFormatter = computed(
+    () =>
+      new Intl.DateTimeFormat(localeTag(locale.value), {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        weekday: 'long',
+        timeZone: timeZone.value
+      })
+  )
+  const lockDate = computed(() => dateFormatter.value.format(now.value))
 
   // 表单相关
   const formRef = ref<FormInstance>()
@@ -336,7 +385,7 @@
 
   // 事件处理函数
   const handleKeydown = (event: KeyboardEvent) => {
-    if (event.altKey && event.key.toLowerCase() === '¬') {
+    if (!isLock.value && event.altKey && event.key.toLowerCase() === '¬') {
       event.preventDefault()
       visible.value = true
     }
@@ -354,8 +403,8 @@
     await formRef.value.validate((valid, fields) => {
       if (valid) {
         const encryptedPassword = CryptoJS.AES.encrypt(formData.password, ENCRYPT_KEY).toString()
-        userStore.setLockStatus(true)
         userStore.setLockPassword(encryptedPassword)
+        userStore.setLockStatus(true)
         visible.value = false
         formData.password = ''
       } else {
@@ -390,8 +439,8 @@
               inputElement.classList.remove('shake-animation')
             }, 300)
           }
-          ElMessage.error(t('lockScreen.pwdError'))
           unlockForm.password = ''
+          unlockError.value = t('lockScreen.pwdError')
         }
       } else {
         console.error('表单验证失败:', fields)
@@ -404,21 +453,34 @@
   }
 
   const openLockScreen = () => {
-    visible.value = true
+    if (!isLock.value) visible.value = true
+  }
+
+  async function toggleUnlockForm() {
+    showUnlockForm.value = !showUnlockForm.value
+    unlockForm.password = ''
+    unlockError.value = ''
+    if (showUnlockForm.value) {
+      await nextTick()
+      unlockInputRef.value?.input?.focus()
+    }
   }
 
   // 监听锁屏状态变化
-  watch(isLock, (newValue) => {
-    if (newValue) {
-      document.body.style.overflow = 'hidden'
-      setTimeout(() => {
-        unlockInputRef.value?.input?.focus()
-      }, 100)
-    } else {
-      document.body.style.overflow = 'auto'
-      showDevToolsWarning.value = false
-    }
-  })
+  watch(
+    isLock,
+    (newValue) => {
+      showUnlockForm.value = false
+      unlockError.value = ''
+      if (newValue) {
+        document.body.style.overflow = 'hidden'
+      } else {
+        document.body.style.overflow = 'auto'
+        showDevToolsWarning.value = false
+      }
+    },
+    { immediate: true }
+  )
 
   // 存储清理函数
   let cleanupDevTools: (() => void) | null = null
@@ -428,18 +490,12 @@
     mittBus.on('openLockScreen', openLockScreen)
     document.addEventListener('keydown', handleKeydown)
 
-    if (isLock.value) {
-      visible.value = true
-      setTimeout(() => {
-        unlockInputRef.value?.input?.focus()
-      }, 100)
-    }
-
     // 初始化禁用开发者工具功能
     cleanupDevTools = disableDevTools()
   })
 
   onUnmounted(() => {
+    mittBus.off('openLockScreen', openLockScreen)
     document.removeEventListener('keydown', handleKeydown)
     document.body.style.overflow = 'auto'
     // 清理禁用开发者工具的事件监听器
@@ -467,6 +523,52 @@
     background-image: url('@imgs/lock/bg_light.webp');
     background-size: cover;
     transition: transform 0.3s ease-in-out;
+  }
+
+  .unlock-trigger {
+    position: absolute;
+    top: 24px;
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    padding: 8px 16px;
+    border-radius: 8px;
+    color: var(--el-text-color-primary);
+    font-size: 20px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .unlock-trigger:hover {
+    background: var(--el-fill-color-light);
+  }
+
+  .lock-clock {
+    display: flex;
+    gap: clamp(12px, 3vw, 32px);
+    font-size: clamp(36px, 6vw, 72px);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .lock-clock > div {
+    display: grid;
+    place-items: center;
+    width: min(30vw, 200px);
+    aspect-ratio: 1;
+    border-radius: 12px;
+    background: var(--el-fill-color);
+  }
+
+  .lock-date {
+    position: absolute;
+    bottom: 20px;
+    text-align: center;
+    font-size: clamp(16px, 3vw, 28px);
+  }
+
+  .unlock-form {
+    width: min(90vw, 300px);
+    padding-bottom: 40px;
   }
 
   .dark {

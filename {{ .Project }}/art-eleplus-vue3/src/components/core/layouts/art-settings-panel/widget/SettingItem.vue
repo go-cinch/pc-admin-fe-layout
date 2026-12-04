@@ -1,14 +1,14 @@
 <template>
-  <div class="flex-cb mb-4 last:mb-2" :class="{ 'mobile-hide': config.mobileHide }">
+  <div :data-setting="config.key" class="flex-cb mb-4 last:mb-2" :class="{ 'mobile-hide': config.mobileHide }">
     <span class="text-sm">{{ config.label }}</span>
 
     <!-- 开关类型 -->
-    <ElSwitch v-if="config.type === 'switch'" :model-value="modelValue" @change="handleChange" />
+    <ElSwitch v-if="config.type === 'switch'" :aria-label="config.label" :model-value="modelValue" @change="handleChange" />
 
     <!-- 数字输入类型 -->
     <ElInputNumber
       v-else-if="config.type === 'input-number'"
-      :model-value="modelValue"
+      :aria-label="config.label" :model-value="modelValue"
       :min="config.min"
       :max="config.max"
       :step="config.step"
@@ -20,7 +20,8 @@
     <!-- 选择器类型 -->
     <ElSelect
       v-else-if="config.type === 'select'"
-      :model-value="modelValue"
+      class="settings-select"
+      :aria-label="config.label" :model-value="modelValue"
       :style="config.style"
       @change="handleChange"
     >
@@ -93,6 +94,10 @@
 </script>
 
 <style lang="scss" scoped>
+  .settings-select :deep(.el-select__placeholder) {
+    pointer-events: none;
+  }
+
   @media screen and (width <= 768px) {
     .mobile-hide {
       display: none !important;

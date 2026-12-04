@@ -1,7 +1,10 @@
 <template>
   <SectionTitle :title="$t('setting.theme.title')" />
   <div class="setting-box-wrap">
-    <div
+    <button
+      type="button"
+      :aria-pressed="item.theme === systemThemeMode"
+      :data-testid="'theme-' + item.theme"
       class="setting-item"
       v-for="(item, index) in configOptions.themeList"
       :key="item.theme"
@@ -11,7 +14,7 @@
         <img :src="item.img" />
       </div>
       <p class="name">{{ $t(`setting.theme.list[${index}]`) }}</p>
-    </div>
+    </button>
   </div>
 </template>
 

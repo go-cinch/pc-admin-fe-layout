@@ -16,6 +16,9 @@
  */
 
 import { defineAsyncComponent } from 'vue'
+import ArtSettingsPanel from '@/components/core/layouts/art-settings-panel/index.vue'
+import ArtGlobalSearch from '@/components/core/layouts/art-global-search/index.vue'
+import ArtScreenLock from '@/components/core/layouts/art-screen-lock/index.vue'
 
 /**
  * 全局组件配置列表
@@ -24,25 +27,19 @@ export const globalComponentsConfig: GlobalComponentConfig[] = [
   {
     name: '设置面板',
     key: 'settings-panel',
-    component: defineAsyncComponent(
-      () => import('@/components/core/layouts/art-settings-panel/index.vue')
-    ),
+    component: ArtSettingsPanel,
     enabled: true
   },
   {
     name: '全局搜索',
     key: 'global-search',
-    component: defineAsyncComponent(
-      () => import('@/components/core/layouts/art-global-search/index.vue')
-    ),
+    component: ArtGlobalSearch,
     enabled: true
   },
   {
     name: '锁屏',
     key: 'screen-lock',
-    component: defineAsyncComponent(
-      () => import('@/components/core/layouts/art-screen-lock/index.vue')
-    ),
+    component: ArtScreenLock,
     enabled: true
   },
   {

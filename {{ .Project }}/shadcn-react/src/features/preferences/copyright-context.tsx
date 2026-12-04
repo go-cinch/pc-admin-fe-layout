@@ -1,6 +1,6 @@
 'use client';
 
-import * as React from 'react';
+import { usePreferences } from './context';
 
 export interface CopyrightPreferences {
   enabled: boolean;
@@ -11,7 +11,6 @@ export interface CopyrightPreferences {
   icpLink: string;
 }
 
-const STORAGE_KEY = 'go-cinch-copyright-preferences';
 const defaults: CopyrightPreferences = {
   enabled: true,
   date: String(new Date().getFullYear()),
@@ -21,43 +20,35 @@ const defaults: CopyrightPreferences = {
   icpLink: ''
 };
 
-const Context = React.createContext<{
-  preferences: CopyrightPreferences;
-  update: (patch: Partial<CopyrightPreferences>) => void;
-} | null>(null);
-
-export function CopyrightProvider({ children }: { children: React.ReactNode }) {
-  const [preferences, setPreferences] = React.useState(defaults);
-  const skipInitialWrite = React.useRef(true);
-  React.useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-      // oxlint-disable-next-line react/set-state-in-effect -- hydrate persisted client preference
-      setPreferences({ ...defaults, ...saved });
-    } catch {
-      localStorage.removeItem(STORAGE_KEY);
-    }
-  }, []);
-  React.useEffect(() => {
-    if (skipInitialWrite.current) {
-      skipInitialWrite.current = false;
-      return;
-    }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
-  }, [preferences]);
-  const value = React.useMemo(
-    () => ({
-      preferences,
-      update: (patch: Partial<CopyrightPreferences>) =>
-        setPreferences((current) => ({ ...current, ...patch }))
-    }),
-    [preferences]
-  );
-  return <Context.Provider value={value}>{children}</Context.Provider>;
-}
+const keys = {
+  enabled: 'enable',
+  date: 'date',
+  company: 'company_name',
+  companyLink: 'company_site_link',
+  icp: 'icp',
+  icpLink: 'icp_link'
+} as const;
 
 export function useCopyright() {
-  const value = React.useContext(Context);
-  if (!value) throw new Error('useCopyright must be used inside CopyrightProvider');
-  return value;
+  const { settings, change } = usePreferences();
+  const raw = settings.copyright;
+  const preferences = { ...defaults };
+  for (const item of ['date', 'company', 'companyLink', 'icp', 'icpLink'] as const) {
+    const value = raw?.[keys[item]];
+    if (typeof value === 'string') preferences[item] = value;
+  }
+  preferences.enabled = raw?.enable !== false;
+  return {
+    preferences,
+    footerEnabled: settings.footer?.enable !== false,
+    update(patch: Partial<CopyrightPreferences>) {
+      const fields = Object.fromEntries(
+        Object.entries(patch).map(([key, value]) => [
+          keys[key as keyof CopyrightPreferences],
+          value
+        ])
+      );
+      change({ copyright: fields });
+    }
+  };
 }

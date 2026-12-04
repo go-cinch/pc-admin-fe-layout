@@ -7,6 +7,7 @@
     ]"
   >
     <div
+      v-if="!maximized"
       class="relative box-border flex-b h-15 leading-15 select-none"
       :class="[
         tabStyle === 'tab-card' || tabStyle === 'tab-google'
@@ -29,18 +30,11 @@
         <!-- 菜单按钮 -->
         <ArtIconButton
           v-if="isLeftMenu && shouldShowMenuButton"
-          icon="ri:menu-2-fill"
+          icon="lucide:panel-left"
+          :aria-expanded="menuOpen"
+          :aria-label="$t('setting.sidebarControls.toggle')"
           class="ml-3 max-sm:ml-[7px]"
           @click="visibleMenu"
-        />
-
-        <!-- 刷新按钮 -->
-        <ArtIconButton
-          v-if="shouldShowRefreshButton"
-          icon="ri:refresh-line"
-          class="!ml-3 refresh-btn max-sm:!hidden"
-          :style="{ marginLeft: !isLeftMenu ? '10px' : '0' }"
-          @click="reload"
         />
 
         <!-- 快速入口 -->
@@ -60,30 +54,45 @@
         <ArtMixedMenu v-if="isTopLeftMenu" :list="menuList" />
       </div>
 
-      <div class="flex-c gap-2.5">
+      <div class="flex-c gap-1">
         <!-- 搜索 -->
-        <div
+        <button
+          type="button"
+          data-testid="global-search-trigger"
+          :aria-label="$t('topBar.search.title')"
+          :aria-keyshortcuts="
+            shortcutEnabled('global_search') ? (isMac ? 'Meta+K' : 'Control+K') : undefined
+          "
           v-if="shouldShowGlobalSearch"
-          class="flex-cb w-40 h-9 px-2.5 c-p border border-g-400 rounded-custom-sm max-md:!hidden"
+          class="flex-cb w-32 h-8 px-2.5 c-p border border-g-400 rounded-custom-sm max-md:!hidden"
           @click="openSearchDialog"
         >
           <div class="flex-c">
-            <ArtSvgIcon icon="ri:search-line" class="text-sm text-g-500" />
+            <ArtSvgIcon icon="lucide:search" class="text-sm text-g-500" />
             <span class="ml-1 text-xs font-normal text-g-500">{{ $t('topBar.search.title') }}</span>
           </div>
-          <div class="flex-c h-5 px-1.5 text-g-500/80 border border-g-400 rounded">
-            <ArtSvgIcon v-if="isWindows" icon="vaadin:ctrl-a" class="text-sm" />
-            <ArtSvgIcon v-else icon="ri:command-fill" class="text-xs" />
-            <span class="ml-0.5 text-xs">k</span>
+          <div
+            v-if="shortcutEnabled('global_search')"
+            class="flex-c h-5 px-1.5 text-g-500/80 border border-g-400 rounded"
+            aria-hidden="true"
+          >
+            <span class="text-xs">{{ isMac ? '⌘' : 'Ctrl' }}</span>
+            <span class="ml-0.5 text-xs">K</span>
           </div>
-        </div>
+        </button>
 
         <!-- 高级配置 -->
-        <div v-if="shouldShowSettings" class="action-settings">
+        <div v-if="shouldShowSettings && preferencesPosition === 'header'" class="action-settings">
           <ElPopover :visible="showSettingGuide" placement="bottom-start" :width="190" :offset="0">
             <template #reference>
               <div class="flex-cc">
-                <ArtIconButton icon="ri:settings-line" class="setting-btn" @click="openSetting" />
+                <ArtIconButton
+                  icon="lucide:settings"
+                  data-testid="open-preferences"
+                  :aria-label="$t('gate.preferences')"
+                  class="setting-btn"
+                  @click="openSetting"
+                />
               </div>
             </template>
             <template #default>
@@ -109,7 +118,16 @@
           v-if="shouldShowThemeToggle"
           class="action-theme"
           @click="themeAnimation"
-          :icon="isDark ? 'ri:sun-fill' : 'ri:moon-line'"
+          :icon="isDark ? 'lucide:sun' : 'lucide:moon'"
+          :aria-label="$t('auth.colorScheme')"
+        />
+
+        <ArtIconButton
+          v-if="shouldShowRefreshButton"
+          icon="lucide:refresh-cw"
+          class="action-refresh refresh-btn max-sm:!hidden"
+          :aria-label="$t('mailTemplate.refresh')"
+          @click="reload()"
         />
 
         <!-- 国际化按钮 -->
@@ -119,7 +137,12 @@
           v-if="shouldShowLanguage"
           class="action-language"
         >
-          <ArtIconButton icon="ri:translate-2" class="language-btn text-[19px]" />
+          <ArtIconButton
+            :aria-label="$t('auth.language')"
+            icon="lucide:languages"
+            icon-class="lucide-languages"
+            class="language-btn text-[19px]"
+          />
           <template #dropdown>
             <ElDropdownMenu>
               <div v-for="item in languageOptions" :key="item.value" class="lang-btn-item">
@@ -136,27 +159,16 @@
         </ElDropdown>
 
         <!-- 时区 -->
-        <ElDropdown class="action-timezone" @command="changeTimezone">
-          <ArtIconButton icon="ri:time-zone-line" :title="$t('topBar.timezone')" />
-          <template #dropdown>
-            <ElDropdownMenu>
-              <ElDropdownItem
-                v-for="item in timezoneOptions"
-                :key="item.value"
-                :command="item.value"
-                :class="{ 'is-selected': timezone === item.value }"
-              >
-                {{ item.label }}
-              </ElDropdownItem>
-            </ElDropdownMenu>
-          </template>
-        </ElDropdown>
+        <div class="action-timezone"><TimezonePicker /></div>
 
         <!-- 全屏按钮 -->
         <ArtIconButton
           v-if="shouldShowFullscreen"
-          :icon="isFullscreen ? 'ri:fullscreen-exit-line' : 'ri:fullscreen-fill'"
-          :class="[!isFullscreen ? 'full-screen-btn' : 'exit-full-screen-btn', 'ml-3']"
+          :icon="isFullscreen ? 'lucide:minimize' : 'lucide:maximize'"
+          :class="isFullscreen ? 'exit-full-screen-btn' : 'full-screen-btn'"
+          :aria-label="
+            $t(isFullscreen ? 'pc.system.table.exitFullscreen' : 'system.table.fullscreen')
+          "
           class="action-fullscreen max-md:!hidden"
           @click="toggleFullScreen"
         />
@@ -164,13 +176,11 @@
         <!-- 消息 -->
         <ArtIconButton
           v-if="shouldShowNotification"
-          icon="ri:notification-2-line"
+          icon="lucide:bell"
           ref="noticeAnchor"
           class="action-messages notice-button relative"
-          role="button"
-          tabindex="0"
-          @keydown.enter="visibleNotice"
-          @keydown.space.prevent="visibleNotice"
+          data-testid="notification-trigger"
+          :aria-expanded="showNotice"
           :title="$t('msg.inbox')"
           :aria-label="$t('msg.inbox')"
           @click="visibleNotice"
@@ -186,18 +196,27 @@
         <!-- 锁屏 -->
         <ArtIconButton
           class="action-lock"
-          icon="ri:lock-line"
+          icon="lucide:lock-keyhole"
+          icon-class="lucide-lock-keyhole"
           :title="$t('topBar.user.lockScreen')"
+          :aria-label="$t('topBar.user.lockScreen')"
+          :aria-keyshortcuts="shortcutEnabled('global_lock_screen') ? 'Alt+L' : undefined"
           @click="openLockScreen"
         />
 
         <!-- 用户头像、菜单 -->
-        <div class="action-avatar"><ArtUserMenu /></div>
+        <div class="action-avatar">
+          <ArtUserMenu
+            ref="userMenu"
+            :show-preferences="shouldShowSettings && preferencesPosition === 'user-dropdown'"
+            @preferences="openSetting"
+          />
+        </div>
       </div>
     </div>
 
     <!-- 标签页 -->
-    <ArtWorkTab />
+    <ArtWorkTab v-model:maximized="maximized" />
 
     <!-- 通知 -->
     <ArtNotification v-model:value="showNotice" :anchor="noticeAnchor?.$el" ref="notice" />
@@ -205,11 +224,14 @@
 </template>
 
 <script setup lang="ts">
+  import TimezonePicker from '@/components/business/auth/TimezonePicker.vue'
+  import { localeTag } from '@/locales/choices'
+  import { saveAccountSetting, shortcutEnabled } from '@/store/art-preferences'
   import { visitMessages } from '@/utils/message-attention'
   import { useMsgCount } from '@/composables/useMsgCount'
   import { useI18n } from 'vue-i18n'
   import { useRouter } from 'vue-router'
-  import { useFullscreen, useWindowSize } from '@vueuse/core'
+  import { useEventListener, useFullscreen, useWindowSize } from '@vueuse/core'
   import { LanguageEnum, MenuTypeEnum } from '@/enums/appEnum'
   import { useSettingStore } from '@/store/modules/setting'
   import { useUserStore } from '@/store/modules/user'
@@ -223,9 +245,10 @@
   import ArtUserMenu from './widget/ArtUserMenu.vue'
 
   defineOptions({ name: 'ArtHeaderBar' })
+  defineProps<{ preferencesPosition: string }>()
+  const maximized = defineModel<boolean>('maximized', { required: true })
 
-  // 检测操作系统类型
-  const isWindows = navigator.userAgent.includes('Windows')
+  const isMac = /Mac/i.test(navigator.platform)
 
   const router = useRouter()
   const { locale, t } = useI18n()
@@ -234,6 +257,7 @@
   const settingStore = useSettingStore()
   const userStore = useUserStore()
   const menuStore = useMenuStore()
+  const userMenu = ref<InstanceType<typeof ArtUserMenu>>()
 
   // 顶部栏功能配置
   const {
@@ -260,15 +284,6 @@
   const noticeAnchor = ref<{ $el: HTMLElement }>()
   const showNotice = ref(false)
   const notice = ref(null)
-  const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
-  const timezone = ref(localStorage.getItem('art-timezone') || browserTimezone)
-  const timezoneOptions = computed(() =>
-    [...new Set([browserTimezone, 'Asia/Shanghai', 'UTC'])].map((value) => ({
-      label: value === browserTimezone ? `${value} (${t('topBar.localTimezone')})` : value,
-      value
-    }))
-  )
-
   // 菜单类型判断
   const isLeftMenu = computed(() => menuType.value === MenuTypeEnum.LEFT)
   const isDualMenu = computed(() => menuType.value === MenuTypeEnum.DUAL_MENU)
@@ -331,10 +346,11 @@
    * 切换系统语言
    * @param {LanguageEnum} lang - 目标语言类型
    */
-  const changeLanguage = (lang: LanguageEnum): void => {
+  const changeLanguage = (lang: string): void => {
     if (locale.value === lang) return
     locale.value = lang
     userStore.setLanguage(lang)
+    saveAccountSetting('language', localeTag(lang))
     reload(50)
   }
 
@@ -350,15 +366,30 @@
     }
   }
 
-  const changeTimezone = (value: string): void => {
-    timezone.value = value
-    localStorage.setItem('art-timezone', value)
-    window.dispatchEvent(new CustomEvent('art-timezone-change', { detail: value }))
-  }
-
   const openLockScreen = (): void => {
     mittBus.emit('openLockScreen')
   }
+
+  useEventListener(document, 'keydown', (event) => {
+    if (
+      maximized.value ||
+      userStore.isLock ||
+      event.defaultPrevented ||
+      event.repeat ||
+      !event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return
+    if (event.code === 'KeyL' && shortcutEnabled('global_lock_screen')) {
+      event.preventDefault()
+      openLockScreen()
+    } else if (event.code === 'KeyQ' && shortcutEnabled('global_logout')) {
+      event.preventDefault()
+      void userMenu.value?.loginOut()
+    }
+  })
 
   /**
    * 打开全局搜索对话框
@@ -414,14 +445,17 @@
   .action-fullscreen {
     order: 6;
   }
-  .action-messages {
+  .action-refresh {
     order: 7;
   }
-  .action-lock {
+  .action-messages {
     order: 8;
   }
-  .action-avatar {
+  .action-lock {
     order: 9;
+  }
+  .action-avatar {
+    order: 10;
   }
 
   /* Custom animations */

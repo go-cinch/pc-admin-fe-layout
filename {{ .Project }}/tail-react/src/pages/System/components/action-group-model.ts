@@ -116,3 +116,25 @@ export function applyGroupOrder<T extends { name: string }>(groups: T[], order: 
     return group ? [group] : [];
   });
 }
+
+export function groupDropEdge(pointer: number, start: number, size: number, reverse = false) {
+  const midpoint = start + size / 2;
+  return (reverse ? pointer < midpoint : pointer > midpoint) ? "after" : "before";
+}
+
+export function reorderedGroupKeys(keys: string[], from: string, to: string, after = false) {
+  if (from === to || !keys.includes(from) || !keys.includes(to)) return;
+  const next = keys.filter(key => key !== from);
+  next.splice(next.indexOf(to) + Number(after), 0, from);
+  return next.some((key, index) => key !== keys[index]) ? next : undefined;
+}
+
+export function selectedGroupFilter(groups: unknown, legacyGroup?: string): string[] {
+  if (typeof groups === "string") {
+    try {
+      const values: unknown = JSON.parse(groups);
+      if (Array.isArray(values) && values.every(value => typeof value === "string")) return [...new Set(values)];
+    } catch { /* Fall back to the legacy exact group in saved URLs. */ }
+  }
+  return typeof legacyGroup === "string" ? [legacyGroup] : [];
+}

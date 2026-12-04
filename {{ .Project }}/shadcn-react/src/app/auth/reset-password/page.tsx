@@ -1,19 +1,30 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { resetRequiredPassword } from '@/features/auth/api';
-import { resolveHomePath, useAuth } from '@/features/auth/auth-context';
+import { AuthStepGuard } from '@/features/auth/components/auth-step-guard';
+import { skipStep } from '@/features/auth/verification';
+import { useAuth } from '@/features/auth/auth-context';
 import { AuthShell } from '@/features/auth/components/sign-in-view';
+import {
+  AuthPasswordInput,
+  PasswordStrength
+} from '@/features/auth/components/auth-password-input';
 import { useLocale } from '@/features/i18n/locale-context';
-import { useRouter } from 'next/navigation';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { isValidPassword } from '@/features/auth/validation';
 
 export default function ResetPasswordPage() {
-  const router = useRouter();
+  return (
+    <AuthStepGuard step='password'>
+      <ResetForm />
+    </AuthStepGuard>
+  );
+}
+
+function ResetForm() {
   const auth = useAuth();
   const { pick } = useLocale();
   const [password, setPassword] = React.useState('');
@@ -37,9 +48,7 @@ export default function ResetPasswordPage() {
     setBusy(true);
     try {
       await resetRequiredPassword(password);
-      auth.setPasswordResetRequired(false);
-      const user = await auth.reload();
-      router.push(resolveHomePath(user));
+      await auth.synchronize();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : pick('Reset failed', '重置失败'));
     } finally {
@@ -49,13 +58,30 @@ export default function ResetPasswordPage() {
 
   return (
     <AuthShell
-      title={pick('Set a new password', '设置新密码')}
-      description={pick(
-        'Your account requires a password change before continuing',
-        '继续使用前必须修改密码'
-      )}
+      title={pick('Reset password', '重置密码')}
+      description={
+        auth.requirements?.password_reset_reason === 'admin_reset'
+          ? auth.requirements.password_reset_skip_allowed
+            ? pick(
+                'Your administrator reset your password. You can change it now or skip this step to keep using it.',
+                '管理员已重置你的密码。你可以现在修改，也可以跳过并继续使用当前密码。'
+              )
+            : pick(
+                'Your administrator reset your password. Choose a new password to continue.',
+                '管理员已重置你的密码。请设置新密码后继续。'
+              )
+          : auth.requirements?.password_reset_skip_allowed
+            ? pick(
+                'You can change your password or skip this step and continue.',
+                '你可以修改密码，也可以跳过并继续。'
+              )
+            : pick(
+                'Before continuing, choose a new password different from your current one.',
+                '请设置一个与当前密码不同的新密码，再开始使用。'
+              )
+      }
     >
-      <form className='space-y-4' noValidate onSubmit={submit}>
+      <form className='space-y-6' noValidate onSubmit={submit}>
         {[
           {
             id: 'password',
@@ -71,13 +97,13 @@ export default function ResetPasswordPage() {
           }
         ].map((field) => (
           <div className='space-y-2' key={field.id}>
-            <Label htmlFor={field.id}>
+            <Label htmlFor={field.id} className='font-normal'>
               {field.label}
-              <span className='ml-1 text-destructive'>*</span>
             </Label>
-            <Input
+            <AuthPasswordInput
               id={field.id}
-              type='password'
+              autoComplete='new-password'
+              disabled={busy}
               value={field.value}
               aria-invalid={Boolean(errors[field.id])}
               aria-describedby={errors[field.id] ? `${field.id}-error` : undefined}
@@ -86,6 +112,7 @@ export default function ResetPasswordPage() {
                 setErrors((old) => ({ ...old, [field.id]: '' }));
               }}
             />
+            {field.id === 'password' && <PasswordStrength password={password} />}
             {errors[field.id] && (
               <p id={`${field.id}-error`} role='alert' className='text-xs text-destructive'>
                 {errors[field.id]}
@@ -93,13 +120,34 @@ export default function ResetPasswordPage() {
             )}
           </div>
         ))}
-        <Button type='submit' className='w-full' disabled={busy}>
-          {busy ? pick('Saving…', '保存中…') : pick('Continue', '继续')}
+        <Button type='submit' className='h-11 w-full' disabled={busy}>
+          {busy ? pick('Saving…', '保存中…') : pick('Reset and continue', '重置并继续')}
         </Button>
+        {auth.requirements?.password_reset_skip_allowed && (
+          <Button
+            className='-mt-3 h-11 w-full'
+            type='button'
+            variant='link'
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await skipStep('password');
+                await auth.synchronize();
+              } catch (error) {
+                toast.error(String(error));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {pick('Skip', '跳过')}
+          </Button>
+        )}
         <Button
           type='button'
-          variant='outline'
-          className='w-full'
+          variant='ghost'
+          className='mx-auto flex text-xs text-muted-foreground'
           disabled={busy}
           onClick={() => void auth.signOut(false)}
         >

@@ -40,13 +40,26 @@ control panels. It's built on:
 - [Angular Version](https://github.com/TailAdmin/free-angular-tailwind-dashboard)
 - [Laravel Version](https://github.com/TailAdmin/tailadmin-laravel)
 
+## Go Cinch PC development
+
+The generated Tail React app uses port `[[scaffold .Computed.http_port scaffold]]` and targets Auth at `http://127.0.0.1:8080` by default. Set `AUTH_PROXY_TARGET` in `.env.development.local` to the Auth deployment that owns the test data. Public options and effective account preferences select `ui=tail_pc`; sparse settings updates and resets use `metadata.ui_preferences.tail_pc`. Authenticator QR codes are rendered locally.
+
+```sh
+npm ci
+npm test
+npm run build
+npm run dev -- --host 127.0.0.1 --strictPort
+```
+
+The independent Playwright suite is named `tail-react`. From the E2E repository, set `E2E_BASE_URL` to the frontend address and configure the deployment's test flags, then run `make -C tests/tail-react concurrency WORKERS=3`.
+
 ## Installation
 
 ### Prerequisites
 
 To get started with TailAdmin, ensure you have the following prerequisites installed and set up:
 
-- Node.js 20.x or later
+- Node.js 22.13 or later for the full development and test workflow.
 
 ### Cloning the Repository
 

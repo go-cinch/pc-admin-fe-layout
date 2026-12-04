@@ -1,4 +1,5 @@
 <script setup lang="ts">
+  import { computed } from 'vue'
   import { IconifyIcon } from '@/components/catalog/element-adapter'
   import { Button, FormItem, Input, Select } from '@/components/catalog/element-adapter'
   import { $t } from '@/locales'
@@ -18,6 +19,17 @@
     (value: any) => ({ value })
   )
   const status = (value: string) => (props.error && !value.trim() ? 'error' : undefined)
+  const pageEntries = computed(() => {
+    const scope = props.resourceKey.split(':')[0]
+    return Object.entries(props.catalog?.resources ?? {})
+      .filter(([key]) => key.startsWith(`${scope}:`))
+      .flatMap(([, node]) =>
+        Object.entries(node.entries ?? {}).map(([value, entry]) => ({
+          value,
+          label: `${entry.path} · ${value}`
+        }))
+      )
+  })
 </script>
 
 <template>
@@ -66,23 +78,22 @@
       /></FormItem>
     </div>
     <FormItem v-if="catalog" :label="t('featureEntries')">
-      <Select
-        mode="multiple"
-        :value="feature.entryKeys ?? []"
+      <ElSelect
+        multiple
+        filterable
+        :model-value="feature.entryKeys ?? []"
         :disabled="disabled"
         :aria-label="t('featureEntries')"
-        :options="
-          Object.entries(catalog.resources)
-            .filter(([key]) => key.startsWith(resourceKey.split(':')[0] + ':'))
-            .flatMap(([, node]) =>
-              Object.entries(node.entries ?? {}).map(([value, entry]) => ({
-                value,
-                label: entry.path + ' · ' + value
-              }))
-            )
-        "
-        @update:value="feature.entryKeys = Array.isArray($event) ? $event.map(String) : []"
-      />
+        @update:model-value="feature.entryKeys = Array.isArray($event) ? $event.map(String) : []"
+      >
+        <ElOption
+          v-for="entry in pageEntries"
+          :key="entry.value"
+          :value="entry.value"
+          :label="entry.label"
+          :title="entry.label"
+        />
+      </ElSelect>
     </FormItem>
     <div class="catalog-mapping-editor">
       <div class="catalog-mapping-editor-heading">
@@ -202,3 +213,9 @@
     </p>
   </div>
 </template>
+
+<style scoped>
+  .catalog-feature-form :deep(.el-select__placeholder) {
+    pointer-events: none;
+  }
+</style>

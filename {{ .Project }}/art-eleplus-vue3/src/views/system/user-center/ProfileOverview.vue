@@ -2,23 +2,25 @@
   import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue'
   import { useRouter } from 'vue-router'
   import { usePermissions } from '@/composables/use-permissions'
-  import { markMessageRead } from '@/utils/message-read-policy'
   import { $t } from '@/locales'
   import { useUserStore } from '@/store/modules/user'
   import { useAdminTimezone } from '@/utils/admin/preferences'
-  import { adminDate, type AuditEvent } from '@/utils/admin/model'
+  import { adminDate, auditOutcome, auditTag, type AuditEvent } from '@/utils/admin/model'
   import { getAuditList, auditProfileFields } from '@/utils/admin/service'
   import { msgApi, msgChanged, type Msg } from '@/api/msg'
-  const { hasButton } = usePermissions()
+  import MessageTypeIcon from '@/components/common/MessageTypeIcon.vue'
+  const { hasButton, hasPage } = usePermissions()
   const canControl = (control: string) => hasButton(`admin:btn:msg:inbox:${control}`, '/msg/inbox')
-  const emit = defineEmits<{ inbox: [] }>(),
+  const canOpenInbox = computed(() => hasPage('/msg/inbox'))
+  const emit = defineEmits<{
+      inbox: [id?: number, title?: string]
+      count: [value: number | undefined]
+    }>(),
     user = useUserStore(),
     timezone = useAdminTimezone(),
     router = useRouter()
   const kinds = computed(() =>
-    (['login', 'operation'] as const).filter((kind) =>
-      user.info.buttons?.some((code) => code === '*' || code === `audit.${kind}.read`)
-    )
+    (['login', 'operation'] as const).filter((kind) => hasPage(`/audit/${kind}`))
   )
   const kind = ref<'login' | 'operation'>('login'),
     activity = ref<AuditEvent[]>([]),
@@ -28,17 +30,32 @@
     unread = ref<number>(),
     messageLoading = ref(true),
     messageError = ref(false),
-    selected = ref<Msg>(),
-    detailLoading = ref(false),
-    detailError = ref(false),
     busy = ref(false)
   let active = true,
     activityRun = 0,
     messageRun = 0,
-    detailRun = 0,
     timer: ReturnType<typeof setInterval>
   const text = (key: string, params: Record<string, string | number> = {}) =>
     $t(`pc.${key}`, params)
+  function activityTitle(row: AuditEvent) {
+    if (row.operation === 'logout') return text('audit.operationTypes.logout')
+    if (kind.value === 'operation')
+      return row.operation ? text(`audit.operationTypes.${row.operation}`) : row.method
+    const outcome = auditOutcome(row)
+    if (outcome === 'mfa_challenge') return text('audit.loginAttempt')
+    return text(
+      outcome === 'success' ? 'profile-center.loginSuccess' : 'profile-center.loginFailure'
+    )
+  }
+  function clientLabel(agent = '') {
+    const browser = /Edg\//.test(agent) ? 'Edge' : agent.match(/(Firefox|Chrome|Safari)\//)?.[1]
+    const platform = /iPhone|iPad/.test(agent)
+      ? 'iOS'
+      : /Macintosh|Mac OS/.test(agent)
+        ? 'macOS'
+        : agent.match(/Android|Windows|Linux/)?.[0]
+    return [browser, platform].filter(Boolean).join(' / ') || text('audit.otherClient')
+  }
   async function loadActivity() {
     const run = ++activityRun
     activity.value = []
@@ -69,7 +86,7 @@
     }
   }
   async function loadMessages() {
-    if (!active || document.hidden || !user.info.userId) return
+    if (!active || document.hidden || !user.info.userId || !canOpenInbox.value) return
     const run = ++messageRun
     messageLoading.value = true
     messageError.value = false
@@ -95,25 +112,6 @@
       if (run === messageRun) messageLoading.value = false
     }
   }
-  async function openMessage(row: Msg) {
-    const run = ++detailRun
-    selected.value = row
-    detailLoading.value = true
-    detailError.value = false
-    try {
-      const record = await msgApi.get(row.id, false)
-      if (!active || run !== detailRun) return
-      selected.value = record
-      if (await markMessageRead(record, () => canControl('mark-read'), msgApi.read)) {
-        msgChanged()
-        if (run === detailRun) selected.value = { ...record }
-      }
-    } catch {
-      if (run === detailRun) detailError.value = true
-    } finally {
-      if (run === detailRun) detailLoading.value = false
-    }
-  }
   async function readAll() {
     if (busy.value || !unread.value || !canControl('read-all')) return
     busy.value = true
@@ -125,10 +123,6 @@
     } finally {
       busy.value = false
     }
-  }
-  function closeDetail() {
-    detailRun++
-    selected.value = undefined
   }
   function openAudit() {
     if (!user.info.userName) return
@@ -150,16 +144,13 @@
       void loadActivity()
     }
   )
-  watch(
-    () => user.info.userId,
-    () => {
-      messageRun++
-      closeDetail()
-      messages.value = []
-      unread.value = undefined
-      void loadMessages()
-    }
-  )
+  watch([() => user.info.userId, canOpenInbox], () => {
+    messageRun++
+    messages.value = []
+    unread.value = undefined
+    void loadMessages()
+  })
+  watch(unread, (count) => emit('count', count))
   onMounted(() => {
     void loadMessages()
     void loadActivity()
@@ -171,7 +162,6 @@
     active = false
     activityRun++
     messageRun++
-    closeDetail()
   })
   onActivated(() => {
     if (!active) {
@@ -184,7 +174,6 @@
     active = false
     activityRun++
     messageRun++
-    detailRun++
     clearInterval(timer)
     window.removeEventListener('cinch-msg-changed', loadMessages)
     document.removeEventListener('visibilitychange', loadMessages)
@@ -192,14 +181,18 @@
 </script>
 <template>
   <div class="profile-overview"
-    ><ElCard shadow="never" data-testid="profile-messages"
-      ><header
-        ><h2
-          >{{ text('msg.inbox') }} <ElTag v-if="unread" size="small">{{ unread }}</ElTag></h2
-        ><ElButton v-if="canControl('read-all')" :disabled="busy || !unread" @click="readAll">{{
-          text('msg.readAll')
-        }}</ElButton></header
-      ><ElSkeleton v-if="messageLoading" animated :rows="5" /><ElAlert
+    ><ElCard v-if="canOpenInbox" shadow="never" data-testid="profile-messages"
+      ><header>
+        <h2
+          >{{ text('msg.inbox') }}
+          <ElTag v-if="unread !== undefined" size="small" data-testid="profile-unread">
+            {{ text('msg.count', { count: unread }) }}
+          </ElTag>
+        </h2>
+        <ElButton link type="primary" :disabled="busy" @click="emit('inbox')">{{
+          text('profile-center.viewAll')
+        }}</ElButton> </header
+      ><ElSkeleton v-if="messageLoading && unread === undefined" animated :rows="5" /><ElAlert
         v-else-if="messageError"
         type="error"
         :closable="false"
@@ -215,15 +208,30 @@
           :key="row.id"
           type="button"
           class="message-preview"
-          @click="openMessage(row)"
-          ><div
-            ><ElTag size="small">{{ text(`msg.${row.type}`) }}</ElTag
-            ><strong :class="{ read: row.read_at }">{{ row.title }}</strong></div
-          ><time>{{ adminDate(row.published_at, timezone) }}</time></button
-        ></div
-      ><footer
-        ><ElButton @click="emit('inbox')">{{ text('profile-center.openInbox') }}</ElButton></footer
-      ></ElCard
+          data-testid="profile-message"
+          :disabled="busy || !canControl('view-detail')"
+          @click="emit('inbox', row.id, row.title)"
+        >
+          <MessageTypeIcon :type="row.type" />
+          <span class="message-preview-copy">
+            <strong :class="{ read: row.read_at }">{{ row.title }}</strong>
+            <small
+              >{{ text(`msg.${row.type}`) }} · {{ adminDate(row.published_at, timezone) }}</small
+            >
+          </span>
+          <span v-if="!row.read_at" class="unread-dot" :aria-label="text('msg.unread')" />
+        </button>
+      </div>
+      <footer v-if="unread && !messageError && canControl('read-all')" class="message-footer">
+        <ElButton
+          link
+          type="primary"
+          :loading="busy"
+          :disabled="messageLoading || busy"
+          @click="readAll"
+          >{{ text('msg.readAll') }}</ElButton
+        >
+      </footer></ElCard
     ><ElCard shadow="never" data-testid="profile-activity"
       ><header
         ><h2>{{ text('profile-center.recentActivity') }}</h2
@@ -231,6 +239,7 @@
           ><ElRadioButton v-for="value in kinds" :key="value" :value="value">{{
             text(`profile-center.${value}`)
           }}</ElRadioButton></ElRadioGroup
+        ><span v-else-if="kinds.length" class="muted">{{ text(`profile-center.${kind}`) }}</span
         ></header
       ><p class="muted">{{ text('profile-center.activityRange', { count: 6 }) }}</p
       ><ElEmpty
@@ -248,47 +257,70 @@
           v-if="!activity.length"
           :description="text('profile-center.noActivity')"
           :image-size="60"
-        /><div v-for="row in activity" :key="row.id" class="activity-row"
-          ><div
-            ><strong>{{
-              kind === 'login'
-                ? text(
-                    row.status < 400 ? 'profile-center.loginSuccess' : 'profile-center.loginFailure'
-                  )
-                : row.operation
-                  ? text(`audit.operationTypes.${row.operation}`)
-                  : row.method
-            }}</strong
-            ><p class="muted"
-              >{{ row.ip }} · {{ kind === 'operation' ? row.path : row.user_agent }}</p
-            ></div
-          ><time>{{ adminDate(row.occurred_at, timezone) }}</time></div
-        ></div
+        /><div
+          v-for="row in activity"
+          :key="row.id"
+          class="activity-row"
+          data-testid="profile-event"
+        >
+          <ArtSvgIcon
+            class="activity-icon"
+            :icon="
+              auditOutcome(row) === 'mfa_challenge'
+                ? 'lucide:shield'
+                : auditOutcome(row) === 'failure'
+                  ? 'lucide:x'
+                  : kind === 'login'
+                    ? 'lucide:log-in'
+                    : 'lucide:check'
+            "
+          />
+          <div class="activity-copy">
+            <div class="activity-heading">
+              <div class="activity-title">
+                <strong>{{ activityTitle(row) }}</strong>
+                <ElTag size="small" :type="auditTag[auditOutcome(row)]">{{
+                  text(`audit.${auditOutcome(row)}`)
+                }}</ElTag>
+              </div>
+              <time>{{ adminDate(row.occurred_at, timezone) }}</time>
+            </div>
+            <dl class="activity-details">
+              <div
+                ><dt>{{ text('audit.username') }}</dt
+                ><dd>{{ row.username || text('audit.anonymous') }}</dd></div
+              >
+              <div
+                ><dt>{{ text('audit.client') }}</dt
+                ><dd>{{ clientLabel(row.user_agent) }}</dd></div
+              >
+              <div
+                ><dt>{{ text('audit.ip') }}</dt
+                ><dd>{{ row.ip || '—' }}</dd></div
+              >
+              <div
+                ><dt>{{ text('audit.duration_ms') }}</dt
+                ><dd>{{ row.duration_ms }} ms</dd></div
+              >
+            </dl>
+            <p v-if="kind === 'operation' && row.path" class="muted"
+              >{{ row.method }} {{ row.path }} · {{ row.status }}</p
+            >
+          </div>
+        </div></div
       ><footer
         v-if="
           kinds.length &&
           (user.info.menus?.includes('*') || user.info.menus?.includes(`/audit/${kind}`))
         "
-        ><ElButton @click="openAudit">{{ text('profile-center.viewAudit') }}</ElButton></footer
-      ></ElCard
-    ><ElDrawer
-      :model-value="!!selected"
-      :title="text('msg.detail')"
-      size="min(640px,100vw)"
-      @close="closeDetail"
-      ><ElSkeleton v-if="detailLoading" animated :rows="8" /><ElAlert
-        v-else-if="detailError"
-        type="error"
-        :closable="false"
-        :title="text('msg.detailError')"
-        ><ElButton @click="selected && openMessage(selected)">{{
-          text('msg.retry')
-        }}</ElButton></ElAlert
-      ><template v-else-if="selected"
-        ><h2>{{ selected.title }}</h2
-        ><p class="muted">{{ adminDate(selected.published_at, timezone) }}</p
-        ><div class="message-body">{{ selected.content }}</div></template
-      ></ElDrawer
+      >
+        <span class="muted">{{
+          text('profile-center.activityRange', { count: activity.length })
+        }}</span>
+        <ElButton link type="primary" @click="openAudit">{{
+          text('profile-center.viewAudit')
+        }}</ElButton>
+      </footer></ElCard
     ></div
   >
 </template>
@@ -310,6 +342,11 @@
     font-weight: 600;
   }
   .profile-overview footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
     margin-top: 18px;
     border-top: 1px solid var(--el-border-color-lighter);
     padding-top: 16px;
@@ -330,10 +367,61 @@
     font-size: 13px;
   }
   .message-preview {
+    justify-content: start;
+    align-items: center;
     cursor: pointer;
   }
+  .message-preview:disabled {
+    cursor: default;
+  }
+  .message-preview-copy {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+    overflow-wrap: anywhere;
+  }
+  .message-preview small {
+    color: var(--el-text-color-secondary);
+  }
+  .unread-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    margin-inline-start: auto;
+    border-radius: 50%;
+    background: var(--el-color-primary);
+  }
+  .profile-overview .message-footer {
+    justify-content: end;
+  }
+  .activity-copy {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .activity-icon {
+    flex: none;
+    margin-top: 4px;
+  }
+  .activity-heading,
+  .activity-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .activity-details {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px 12px;
+    margin-top: 12px;
+  }
+  .activity-details dt {
+    margin-bottom: 4px;
+    color: var(--el-text-color-secondary);
+  }
   .message-preview strong {
-    margin-left: 8px;
     font-weight: 600;
   }
   .message-preview strong.read {
@@ -346,13 +434,6 @@
   }
   .muted {
     margin: 8px 0;
-  }
-  .message-body {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font-size: 14px;
-    line-height: 1.8;
-    margin-top: 24px;
   }
   .activity-row time,
   .message-preview time {

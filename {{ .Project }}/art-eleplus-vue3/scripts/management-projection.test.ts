@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { managementListFields } from '../src/views/system/components/management-projection'
-import { canDeleteAssignedRecord } from '../src/views/system/components/assignment-policy'
 import { countMembers, permissionSummaries, previewMembers } from '../src/utils/admin/model'
 
 const fields = (options: Partial<Parameters<typeof managementListFields>[0]>) =>
@@ -84,32 +83,17 @@ test('role and group cards use lightweight summaries and bounded member previews
   )
 })
 
-test('deletion without assignment access requires known empty associations', () => {
-  assert.ok(fields({ canAssignPermissions: false }).includes('action_codes'))
-  const group = fields({
-    resource: 'user-group',
+test('delete controls do not fetch private associations outside the visible list columns', () => {
+  const selected = fields({
+    resource: 'role',
+    view: 'table',
+    columns: [{ key: 'word' }],
+    visible: ['word'],
     canAssignPermissions: false,
-    canDelete: false,
+    canDelete: true,
     canDeleteSelected: true
   })
-  assert.ok(group.includes('action_codes') && group.includes('member_count'))
-  assert.ok(
-    !fields({ canAssignPermissions: false, canDelete: false, canDeleteSelected: false }).includes(
-      'action_codes'
-    )
-  )
-  assert.equal(canDeleteAssignedRecord('role', { id: 1 }, false), false)
-  assert.equal(canDeleteAssignedRecord('role', { id: 1, action_summaries: [] }, false), false)
-  assert.equal(canDeleteAssignedRecord('role', { id: 1, action_codes: [] }, false), true)
-  assert.equal(canDeleteAssignedRecord('user-group', { id: 1, action_codes: [] }, false), false)
-  assert.equal(
-    canDeleteAssignedRecord('user-group', { id: 1, action_codes: [], member_count: 0 }, false),
-    true
-  )
-  assert.equal(
-    canDeleteAssignedRecord('user-group', { id: 1, action_codes: [], member_count: 2 }, false),
-    false
-  )
+  assert.deepEqual(selected, ['id', 'name', 'word'])
 })
 
 test('dictionary cards keep their values while hidden table values are not fetched', () => {

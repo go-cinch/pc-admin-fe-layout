@@ -6,9 +6,8 @@ export const profileRoutes: AppRouteRecord = {
   component: '/system/user-center',
   meta: {
     title: 'menus.system.userCenter',
-    icon: 'ri:user-line',
+    icon: 'lucide:user',
     isHide: true,
-    keepAlive: true,
-    isHideTab: true
+    keepAlive: true
   }
 }

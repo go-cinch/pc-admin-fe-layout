@@ -115,7 +115,15 @@ export function changedFields(current: Record<string, unknown>, initial: Record<
     Object.entries(current).filter(([key, value]) => !sameAdminValue(value, initial[key]))
   )
 }
+export function auditOutcome(row: {
+  status: number
+  outcome?: 'success' | 'failure' | 'mfa_challenge'
+}) {
+  return row.outcome ?? (row.status >= 200 && row.status < 400 ? 'success' : 'failure')
+}
+export const auditTag = { success: 'success', failure: 'danger', mfa_challenge: 'warning' } as const
 export interface AuditEvent extends AdminRecord {
+  outcome?: 'success' | 'failure' | 'mfa_challenge'
   kind: 'login' | 'operation'
   user_id: number
   username: string

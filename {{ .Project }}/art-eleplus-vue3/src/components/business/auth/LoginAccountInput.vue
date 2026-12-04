@@ -1,4 +1,5 @@
 <script setup lang="ts">
+  import { CircleCloseFilled } from '@element-plus/icons-vue'
   import type { AutocompleteInstance } from 'element-plus'
   import { $t } from '@/locales'
   import {
@@ -7,6 +8,13 @@
     removeLoginAccount
   } from '@/utils/login-account-history'
 
+  defineProps<{
+    id: string
+    email?: boolean
+    allowEmail?: boolean
+    disabled?: boolean
+    invalid?: boolean
+  }>()
   const account = defineModel<string>({ default: '' })
   const emit = defineEmits<{ select: [] }>()
   const autocomplete = ref<AutocompleteInstance>()
@@ -42,19 +50,31 @@
     history.value = clearLoginAccountHistory()
     autocomplete.value?.close()
   }
+
+  function clearAccount() {
+    account.value = ''
+    autocomplete.value?.focus()
+    autocomplete.value?.close()
+  }
 </script>
 
 <template>
   <div class="login-account-field">
     <ElAutocomplete
       ref="autocomplete"
+      :id="id"
       v-model="account"
       class="login-account-control"
       size="large"
-      clearable
-      autocomplete="off"
-      :aria-label="$t('auth.username')"
-      :placeholder="$t('auth.usernameRequired')"
+      name="username"
+      autocomplete="username"
+      :disabled="disabled"
+      :aria-invalid="invalid || undefined"
+      :aria-describedby="invalid ? id + '-error' : undefined"
+      :aria-label="$t(email ? 'gate.address' : allowEmail ? 'gate.identifier' : 'auth.username')"
+      :placeholder="
+        email ? 'name@example.com' : $t(allowEmail ? 'gate.identifier' : 'auth.username')
+      "
       :fetch-suggestions="fetchSuggestions"
       :trigger-on-focus="true"
       :debounce="0"
@@ -63,6 +83,18 @@
       @select="emit('select')"
       @keyup.enter.stop
     >
+      <template #suffix>
+        <button
+          v-if="account && !disabled"
+          type="button"
+          class="login-account-reset"
+          :aria-label="$t('auth.clearLoginAccount')"
+          @mousedown.prevent.stop
+          @click.stop="clearAccount"
+        >
+          <ElIcon><CircleCloseFilled /></ElIcon>
+        </button>
+      </template>
       <template #header>
         <div v-if="history.length" class="login-account-actions">
           <span>{{ $t('auth.loginAccountHistory') }}</span>
@@ -117,6 +149,20 @@
     justify-content: space-between;
     font-size: 12px;
     line-height: 1.5;
+    color: var(--el-text-color-secondary);
+  }
+
+  .login-account-reset {
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 22px;
+    color: var(--el-text-color-placeholder);
+    cursor: pointer;
+    font-size: 13px;
+  }
+
+  .login-account-reset:hover {
     color: var(--el-text-color-secondary);
   }
 

@@ -544,6 +544,7 @@
     <Form layout="vertical">
       <FormItem :label="t('parent')" :extra="t('moveDestinationHint')">
         <Select
+          class="catalog-parent-select"
           v-model:value="moveParent"
           :options="moveOptions"
           :disabled="disabled || movePending"

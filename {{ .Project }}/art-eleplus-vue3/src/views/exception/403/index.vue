@@ -1,6 +1,7 @@
 <!-- 403页面 -->
 <template>
   <ArtException
+    embedded
     :data="{
       title: '403',
       desc: $t('exceptionPage.403'),

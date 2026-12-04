@@ -6,8 +6,11 @@
   import { useAdminTimezone } from '@/utils/admin/preferences'
   const props = defineProps<{
     rows: Msg[]
+    total: number
     loading: boolean
+    busy: boolean
     checked: number[]
+    showSelection: boolean
     selected?: Msg
     selectedId?: number
     detailLoading: boolean
@@ -15,6 +18,9 @@
     canDelete: boolean
     visible: string[]
     density: string
+    bordered: boolean
+    striped: boolean
+    sticky: boolean
   }>()
   const emit = defineEmits<{
       check: [number[]]
@@ -29,6 +35,7 @@
   const all = computed(
     () => props.rows.length > 0 && props.rows.every((row) => props.checked.includes(row.id))
   )
+  const partial = computed(() => !all.value && props.rows.some((row) => props.checked.includes(row.id)))
   function toggle(id: number, value: boolean) {
     emit(
       'check',
@@ -37,27 +44,37 @@
   }
 </script>
 <template>
-  <ElSkeleton v-if="loading && !rows.length" animated :rows="12" /><ElEmpty
-    v-else-if="!rows.length"
+  <ElSkeleton v-if="loading && !rows.length && !selected" animated :rows="12" /><ElEmpty
+    v-else-if="!rows.length && !selected"
     :description="text('empty')"
-  /><div v-else class="sent-workspace" data-testid="message-sent-workspace"
+    :image-size="100"
+  /><div
+    v-else
+    class="sent-workspace"
+    :class="{ 'sent-bordered': bordered, 'sent-striped': striped, 'sent-sticky': sticky }"
+    data-testid="message-sent-workspace"
     ><section
       class="sent-list"
       data-testid="message-sent-list"
       :aria-label="text('publishedRecords')"
       ><header
         ><ElCheckbox
+          v-if="showSelection"
           :model-value="all"
+          :indeterminate="partial"
           :aria-label="text('selectAll')"
-          :disabled="loading"
+          :disabled="loading || busy || !rows.length"
           @change="emit('check', $event ? rows.map((row) => row.id) : [])"
           >{{ text('publishedRecords') }}</ElCheckbox
-        ></header
-      ><article v-for="row in rows" :key="row.id" :data-testid="`message-sent-item-${row.id}`"
+        ><span v-else>{{ text('publishedRecords') }}</span>
+        <small>{{ $t('system.table.total', { count: total }) }}</small></header
+      ><ElEmpty v-if="!rows.length" :description="text('empty')" :image-size="60" />
+      <article v-for="row in rows" :key="row.id" :data-testid="`message-sent-item-${row.id}`"
         ><ElCheckbox
+          v-if="showSelection"
           :model-value="checked.includes(row.id)"
           :aria-label="`${text('select')} ${row.title}`"
-          :disabled="loading"
+          :disabled="loading || busy"
           @change="toggle(row.id, Boolean($event))"
         /><button type="button" :aria-pressed="row.id === selectedId" @click="emit('select', row)"
           ><div class="sent-tags"
@@ -83,11 +100,21 @@
       data-testid="message-sent-preview"
       :aria-label="text('preview')"
       :aria-busy="detailLoading"
-      ><header
-        ><h2>{{ text('preview') }}</h2
-        ><ElButton v-if="selected" text @click="emit('view', selected)">{{
-          text('detail')
-        }}</ElButton></header
+      ><header>
+        <ArtSvgIcon icon="lucide:mail-open" />
+        <h2>{{ text('preview') }}</h2>
+        <span v-if="selected">#{{ selected.id }}</span>
+        <ElButton
+          v-if="selected && !detailLoading && !detailError"
+          text
+          size="small"
+          class="sent-open-detail"
+          :aria-label="text('detail')"
+          @click="emit('view', selected)"
+        >
+          <ArtSvgIcon icon="lucide:panel-right-open" />
+        </ElButton>
+      </header
       ><ElSkeleton v-if="detailLoading" animated :rows="10" /><ElAlert
         v-else-if="detailError"
         type="error"
@@ -97,11 +124,14 @@
       ><template v-else-if="selected"
         ><div class="sent-tags"
           ><ElTag>{{ text(selected.type) }}</ElTag
-          ><ElTag type="warning">{{ text(selected.scope) }}</ElTag></div
+          ><ElTag v-if="selected.expired_at && selected.expired_at <= Date.now()" type="info">{{
+            text('expired')
+          }}</ElTag></div
         ><h3>{{ selected.title }}</h3
         ><p class="preview-meta"
-          >{{ text('published') }}: {{ adminDate(selected.published_at, timezone) }} ·
-          {{ text('sender') }}: {{ selected.sender_id ?? '—' }}</p
+          >{{ text('published') }}:
+          {{ adminDate(selected.published_at, timezone) }} · {{ text('sender') }}:
+          {{ selected.sender_id ?? '—' }}</p
         ><div class="message-content">{{ selected.content }}</div
         ><div class="audience-box"
           ><h4>{{ text('scope') }}: {{ text(selected.scope) }}</h4
@@ -124,7 +154,7 @@
             {{
               selected.expired_at ? adminDate(selected.expired_at, timezone) : text('noExpiry')
             }}</span
-          ><ElButton v-if="canDelete" text type="danger" @click="emit('remove', selected)">{{
+          ><ElButton v-if="canDelete" link type="danger" :disabled="busy || loading" @click="emit('remove', selected)">{{
             text('deleteGlobal')
           }}</ElButton></footer
         ></template
@@ -141,16 +171,29 @@
   .sent-preview {
     max-height: 660px;
     overflow: auto;
-    border: 1px solid var(--el-border-color);
     border-radius: var(--el-border-radius-base);
   }
+  .sent-bordered .sent-list,
+  .sent-bordered .sent-preview {
+    border: 1px solid var(--el-border-color);
+  }
   .sent-list > header {
-    position: sticky;
-    top: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     z-index: 1;
     background: var(--el-bg-color);
     padding: 14px;
     border-bottom: 1px solid var(--el-border-color);
+  }
+  .sent-sticky .sent-list > header {
+    position: sticky;
+    top: 0;
+  }
+  .sent-list > header small {
+    color: var(--el-text-color-secondary);
+    white-space: nowrap;
   }
   .sent-list article {
     display: flex;
@@ -158,6 +201,9 @@
     align-items: start;
     border-bottom: 1px solid var(--el-border-color-lighter);
     padding: 16px;
+  }
+  .sent-striped .sent-list article:nth-of-type(even) {
+    background: var(--el-fill-color-lighter);
   }
   .sent-list article button {
     flex: 1;
@@ -203,9 +249,16 @@
   }
   .sent-preview header {
     display: flex;
-    justify-content: space-between;
     align-items: center;
+    gap: 8px;
     margin-bottom: 20px;
+  }
+  .sent-preview header > span {
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+  .sent-open-detail {
+    margin-inline-start: auto;
   }
   .sent-preview h2 {
     font-weight: 600;

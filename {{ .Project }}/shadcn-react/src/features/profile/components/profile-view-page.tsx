@@ -1,15 +1,12 @@
 'use client';
-import PageContainer from '@/components/layout/page-container';
-import { useLocale } from '@/features/i18n/locale-context';
 import ProfileCenter from './profile-center';
-import PasswordSettings from './password-settings';
+import { AccountSecurity } from './account-security';
 export default function ProfileViewPage() {
-  const { pick } = useLocale();
   return (
-    <PageContainer pageTitle={pick('Profile', '个人中心')}>
+    <div className='flex min-w-0 flex-1 flex-col p-4'>
       <ProfileCenter>
-        <PasswordSettings />
+        <AccountSecurity />
       </ProfileCenter>
-    </PageContainer>
+    </div>
   );
 }

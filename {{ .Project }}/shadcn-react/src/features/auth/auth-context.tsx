@@ -9,14 +9,28 @@ import {
   type UserInfo
 } from './api';
 import { clearLegacyLoginCredentials } from './account-history';
+import {
+  destination,
+  offerEmailBinding,
+  rememberReturn,
+  requiredStep,
+  resolveRequirements,
+  type Requirements,
+  type Step
+} from './navigation';
+import { loadOptions } from './public-options';
+import { readRequirements, skipStep } from './verification';
 
 interface AuthValue {
   loading: boolean;
-  passwordResetRequired: boolean;
+  step?: Step;
+  requirements?: Requirements;
   user: UserInfo | null;
-  reload: () => Promise<UserInfo>;
-  setPasswordResetRequired: (value: boolean) => void;
+  synchronize: (offerEmail?: boolean) => Promise<void>;
+  reload: (refreshPreferences?:boolean) => Promise<UserInfo>;
   signOut: (preserveRedirect?: boolean) => Promise<void>;
+  sessionError: string;
+  retrySession: () => Promise<void>;
 }
 
 const AuthContext = React.createContext<AuthValue | null>(null);
@@ -24,40 +38,110 @@ const AuthContext = React.createContext<AuthValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = React.useState(true);
   const [user, setUser] = React.useState<UserInfo | null>(null);
-  const [passwordResetRequired, setPasswordResetRequired] = React.useState(false);
-  const reload = React.useCallback(async () => {
-    const next = await getUserInfo();
-    setUser((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+  const [step, setStep] = React.useState<Step>();
+  const [requirements, setRequirements] = React.useState<Requirements>();
+  const [sessionError, setSessionError] = React.useState('');
+  const epoch = React.useRef(0);
+  const emailEnabled = React.useRef(false);
+  const reload = React.useCallback(async (refreshPreferences=false) => {
+    const owner = epoch.current;
+    const next = await getUserInfo(emailEnabled.current,refreshPreferences);
+    if (owner === epoch.current)
+      setUser((current) => {
+        const merged =
+          current?.id === next.id ? { ...next, ui_preferences: next.ui_preferences ?? current.ui_preferences } : next;
+        return JSON.stringify(current) === JSON.stringify(merged) ? current : merged;
+      });
     return next;
   }, []);
+  const synchronize = React.useCallback(async (offerEmail = true) => {
+    const owner = ++epoch.current;
+    const current = () => owner === epoch.current;
+    setLoading(true);
+    setSessionError('');
+    try {
+      const status = await resolveRequirements(readRequirements, async (pending) => {
+        if (!current()) throw new Error('Session changed');
+        await skipStep(pending);
+      });
+      if (!current()) return;
+      const nextStep = requiredStep(status);
+      setRequirements(status);
+      if (nextStep) {
+        setUser(null);
+        setStep(nextStep);
+        return;
+      }
+      const options = await loadOptions().catch(() => null);
+      if (!current()) return;
+      emailEnabled.current = options?.email_enabled === true;
+      const info = await getUserInfo(emailEnabled.current, !!options?.ui_preferences?.shadcn_pc);
+      if (!current()) return;
+      setUser(info);
+      setStep(
+        offerEmail && offerEmailBinding(info, status, emailEnabled.current) ? 'email' : undefined
+      );
+    } catch (error) {
+      if (current()) {
+        setUser(null);
+        setStep(undefined);
+        setSessionError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      if (current()) setLoading(false);
+    }
+  }, []);
+  const retrySession = React.useCallback(async () => {
+    const owner = ++epoch.current;
+    setLoading(true);
+    setSessionError('');
+    try {
+      await restoreSession();
+      if (epoch.current === owner) await synchronize();
+    } catch (error) {
+      if (epoch.current !== owner) return;
+      const e = error as Error & { status?: number };
+      setUser(null);
+      setStep(undefined);
+      if (e.message !== 'No session' && e.status !== 401) setSessionError('restore');
+      setLoading(false);
+    }
+  }, [synchronize]);
   React.useEffect(() => {
     clearLegacyLoginCredentials();
-    restoreSession()
-      .then((session) => {
-        setPasswordResetRequired(session.password_reset_required);
-        if (!session.password_reset_required) return reload();
-      })
-      .catch(() => {
-        clearSession();
-        setUser(null);
-      })
-      .finally(() => setLoading(false));
-  }, [reload]);
-  React.useEffect(() => {
-    const requireReset = () => setPasswordResetRequired(true);
-    const expireSession = () => {
-      setUser(null);
-      setPasswordResetRequired(false);
-    };
-    window.addEventListener('go-cinch-password-reset-required', requireReset);
-    window.addEventListener('go-cinch-session-expired', expireSession);
+    // oxlint-disable-next-line react/set-state-in-effect -- Restore the persisted session when this provider mounts.
+    void retrySession();
     return () => {
-      window.removeEventListener('go-cinch-password-reset-required', requireReset);
-      window.removeEventListener('go-cinch-session-expired', expireSession);
+      epoch.current++;
     };
-  }, []);
+  }, [retrySession]);
   React.useEffect(() => {
-    if (!user || passwordResetRequired) return;
+    const unavailable = () => {
+      setSessionError('restore');
+      setLoading(false);
+    };
+    window.addEventListener('go-cinch-session-unavailable', unavailable);
+    const restricted = () => {
+      void synchronize();
+    };
+    const expired = () => {
+      epoch.current++;
+      setUser(null);
+      setRequirements(undefined);
+      setStep(undefined);
+      setSessionError('');
+      setLoading(false);
+    };
+    window.addEventListener('go-cinch-password-reset-required', restricted);
+    window.addEventListener('go-cinch-session-expired', expired);
+    return () => {
+      window.removeEventListener('go-cinch-session-unavailable', unavailable);
+      window.removeEventListener('go-cinch-password-reset-required', restricted);
+      window.removeEventListener('go-cinch-session-expired', expired);
+    };
+  }, [synchronize]);
+  React.useEffect(() => {
+    if (!user || step) return;
     const refresh = () => {
       if (document.visibilityState !== 'hidden') void reload().catch(() => undefined);
     };
@@ -67,18 +151,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearInterval(timer);
       window.removeEventListener('focus', refresh);
     };
-  }, [user?.id, passwordResetRequired, reload]);
-  const signOut = React.useCallback(async (preserveRedirect = true) => {
-    const redirect = `${window.location.pathname}${window.location.search}`;
-    await apiLogout();
-    setUser(null);
-    window.location.href = preserveRedirect
-      ? `/auth/login?redirect=${encodeURIComponent(redirect)}`
-      : '/auth/login';
-  }, []);
+  }, [user?.id, step, reload]);
+  const signOut = React.useCallback(
+    async (preserve = true) => {
+      const path = window.location.pathname + window.location.search + window.location.hash;
+      if (preserve && user) rememberReturn(sessionStorage, user.id, path);
+      epoch.current++;
+      await apiLogout();
+      clearSession();
+      setUser(null);
+      window.location.replace('/auth/login');
+    },
+    [user]
+  );
   return (
     <AuthContext.Provider
-      value={{ loading, passwordResetRequired, user, reload, setPasswordResetRequired, signOut }}
+      value={{
+        loading,
+        requirements,
+        step,
+        user,
+        reload,
+        synchronize,
+        signOut,
+        sessionError,
+        retrySession
+      }}
     >
       {children}
     </AuthContext.Provider>
@@ -86,8 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 }
 
 export function resolveHomePath(user: UserInfo) {
-  void user;
-  return '/dashboard/overview';
+  return destination(user.permission);
 }
 
 export function useAuth() {

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -136,7 +137,7 @@ export default function GroupWorkspace({
                 key={direction}
                 type='button'
                 variant='ghost'
-                size='sm'
+                size='icon-sm'
                 aria-label={pick(
                   direction < 0 ? 'Move up' : 'Move down',
                   direction < 0 ? '上移' : '下移'
@@ -153,7 +154,7 @@ export default function GroupWorkspace({
                   })
                 }
               >
-                {direction < 0 ? '↑' : '↓'}
+                {direction < 0 ? <Icons.arrowUp /> : <Icons.arrowDown />}
               </Button>
             ))}
           </div>

@@ -1,25 +1,30 @@
 'use client';
+import * as React from 'react';
 import { useCallback, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { useLocale } from '@/features/i18n/locale-context';
 import english from '@/features/admin/en.json';
 import chinese from '@/features/admin/zh.json';
-import { hasAuditExport } from '@/features/audit/access';
+import { hasAuditControl } from '@/features/audit/access';
 import { effectiveTimezone } from '@/features/admin/model';
+import { Icons } from '@/components/icons';
+import { cn } from '@/lib/utils';
 export const panelClass = 'rounded-lg border bg-card p-5 text-card-foreground';
 export const mutedClass = 'text-sm text-muted-foreground';
 export function AButton({
   children,
   testId,
   ariaLabel,
+  busy,
   danger = false,
   onClick,
-  active = false,
+  active,
   disabled = false
 }: {
   children: ReactNode;
   testId?: string;
   ariaLabel?: string;
+  busy?: boolean;
   danger?: boolean;
   onClick: () => void;
   active?: boolean;
@@ -29,6 +34,8 @@ export function AButton({
     <Button
       data-testid={testId}
       aria-label={ariaLabel}
+      aria-busy={busy}
+      aria-pressed={active}
       type='button'
       size='sm'
       variant={danger ? 'destructive' : active ? 'default' : 'outline'}
@@ -59,6 +66,7 @@ export function useAdminTimezone() {
   return effectiveTimezone(useLocale().timezone);
 }
 
+import { usePreferences } from '@/features/preferences/context';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 export function AdminDrawer({
   open,
@@ -67,7 +75,8 @@ export function AdminDrawer({
   children,
   footer,
   bare = false,
-  wide = false
+  wide = false,
+  recordContext
 }: {
   open: boolean;
   title: string;
@@ -76,38 +85,129 @@ export function AdminDrawer({
   footer?: ReactNode;
   bare?: boolean;
   wide?: boolean;
+  recordContext?: {
+    entity: string;
+    id?: number;
+    mode: 'create' | 'edit' | 'detail';
+    width: 600 | 720 | 1000;
+    busy?: boolean;
+    actionWord?: string;
+  };
 }) {
   const text = useAdminText();
+  const { settings } = usePreferences();
+  const { pick } = useLocale();
+  const [full, setFull] = React.useState(false);
   return (
     <Sheet
       open={open}
       onOpenChange={(value) => {
-        if (!value) onClose();
+        if (!value && !recordContext?.busy) onClose();
       }}
     >
       <SheetContent
         showCloseButton={false}
-        className={wide
-          ? 'gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-5xl'
-          : 'gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl'}
-        data-testid='management-drawer'
+        className={
+          recordContext
+            ? 'gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-(--record-drawer-width)'
+            : full && settings.custom?.enable_form_fullscreen !== false
+              ? 'gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none'
+              : wide
+                ? 'gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-5xl'
+                : 'gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl'
+        }
+        style={
+          recordContext
+            ? ({ '--record-drawer-width': `${recordContext.width}px` } as React.CSSProperties)
+            : undefined
+        }
+        data-testid={open ? 'management-drawer' : undefined}
       >
         {bare ? (
           <SheetTitle className='sr-only'>{title}</SheetTitle>
+        ) : recordContext ? (
+          <SheetHeader
+            data-testid='management-drawer-heading'
+            className='relative gap-3 border-b px-7 pt-6 pb-5'
+          >
+            <div className='flex items-center gap-2.5 pr-10 text-xs text-muted-foreground'>
+              <span>{text('system.menu.system')}</span>
+              <span aria-hidden='true'>/</span>
+              <span>{recordContext.entity}</span>
+            </div>
+            <div className='flex flex-wrap items-center gap-2 pr-10'>
+              <SheetTitle>{title}</SheetTitle>
+              {recordContext.id !== undefined && (
+                <span className='rounded border px-1.5 text-xs text-muted-foreground'>
+                  #{recordContext.id}
+                </span>
+              )}
+            </div>
+            {recordContext.actionWord && (
+              <div className='flex flex-wrap items-center gap-2 text-sm text-muted-foreground'>
+                <span>{text('system.fields.word')}</span>
+                <code data-testid='action-editing-word' className='wrap-anywhere'>
+                  {recordContext.actionWord}
+                </code>
+              </div>
+            )}
+            <Button
+              type='button'
+              size='icon-sm'
+              variant='ghost'
+              className='absolute top-5 right-6'
+              aria-label={text('system-cards.close')}
+              disabled={recordContext.busy}
+              onClick={onClose}
+            >
+              <Icons.close />
+            </Button>
+          </SheetHeader>
         ) : (
-          <SheetHeader className='flex-row items-center justify-between border-b p-5'>
+          <SheetHeader
+            data-testid='management-drawer-heading'
+            className='flex-row items-center justify-between border-b p-5'
+          >
             <SheetTitle>{title}</SheetTitle>
-            <AButton onClick={onClose}>{text('system-cards.close')}</AButton>
+            <div className='flex gap-2'>
+              {settings.custom?.enable_form_fullscreen !== false && (
+                <AButton onClick={() => setFull(!full)}>
+                  {full ? pick('Exit fullscreen', '退出全屏') : pick('Fullscreen', '全屏')}
+                </AButton>
+              )}
+              <AButton onClick={onClose}>{text('system-cards.close')}</AButton>
+            </div>
           </SheetHeader>
         )}
         <div
-          className={bare ? 'min-h-0 flex-1 overflow-hidden' : 'min-h-0 flex-1 overflow-auto p-5'}
+          role={bare ? undefined : 'region'}
+          aria-label={bare ? undefined : title}
+          tabIndex={bare ? undefined : 0}
+          className={
+            bare
+              ? 'min-h-0 flex-1 overflow-hidden'
+              : cn(
+                  'min-h-0 flex-1 overflow-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring',
+                  recordContext ? 'px-7 py-5' : 'p-5'
+                )
+          }
           data-testid='management-drawer-body'
+          data-mode={recordContext?.mode}
+          aria-busy={recordContext?.busy}
         >
           {children}
         </div>
         {footer && (
-          <footer className='flex shrink-0 justify-end gap-2 border-t p-5'>{footer}</footer>
+          <footer
+            className={cn(
+              'flex shrink-0 gap-2 border-t',
+              recordContext
+                ? 'justify-between px-7 py-[18px] [&_button]:min-h-[38px] [&_button]:px-3 sm:[&_button]:px-[18px]'
+                : 'justify-end p-5'
+            )}
+          >
+            {footer}
+          </footer>
         )}
       </SheetContent>
     </Sheet>
@@ -116,7 +216,6 @@ export function AdminDrawer({
 
 import { StyledSelect } from './record-selects';
 import { useAuth } from '@/features/auth/auth-context';
-import PageContainer from '@/components/layout/page-container';
 import { useSearchParams } from 'next/navigation';
 export function ASelect({
   label,
@@ -147,26 +246,14 @@ export function useAuditAccess(kind: 'login' | 'operation') {
     identity: user?.id,
     username: params.get('username') ?? '',
     read: menus.includes(`/audit/${kind}`),
-    export: hasAuditExport(user, kind),
+    query: hasAuditControl(user, kind, 'query'),
+    reset: hasAuditControl(user, kind, 'reset-query'),
+    refresh: hasAuditControl(user, kind, 'refresh'),
+    detail: hasAuditControl(user, kind, 'view-detail'),
+    export: hasAuditControl(user, kind, 'export-report'),
     menu: menus.includes('*') || menus.includes(`/audit/${kind}`)
   };
 }
-export function AuditPageFrame({
-  title,
-  allowed,
-  children
-}: {
-  title: string;
-  allowed: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <PageContainer pageTitle={title} access={allowed}>
-      {children}
-    </PageContainer>
-  );
-}
-
 export function useAdminIdentity() {
   return useAuth().user;
 }
@@ -206,10 +293,16 @@ export function AdminConfirm({
   title,
   busy,
   onClose,
-  onConfirm
+  onConfirm,
+  confirmLabel,
+  cancelLabel,
+  description
 }: {
   open: boolean;
   title: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  description?: string;
   busy: boolean;
   onClose: () => void;
   onConfirm: () => void;
@@ -225,14 +318,14 @@ export function AdminConfirm({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{text('msg.confirm')}</DialogDescription>
+          {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         <DialogFooter>
           <AButton disabled={busy} onClick={onClose}>
-            {text('msg.cancel')}
+            {cancelLabel ?? text('msg.cancel')}
           </AButton>
           <AButton active disabled={busy} onClick={onConfirm}>
-            {text('msg.confirm')}
+            {confirmLabel ?? text('msg.confirm')}
           </AButton>
         </DialogFooter>
       </DialogContent>

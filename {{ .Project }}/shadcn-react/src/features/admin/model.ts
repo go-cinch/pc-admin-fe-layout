@@ -108,6 +108,9 @@ export function changedFields(current: Record<string, unknown>, initial: Record<
 }
 export interface AuditEvent extends AdminRecord {
   kind: 'login' | 'operation';
+  outcome?: 'success'|'failure'|'mfa_challenge';
+  step_up_fingerprint?: string;
+  step_up_verified_at?: number;
   user_id: number;
   username: string;
   module: string;
@@ -152,7 +155,7 @@ export interface AuditSummary {
   average_ms?: number;
   p95_ms?: number;
   success_rate?: number;
-  trend?: Array<{ at: number; success: number; failure: number }>;
+  trend?: Array<{ at: number; ended_at?:number; success: number; failure: number }>;
   heatmap?: HeatCell[];
   modules?: AuditRank[];
   accounts?: AuditRank[];
@@ -180,6 +183,16 @@ export function overviewGroupName(
   return resource === 'role' || resource === 'action' ? groupLabel(key) || key : key;
 }
 
+export function selectedGroupNames(value: unknown): string[] {
+  if (!value) return [];
+  try {
+    const groups: unknown = JSON.parse(String(value));
+    return Array.isArray(groups) ? [...new Set(groups.filter((word): word is string => typeof word === 'string'))] : [];
+  } catch {
+    return [];
+  }
+}
+
 export function adminFilterChips(
   filters: AdminQuery,
   zone: string,
@@ -192,12 +205,7 @@ export function adminFilterChips(
   for (const [key, value] of Object.entries(filters)) {
     if (value === undefined || handled.has(key)) continue;
     if (key === 'groups_all' || key === 'groups_exact') {
-      let names: string[] = [];
-      try {
-        names = JSON.parse(String(value));
-      } catch {
-        continue;
-      }
+      const names = selectedGroupNames(value);
       for (const name of names) {
         const remaining = names.filter((item) => item !== name);
         chips.push({

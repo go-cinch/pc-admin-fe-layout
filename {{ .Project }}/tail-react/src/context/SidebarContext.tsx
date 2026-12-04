@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 
 type SidebarContextType = {
     isExpanded: boolean;
+    isMobile: boolean;
     isMobileOpen: boolean;
     isHovered: boolean;
     activeItem: string | null;
@@ -24,12 +25,13 @@ export const useSidebar = () => {
     return context;
 };
 
-export const SidebarProvider: React.FC<{ children: React.ReactNode }> = ({
-    children,
+export const SidebarProvider: React.FC<{ children: React.ReactNode; initialExpanded?:boolean }> = ({
+    children, initialExpanded=true,
 }) => {
-    const [isExpanded, setIsExpanded] = useState(true);
+    const [isExpanded, setIsExpanded] = useState(initialExpanded);
+    useEffect(()=>setIsExpanded(initialExpanded),[initialExpanded]);
     const [isMobileOpen, setIsMobileOpen] = useState(false);
-    const [isMobile, setIsMobile] = useState(false);
+    const [isMobile, setIsMobile] = useState(() => window.innerWidth < 1280);
     const [isHovered, setIsHovered] = useState(false);
     const [activeItem, setActiveItem] = useState<string | null>(null);
     const [openSubmenu, setOpenSubmenu] = useState<string | null>(null);
@@ -67,6 +69,7 @@ export const SidebarProvider: React.FC<{ children: React.ReactNode }> = ({
         <SidebarContext.Provider
             value={{
                 isExpanded: isMobile ? false : isExpanded,
+                isMobile,
                 isMobileOpen,
                 isHovered,
                 activeItem,

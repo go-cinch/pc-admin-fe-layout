@@ -1,15 +1,11 @@
 "use client";
 import { useAuth } from "@/context/AuthContext";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  AButton,
-  AdminDrawer,
-  useAdminText,
-  mutedClass,
-} from "./admin-ui";
+import { AButton, AdminDrawer, useAdminText, mutedClass } from "./admin-ui";
 import { associationOptions } from "@/utils/admin/service";
 import { type AdminRecord, recordName } from "@/utils/admin/model";
 import { msgApi } from "@/api/msg";
+import { PlusIcon } from "@/icons";
 export default function AssociationEditor({
   resource,
   kind,
@@ -27,7 +23,10 @@ export default function AssociationEditor({
 }) {
   const text = useAdminText();
   const auth = useAuth();
-  const canBrowse = kind === "recipient" ? auth.canButton("system.msg.send") : auth.canMenu(`/system/${resource}`);
+  const canBrowse =
+    kind === "recipient"
+      ? auth.canButton("system.msg.send")
+      : auth.canMenu(`/system/${resource}`);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -144,6 +143,12 @@ export default function AssociationEditor({
         : `${recordName(record)} · ${String(record.word ?? record.code ?? "")}`
       : String(id);
   }
+  function openPicker() {
+    setChosen([]);
+    setQuery("");
+    setPage(1);
+    setOpen(true);
+  }
   return (
     <div data-testid="association-editor" className="space-y-3">
       <div className="space-y-2">
@@ -152,15 +157,38 @@ export default function AssociationEditor({
             key={id}
             className="flex items-center justify-between gap-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700"
           >
-            <span className="min-w-0 break-words">{label(id)}</span>
-            <AButton
-              onClick={() => {
-                setRemoved((old) => [...new Set([...old, id])]);
-                onChange(value.filter((item) => item !== id));
-              }}
-            >
-              {text("system-editor.removeItem", { name: label(id) })}
-            </AButton>
+            <div className="flex min-w-0 items-center gap-3">
+              {kind === "recipient" && (
+                <span
+                  aria-hidden="true"
+                  className="grid size-8 shrink-0 place-items-center rounded-full bg-brand-50 text-sm font-medium text-brand-600 dark:bg-brand-500/15 dark:text-brand-400"
+                >
+                  {label(id).slice(0, 1).toLocaleUpperCase()}
+                </span>
+              )}
+              <span className="min-w-0 break-words">{label(id)}</span>
+            </div>
+            {kind === "recipient" ? (
+              <button
+                type="button"
+                aria-label={text("system-editor.removeItem", {
+                  name: label(id),
+                })}
+                className="grid size-7 shrink-0 place-items-center rounded-md border border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-white/5"
+                onClick={() => onChange(value.filter((item) => item !== id))}
+              >
+                <span aria-hidden="true">−</span>
+              </button>
+            ) : (
+              <AButton
+                onClick={() => {
+                  setRemoved((old) => [...new Set([...old, id])]);
+                  onChange(value.filter((item) => item !== id));
+                }}
+              >
+                {text("system-editor.removeItem", { name: label(id) })}
+              </AButton>
+            )}
           </div>
         ))}
       </div>
@@ -176,17 +204,21 @@ export default function AssociationEditor({
             </AButton>
           </div>
         ))}
-      <AButton
-        disabled={!canBrowse}
-        onClick={() => {
-          setChosen([]);
-          setQuery("");
-          setPage(1);
-          setOpen(true);
-        }}
-      >
-        {text("system-editor.addItem", { entity })}
-      </AButton>
+      {kind === "recipient" ? (
+        <button
+          type="button"
+          disabled={!canBrowse}
+          onClick={openPicker}
+          className="flex h-9 w-full items-center justify-center gap-2 rounded-md border border-dashed border-gray-300 text-sm font-medium text-brand-600 hover:bg-brand-50 disabled:opacity-50 dark:border-gray-700 dark:text-brand-400 dark:hover:bg-brand-500/10"
+        >
+          <PlusIcon className="size-4" aria-hidden="true" />
+          {text("system-editor.addItem", { entity })}
+        </button>
+      ) : (
+        <AButton disabled={!canBrowse} onClick={openPicker}>
+          {text("system-editor.addItem", { entity })}
+        </AButton>
+      )}
       <AdminDrawer
         open={open}
         title={text("system-editor.chooseExisting", { entity })}
@@ -205,6 +237,9 @@ export default function AssociationEditor({
         }
       >
         <input
+          data-member-query={
+            resource === "user" && kind !== "recipient" ? true : undefined
+          }
           className="mb-4 w-full rounded-lg border bg-transparent p-3"
           aria-label={text(
             kind === "recipient"

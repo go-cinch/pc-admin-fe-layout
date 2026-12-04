@@ -23,21 +23,22 @@
   const { t: translate } = useI18n()
   const route = useRoute()
   const historyOpen = ref(false)
+  const historyId = ref<number>()
+  const historyTitle = ref<string>()
   watch(
     () => route.fullPath,
     () => {
       open.value = false
       historyOpen.value = false
-      detail.value = false
     }
   )
   const rows = ref<Msg[]>([]),
     loading = ref(false),
     error = ref(''),
-    busy = ref(false),
-    detail = ref(false),
-    selected = ref<Msg>()
-  function history() {
+    busy = ref(false)
+  function history(row?: Msg) {
+    historyId.value = row?.id
+    historyTitle.value = row?.title
     open.value = false
     historyOpen.value = true
   }
@@ -48,7 +49,7 @@
     loading.value = true
     error.value = ''
     try {
-      const result = await msgApi.list(false, { p: 1, s: 10 })
+      const result = await msgApi.list(false, { p: 1, s: 5 })
       if (current === generation) rows.value = result.items
     } catch (e) {
       if (current === generation) error.value = (e as Error).message
@@ -77,13 +78,6 @@
     } finally {
       busy.value = false
     }
-  }
-  async function show(row: Msg) {
-    const value = await msgApi.get(row.id, false)
-    selected.value = value
-    open.value = false
-    detail.value = true
-    if (!value.read_at && canControl('mark-read')) await mark(value)
   }
   async function remove(row: Msg) {
     if (
@@ -155,6 +149,7 @@
 <template>
   <ElPopover
     :visible="open"
+    role="dialog"
     virtual-triggering
     :virtual-ref="anchor"
     placement="bottom-end"
@@ -171,6 +166,7 @@
       class="art-notification-panel"
       data-testid="notification-preview"
       role="region"
+      :aria-busy="loading"
       :aria-label="$t('msg.notifications')"
       @click.stop
     >
@@ -184,19 +180,24 @@
           :aria-label="$t('msg.readAll')"
           :title="$t('msg.readAll')"
           @click="readAll"
-          ><ArtSvgIcon icon="ri:mail-check-line" /></ElButton
+          ><ArtSvgIcon icon="lucide:mail-check" /></ElButton
       ></header>
       <ElAlert v-if="error" :title="error" type="error" />
       <div v-loading="loading" class="notification-scroll"
         ><ul
-          ><li v-for="row in rows" :key="row.id" class="notification-row">
+          ><li
+            v-for="row in rows"
+            :key="row.id"
+            class="notification-row"
+            :aria-busy="busy || loading"
+          >
             <div data-testid="notification-avatar"><MessageTypeIcon :type="row.type" /></div>
             <button
               type="button"
               class="notification-copy"
               :aria-label="row.title"
               :disabled="busy || loading"
-              @click="show(row)"
+              @click="history(row)"
               ><span class="notification-title" data-testid="notification-title">{{
                 row.title
               }}</span
@@ -216,7 +217,7 @@
               :aria-label="$t(row.read_at ? 'msg.delete' : 'msg.markRead')"
               :title="$t(row.read_at ? 'msg.delete' : 'msg.markRead')"
               @click="row.read_at ? remove(row) : mark(row)"
-              ><ArtSvgIcon :icon="row.read_at ? 'ri:close-circle-line' : 'ri:checkbox-circle-line'"
+              ><ArtSvgIcon :icon="row.read_at ? 'lucide:circle-x' : 'lucide:circle-check'"
             /></ElButton> </li></ul
         ><div v-if="!rows.length" class="notification-empty">{{
           $t(loading ? 'msg.loading' : 'msg.empty')
@@ -229,26 +230,25 @@
           :disabled="busy || loading || !rows.length"
           @click="clearPreview"
           >{{ $t('msg.clear') }}</ElButton
-        ><ElButton type="primary" size="small" @click="history">{{
+        ><ElButton type="primary" size="small" @click="history()">{{
           $t('msg.viewAll')
         }}</ElButton></footer
       >
     </section>
   </ElPopover>
-  <ElDialog v-model="detail" :title="$t('msg.detail')" width="560px"
-    ><template v-if="selected"
-      ><h2>{{ selected.title }}</h2
-      ><p class="notification-date">{{ formatDateTime(selected.published_at, timezone) }}</p
-      ><p class="msg-content">{{ selected.content }}</p></template
-    ></ElDialog
-  >
   <ElDrawer
     v-model="historyOpen"
     :title="$t('msg.history')"
     size="min(640px,100vw)"
-    :show-close="false"
-    ><InboxFeed v-if="historyOpen" @close="historyOpen = false"
-  /></ElDrawer>
+    :with-header="false"
+  >
+    <InboxFeed
+      v-if="historyOpen"
+      v-model:message-id="historyId"
+      :message-title="historyTitle"
+      @close="historyOpen = false"
+    />
+  </ElDrawer>
 </template>
 <style scoped>
   .art-notification-panel {
@@ -327,11 +327,5 @@
     justify-content: center;
     padding: 16px;
     color: var(--el-text-color-secondary);
-  }
-  .msg-content {
-    max-height: 384px;
-    overflow: auto;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 </style>

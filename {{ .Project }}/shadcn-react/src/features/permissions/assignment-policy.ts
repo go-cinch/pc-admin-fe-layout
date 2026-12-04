@@ -28,26 +28,15 @@ export function authorizedEditorPayload(
   resource: string,
   payload: Record<string, unknown>,
   canAssignPermissions: boolean,
-  hasAllPermissions: boolean,
+  canEditIdentity: boolean,
   editing: boolean
 ) {
   const assigned = authorizedAssignmentPayload(resource, payload, canAssignPermissions);
   return Object.fromEntries(
     Object.entries(assigned).filter(
-      ([key]) => !editing || hasAllPermissions || !isExistingCredentialField(resource, key)
+      ([key]) => !editing || canEditIdentity || !isExistingCredentialField(resource, key)
     )
   );
-}
-
-/** Omitted associations are unknown, never evidence that a row is safe to delete. */
-export function canDeleteAssignedRecord(
-  resource: string,
-  record: Record<string, unknown>,
-  canAssignPermissions: boolean
-) {
-  if (canAssignPermissions || !['role', 'user-group'].includes(resource)) return true;
-  if (!Array.isArray(record.action_codes) || record.action_codes.length > 0) return false;
-  return resource !== 'user-group' || record.member_count === 0;
 }
 
 export function isHighRiskAction(

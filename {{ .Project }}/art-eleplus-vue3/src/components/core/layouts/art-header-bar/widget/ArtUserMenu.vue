@@ -6,26 +6,26 @@
     :width="240"
     :hide-after="0"
     :offset="10"
-    trigger="hover"
+    trigger="click"
     :show-arrow="false"
     popper-class="user-menu-popover"
-    popper-style="padding: 5px 16px;"
+    popper-style="padding: 0;"
   >
     <template #reference>
       <button
         type="button"
         data-testid="user-avatar"
         class="mr-5 rounded-full max-sm:mr-4"
-        :aria-label="$t('msg.account')"
-        ><ElAvatar :size="34" class="user-text-avatar">{{
+        :aria-label="userInfo.userName || $t('msg.account')"
+        ><ElAvatar :size="34" :src="userInfo.avatar" class="user-text-avatar">{{
           userInfo.userName?.trim().slice(0, 2).toUpperCase()
         }}</ElAvatar></button
       >
     </template>
     <template #default>
-      <div class="pt-3">
-        <div class="flex-c pb-1 px-0">
-          <ElAvatar :size="40" class="user-text-avatar mr-3 shrink-0">{{
+      <div class="p-1">
+        <div class="flex-c px-2 py-2">
+          <ElAvatar :size="48" :src="userInfo.avatar" class="user-text-avatar mr-2 shrink-0">{{
             userInfo.userName?.trim().slice(0, 2).toUpperCase()
           }}</ElAvatar>
           <div class="w-[calc(100%-60px)] h-full">
@@ -33,20 +33,37 @@
               userInfo.userName
             }}</span>
             <span class="block mt-0.5 text-xs text-g-500 truncate">{{
-              userInfo.role?.name || userInfo.code || '-'
+              AppConfig.systemInfo.name
             }}</span>
           </div>
         </div>
-        <ul class="py-4 mt-3 border-t border-g-300/80">
-          <li class="btn-item" @click="goPage('/profile')">
-            <ArtSvgIcon icon="ri:user-3-line" />
-            <span>{{ $t('profile.title') }}</span>
-          </li>
-          <div class="w-full h-px my-2 bg-g-300/80"></div>
-          <button type="button" class="log-out c-p w-full" @click="loginOut">
+        <div class="border-t border-g-300/80 py-1">
+          <button type="button" class="btn-item w-full" @click="goPage('/profile')">
+            <ArtSvgIcon icon="lucide:user" />
+            {{ $t('profile.title') }}
+          </button>
+          <button
+            v-if="showPreferences"
+            type="button"
+            class="btn-item w-full"
+            data-testid="open-preferences"
+            @click="openPreferences"
+          >
+            <ArtSvgIcon icon="lucide:settings" />
+            {{ $t('gate.preferences') }}
+          </button>
+        </div>
+        <div class="border-t border-g-300/80 pt-1">
+          <button
+            type="button"
+            class="btn-item w-full"
+            :aria-keyshortcuts="shortcutEnabled('global_logout') ? 'Alt+Q' : undefined"
+            @click="loginOut"
+          >
+            <ArtSvgIcon icon="lucide:log-out" />
             {{ $t('topBar.user.logout') }}
           </button>
-        </ul>
+        </div>
       </div>
     </template>
   </ElPopover>
@@ -57,8 +74,12 @@
   import { useRouter } from 'vue-router'
   import { ElMessageBox } from 'element-plus'
   import { useUserStore } from '@/store/modules/user'
+  import { shortcutEnabled } from '@/store/art-preferences'
+  import AppConfig from '@/config'
 
   defineOptions({ name: 'ArtUserMenu' })
+  defineProps<{ showPreferences: boolean }>()
+  const emit = defineEmits<{ preferences: [] }>()
 
   const router = useRouter()
   const { t } = useI18n()
@@ -66,6 +87,7 @@
 
   const { getUserInfo: userInfo } = storeToRefs(userStore)
   const userMenuPopover = ref()
+  const logoutPending = ref(false)
 
   /**
    * 页面跳转
@@ -79,26 +101,37 @@
   /**
    * 用户登出确认
    */
-  const loginOut = (): void => {
+  async function loginOut() {
+    if (logoutPending.value) return
     closeUserMenu()
-    setTimeout(() => {
-      ElMessageBox.confirm(t('common.logOutTips'), t('common.tips'), {
+    logoutPending.value = true
+    try {
+      await ElMessageBox.confirm(t('common.logOutTips'), t('topBar.user.logout'), {
         confirmButtonText: t('common.confirm'),
         cancelButtonText: t('common.cancel'),
+        closeOnPressEscape: shortcutEnabled('global_escape'),
         customClass: 'login-out-dialog'
-      }).then(() => {
-        userStore.logOut()
       })
-    }, 200)
+      await userStore.logOut()
+    } catch {
+      // The confirmation was dismissed or the request layer displayed the error.
+    } finally {
+      logoutPending.value = false
+    }
+  }
+
+  defineExpose({ loginOut })
+
+  function openPreferences() {
+    closeUserMenu()
+    emit('preferences')
   }
 
   /**
    * 关闭用户菜单弹出层
    */
   const closeUserMenu = (): void => {
-    setTimeout(() => {
-      userMenuPopover.value.hide()
-    }, 100)
+    userMenuPopover.value?.hide()
   }
 </script>
 
@@ -107,33 +140,16 @@
 
   @layer components {
     .btn-item {
-      @apply flex items-center p-2 mb-3 select-none rounded-md cursor-pointer last:mb-0;
-
-      span {
-        @apply text-sm;
-      }
+      @apply flex items-center gap-2 px-2 py-1.5 text-sm text-left select-none rounded-md cursor-pointer;
 
       .art-svg-icon {
-        @apply mr-2 text-base;
+        @apply text-base;
       }
 
       &:hover {
         background-color: var(--art-gray-200);
       }
     }
-  }
-
-  .log-out {
-    @apply py-1.5
-    mt-5
-    text-xs
-    text-center
-    border
-    border-g-400
-    rounded-md
-    transition-all
-    duration-200
-    hover:shadow-xl;
   }
 </style>
 

@@ -2,17 +2,17 @@
 import { computed } from 'vue';
 
 import { AuthPageLayout } from '@vben/layouts';
-import { preferences, usePreferences } from '@vben/preferences';
+import { preferences[[scaffold if not .Computed.use_vben_login_illustration scaffold]], usePreferences[[scaffold end scaffold]] } from '@vben/preferences';
 
 import { $t } from '#/locales';
 
-import AuthJourney from './auth-journey.vue';
+[[scaffold if not .Computed.use_vben_login_illustration scaffold]]import AuthJourney from './auth-journey.vue';
 
 const { authPanelLeft, isDark } = usePreferences();
 const loginAnimationDurationMs = Number(
   '[[scaffold .Computed.login_animation_duration_ms scaffold]]',
 );
-const appName = computed(() => preferences.app.name);
+[[scaffold end scaffold]]const appName = computed(() => preferences.app.name);
 const logo = computed(() => preferences.logo.source);
 const logoDark = computed(() => preferences.logo.sourceDark);
 </script>
@@ -22,10 +22,11 @@ const logoDark = computed(() => preferences.logo.sourceDark);
     :app-name="appName"
     :logo="logo"
     :logo-dark="logoDark"
-    illustration-full-bleed
-    :page-description="$t('authentication.pageDesc')"
+[[scaffold if not .Computed.use_vben_login_illustration scaffold]]    illustration-full-bleed
+[[scaffold end scaffold]]    :page-description="$t('authentication.pageDesc')"
     :page-title="$t('authentication.pageTitle')"
-  >
+[[scaffold if .Computed.use_vben_login_illustration scaffold]]  />
+[[scaffold else scaffold]]  >
     <template #illustration>
       <AuthJourney
         :dark="isDark"
@@ -34,4 +35,4 @@ const logoDark = computed(() => preferences.logo.sourceDark);
       />
     </template>
   </AuthPageLayout>
-</template>
+[[scaffold end scaffold]]</template>

@@ -1,5 +1,6 @@
 import { apiRequest, jsonRequest } from "./client";
 import { userPasswordCredential } from "./auth";
+import { refreshCatalogMessages } from "@/i18n/catalog";
 
 export type ResourceKind =
   "user" | "role" | "user-group" | "action" | "dictionary" | "whitelist";
@@ -144,22 +145,22 @@ export function listRecords<T extends SystemRecord = SystemRecord>(
   );
 }
 
+function hasLocalizedNames({ names }: Payload) {
+  return typeof names === "object" && names !== null && Object.keys(names).length > 0;
+}
+
 export async function createRecord(resource: ResourceKind, payload: Payload) {
-  let body = payload;
-  if (resource === "user") {
-    const { password, ...fields } = payload;
-    if (typeof password === "string") {
-      body = { ...fields, ...(await userPasswordCredential(password)) };
-    }
-  }
-  return jsonRequest<SystemRecord>(
+  const {password, ...fields} = payload;
+  const prepareBody = resource==="user" && typeof password==="string"
+    ? async () => ({...fields,...await userPasswordCredential(password)}) : undefined;
+  const record = await jsonRequest<SystemRecord>(
     `/${resource}${resource === "user-group" ? "?f=actions,member_count,member_preview" : ""}`,
-    "POST",
-    body,
-    {
-      headers: { "x-idempotent": crypto.randomUUID() },
-    },
+    "POST", prepareBody ? undefined : payload,
+    {headers:{"x-idempotent":crypto.randomUUID()},prepareBody},
   );
+  if (resource === "action" && hasLocalizedNames(payload))
+    await refreshCatalogMessages().catch(() => {});
+  return record;
 }
 
 export async function updateRecord(
@@ -175,11 +176,14 @@ export async function updateRecord(
       body = { ...fields, ...(await userPasswordCredential(password)) };
     }
   }
-  return jsonRequest<SystemRecord>(
+  const record = await jsonRequest<SystemRecord>(
     `/${resource}/${id}${resource === "user-group" ? "?f=actions,member_count,member_preview" : ""}`,
     "PATCH",
     body,
   );
+  if (resource === "action" && (payload.names !== undefined || payload.word !== undefined))
+    await refreshCatalogMessages().catch(() => {});
+  return record;
 }
 
 export function deleteRecords(resource: ResourceKind, ids: number[]) {

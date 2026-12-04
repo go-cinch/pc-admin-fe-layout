@@ -29,13 +29,13 @@ export function messageListFields(sent: boolean, visible: string[], view: string
   return [...new Set(['id', 'title', ...visible, ...(sent ? ['expired_at'] : ['read_at']), ...(sent && view === 'split' ? ['summary'] : [])])].join(',');
 }
 export const auditProfileFields = {
-  login: 'id,occurred_at,username,status,user_agent,ip,duration_ms',
+  login: 'id,occurred_at,username,status,user_agent,ip,duration_ms,outcome,operation',
   operation: 'id,occurred_at,username,status,user_agent,ip,duration_ms,module,method,path,operation,resource_id',
 };
 export const auditDetailFields = {
-  login: 'id,occurred_at,kind,username,module,method,path,ip,user_agent,trace_id,error_code,status,duration_ms',
-  operation: 'id,occurred_at,kind,username,module,method,path,ip,user_agent,trace_id,error_code,status,duration_ms,operation,resource_type,resource_id,request_params,response_params',
+  login: 'id,occurred_at,kind,user_id,username,module,method,path,ip,user_agent,trace_id,error_code,status,duration_ms,outcome,operation',
+  operation: 'id,occurred_at,kind,user_id,username,module,method,path,ip,user_agent,trace_id,error_code,status,duration_ms,operation,resource_type,resource_id,request_params,response_params,step_up_fingerprint,step_up_verified_at',
 };
 export function auditListFields(kind: 'login' | 'operation', visible: string[]) {
-  return [...new Set(['id', 'occurred_at', ...(kind === 'operation' ? ['module', 'method', 'path'] : []), ...visible.map(key => key === 'client' ? 'user_agent' : key)])].join(',');
+  return [...new Set(['id', 'occurred_at', ...(kind === 'operation' ? ['module', 'method', 'path', 'operation'] : ['operation']), ...visible.map(key => key === 'client' ? 'user_agent' : key), ...(kind === 'login' && visible.includes('status') ? ['outcome'] : [])])].join(',');
 }

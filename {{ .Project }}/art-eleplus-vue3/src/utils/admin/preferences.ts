@@ -16,7 +16,14 @@ function readSize() {
   return Number.isInteger(value) && value >= 10 && value <= 200 ? value : 20
 }
 export function setDefaultPageSize(value: number | undefined) {
-  if (value === undefined || !Number.isInteger(value) || value < 10 || value > 200) return
+  if (
+    value === undefined ||
+    !Number.isInteger(value) ||
+    value < 10 ||
+    value > 200 ||
+    value % 10 !== 0
+  )
+    return
   localStorage.setItem(pageKey, String(value))
   window.dispatchEvent(new Event('cinch-page-size-changed'))
 }

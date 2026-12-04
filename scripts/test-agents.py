@@ -37,9 +37,6 @@ with tempfile.TemporaryDirectory(prefix='frontend-agent-rules-') as temporary:
     templates = layout / '{{ .Project }}'
     templates.mkdir()
     (templates / '.shared-agents.md').symlink_to('../AGENTS.md')
-    core = templates / '_mini-core'
-    core.mkdir()
-    (core / 'core.txt').write_text('Shared mini core fixture\n')
     selectors = sorted(path.name for path in (LAYOUT / '{{ .Project }}').iterdir()
                        if path.is_dir() and not path.name.startswith(('_', '.')))
     expected_selectors = []
@@ -75,19 +72,24 @@ with tempfile.TemporaryDirectory(prefix='frontend-agent-rules-') as temporary:
     # Refresh existing projects and preserve instructions added locally.
     target = output / 'vben-antd-vue3/AGENTS.md'
     target.write_text(target.read_text() + '\n## Local instructions\n\nKeep this local sentinel.\n')
+    external_demo = output / 'unrelated-demo'
+    external_demo.mkdir()
+    (external_demo / 'AGENTS.md').write_text('External project rules\n')
     subprocess.run(['python3', str(layout / 'scripts/sync-agents.py'), '--demos-dir', str(output)], check=True, capture_output=True)
     assert target.read_text().startswith(sync.shared_block(updated))
     assert 'Keep this local sentinel.' in target.read_text()
     before = {ui: (output / ui / 'AGENTS.md').read_bytes() for ui in selectors}
     subprocess.run(['python3', str(layout / 'scripts/sync-agents.py'), '--demos-dir', str(output)], check=True, capture_output=True)
     assert before == {ui: (output / ui / 'AGENTS.md').read_bytes() for ui in selectors}
+    assert (external_demo / 'AGENTS.md').read_text() == 'External project rules\n'
     print('PASS root updates, existing-project synchronization and idempotence', flush=True)
 
     # Even UIs with no local AGENTS.md must not overwrite an existing root file.
     conflict = output / 'collision'
     conflict.mkdir()
     (conflict / 'AGENTS.md').write_text('Existing project instructions\n')
-    result = generate(layout, output, 'collision', 'ant-design-h5', success=False)
+    (templates / 'art-eleplus-vue3' / 'AGENTS.md').unlink(missing_ok=True)
+    result = generate(layout, output, 'collision', 'art-eleplus-vue3', success=False)
     assert 'destination already exists' in result.stdout + result.stderr
     assert (conflict / 'AGENTS.md').read_text() == 'Existing project instructions\n'
     assert not (conflict / 'package.json').exists()

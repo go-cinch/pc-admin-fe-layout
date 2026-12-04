@@ -1,24 +1,29 @@
+import {changedEditorFields} from "./components/editor-payload";
 import { canSystemControl } from "@/utils/admin/system-permissions";
 import { defaultUserColumns, systemListFields } from "@/utils/admin/list-fields";
-import { authorizedEditorPayload, canDeleteAssignedRecord, canManageDefinition, isAssignmentField, isExistingCredentialField } from "./components/assignment-policy";
-import { isValidActionGroup } from "./components/action-group-model";
+import { authorizedEditorPayload, canManageDefinition, isAssignmentField } from "./components/assignment-policy";
+import { isValidActionGroup, selectedGroupFilter } from "./components/action-group-model";
 import { permissionResult } from "./components/permission-result";
 import { Field } from "./developer/ResourceEditor";
 import ActionGroupNavigation from "./ActionGroupNavigation";
 import PermissionEditor from "./PermissionEditor";
 import { resolveResourceBindings } from "./components/resource-catalog";
 import { getPermissionCatalog, type ActionResourceBinding } from "@/api/system";
+import { usePublicCatalog } from "@/i18n/catalog";
 import NotFound from "@/pages/OtherPage/NotFound";
 import ActiveFilters from "./active-filters";
 import { useDefaultPageSize } from "@/utils/admin/page-size";
 import ManagementOverview from "./management-overview";
 import ResourceCards from "./resource-cards";
 import RecordDetail from "./record-detail";
+import RecordOperationConfirm from "./RecordOperationConfirm";
+import AuthPasswordInput from "@/components/auth/AuthPasswordInput";
 import AssociationEditor from "./association-editor";
 import GroupMemberEditor from "./group-member-editor";
 import RuleListEditor from "./rule-list-editor";
 import {
   AdminDrawer,
+  AdminConfirm,
   AButton,
   useAdminText,
   useAdminTimezone,
@@ -26,12 +31,13 @@ import {
 import { getAdminRecord } from "@/utils/admin/service";
 import {
   adminDate,
+  recordName,
   parseAdminDateTime,
-  sameAdminValue,
   type AdminRecord,
 } from "@/utils/admin/model";
 import ResultToolbar from "./ResultToolbar";
-import { apiRequest, ApiError } from "@/api/client";
+import { userPasswordCredential } from "@/api/auth";
+import { jsonRequest, ApiError } from "@/api/client";
 import {
   createRecord,
   deleteRecords,
@@ -42,13 +48,22 @@ import {
   type SystemRecord,
   type UserRecord,
 } from "@/api/system";
-import PageBreadCrumb from "@/components/common/PageBreadCrumb";
 import PageMeta from "@/components/common/PageMeta";
 import Switch from "@/components/form/switch/Switch";
 import Checkbox from "@/components/form/input/Checkbox";
 import { Modal } from "@/components/ui/modal";
 import { useAuth } from "@/context/AuthContext";
-import { ChevronLeftIcon } from "@/icons";
+import {
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  CheckCircleIcon,
+  CheckLineIcon,
+  InfoIcon,
+  LayoutGridIcon,
+  OutlineListIcon,
+  PlusLineIcon,
+  TablePropertiesIcon,
+} from "@/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams, useSearchParams } from "react-router";
@@ -62,6 +77,8 @@ const inputClass =
   "h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs focus:border-brand-300 focus:ring-3 focus:ring-brand-500/10 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-white/90";
 const buttonClass =
   "inline-flex items-center justify-center rounded-lg px-4 py-2.5 text-sm font-medium transition";
+const listButtonClass =
+  "inline-flex h-8 items-center justify-center rounded-md px-3.5 text-sm transition disabled:opacity-50";
 
 function isResource(value?: string): value is ResourceKind {
   return [
@@ -83,9 +100,17 @@ export default function SystemManagement() {
   const resource: ResourceKind = isResource(resourceParam)
     ? resourceParam
     : "user";
-  const config = resourceConfigs[resource];
   const { t } = useTranslation();
   const auth = useAuth();
+  const emailEnabled=Boolean(auth.options?.email_enabled);
+  const config=useMemo(()=>{
+    const base=resourceConfigs[resource];
+    if(resource!=="user" || !emailEnabled)return base;
+    const columns=[...base.columns];
+    columns.splice(columns.findIndex(column=>column.key==="username")+1,0,{key:"email",label:"security.email"});
+    return {...base,columns};
+  },[resource,emailEnabled]);
+  const userColumns=useMemo(()=>emailEnabled?[defaultUserColumns[0],"email",...defaultUserColumns.slice(1)]:defaultUserColumns,[emailEnabled]);
   const text = useAdminText();
   const timezone = useAdminTimezone();
   const [view, setView] = useState<"cards" | "matrix" | "table">(
@@ -93,16 +118,19 @@ export default function SystemManagement() {
   );
   const [viewResource, setViewResource] = useState(resource);
   const [summaryRevision, setSummaryRevision] = useState(0);
-  const [actionLocales, setActionLocales] = useState<{ tag: string; name: string }[]>([]);
-  useEffect(() => {
-    if (resource !== "action") return;
-    let active = true;
-    apiRequest<{ locales: { tag: string; name: string }[] }>("/dictionary/pub/i18n?f=locales", { auth: false }).then(value => { if (active) setActionLocales(value.locales); }).catch(() => { if (active) setActionLocales([{ tag: "zh-CN", name: t("developer.zh") }, { tag: "en-US", name: t("developer.en") }]); });
-    return () => { active = false; };
-  }, [resource, t]);
+  const [knownActionGroups,setKnownActionGroups]=useState<string[]>([]);
+  const [selectionVisible,setSelectionVisible]=useState(true);
+  const [groupCreateRequest,setGroupCreateRequest]=useState(0);
+  const [existingDefinition,setExistingDefinition]=useState<SystemRecord>();
+  const publicCatalog = usePublicCatalog();
+  const actionLocales = publicCatalog?.locales ?? auth.options?.locales ?? [
+    { tag: "zh-CN", name: t("developer.zh") },
+    { tag: "en-US", name: t("developer.en") },
+  ];
   const [detailRecord, setDetailRecord] = useState<AdminRecord>();
   const [memberAdded, setMemberAdded] = useState<number[]>([]);
   const [memberRemoved, setMemberRemoved] = useState<number[]>([]);
+  const [discardToDetail,setDiscardToDetail]=useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [records, setRecords] = useState<SystemRecord[]>([]);
   const [total, setTotal] = useState(0);
@@ -119,6 +147,11 @@ export default function SystemManagement() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => setNotice(""), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<SystemRecord | null>(null);
   const [form, setForm] = useState<Record<string, unknown>>({});
@@ -129,6 +162,35 @@ export default function SystemManagement() {
   const [editorOptions, setEditorOptions] = useState<
     Record<string, SearchableOption[]>
   >({});
+  const [deleteTarget, setDeleteTarget] = useState<{
+    ids: number[];
+    label: string;
+    resource: ResourceKind;
+    control: "delete" | "delete-selected";
+    anchor?: HTMLElement;
+  }>();
+  const [deleting,setDeleting]=useState(false);
+  const [reviewTarget,setReviewTarget]=useState<UserRecord|null>(null);
+  const [decision,setDecision]=useState<"approve"|"reject">("approve");
+  const [reason,setReason]=useState("");
+  const [reviewError,setReviewError]=useState("");
+  const [unlockTarget, setUnlockTarget] = useState<{ user: UserRecord; anchor: HTMLElement }>();
+  const [resetTarget, setResetTarget] = useState<{ user: UserRecord; kind: "password" | "totp" }>();
+  const [resetValue,setResetValue] = useState("");
+  const [resetConfirmation,setResetConfirmation] = useState("");
+  const [resetError,setResetError] = useState("");
+  const [resetVisible, setResetVisible] = useState(false);
+  const [resetConfirmationVisible, setResetConfirmationVisible] = useState(false);
+  function openReset(record: UserRecord, kind: "password" | "totp") {
+    setResetValue(""); setResetConfirmation(""); setResetError("");
+    setResetVisible(false);
+    setResetConfirmationVisible(false);
+    setDetailRecord(undefined);
+    setResetTarget({ user: record, kind });
+  }
+  function closeReset() {
+    setResetTarget(undefined);setResetValue("");setResetConfirmation("");setResetError("");
+  }
   const [lockUser, setLockUser] = useState<UserRecord | null>(null);
   const [lockMode, setLockMode] = useState<"until" | "permanent">("until");
   const [lockUntil, setLockUntil] = useState(() =>
@@ -145,7 +207,7 @@ export default function SystemManagement() {
     striped: true,
   });
   const [visibleColumnKeys, setVisibleColumnKeys] = useState(() =>
-    resource === "user" ? defaultUserColumns : config.columns.map((column) => column.key),
+    resource === "user" ? userColumns : config.columns.map((column) => column.key),
   );
   const [isFullscreen, setIsFullscreen] = useState(false);
   const listRun = useRef(0);
@@ -164,7 +226,7 @@ export default function SystemManagement() {
   const currentControl = (control: string) => canSystemControl(access.current, resource, control);
   const canRead = canOpenPage;
   const manageableDefinition = (record: Record<string, unknown>, permissionAuth = auth) => resource !== "action" || !!record.config && canManageDefinition(String(record.word ?? ""), (record.config as { builtin?: string }).builtin, permissionAuth.user?.permission.permission_scope === "*", permissionAuth.canButton("system.developer.publish"), (record.config as { permission_scope?: string }).permission_scope);
-  const canRemoveRecord = (record: Record<string, unknown>, control = "delete", permissionAuth = auth) => canSystemControl(permissionAuth, resource, control) && manageableDefinition(record, permissionAuth) && canDeleteAssignedRecord(resource, record, permissionAuth.user?.permission.permission_scope === "*" || !!permissionAuth.user?.permission.permission_scopes?.includes(`${resource}:delete`));
+  const canRemoveRecord = (record: Record<string, unknown>, control = "delete", permissionAuth = auth) => canSystemControl(permissionAuth, resource, control) && manageableDefinition(record, permissionAuth);
   const canSelectRecord = (record: Record<string, unknown>) => canRemoveRecord(record, "delete-selected");
   const openDetail = (record: AdminRecord) => { if (canControl("view-detail") && !loading) setDetailRecord(record); };
 
@@ -250,8 +312,8 @@ export default function SystemManagement() {
     setDraftFilters(routeFilters);
     setRecords([]);
     setSearchExpanded(false);
-    setVisibleColumnKeys(resource === "user" ? defaultUserColumns : config.columns.map((column) => column.key));
-  }, [config.columns, config.filters, resource, searchParams]);
+    setVisibleColumnKeys(resource === "user" ? userColumns : config.columns.map((column) => column.key));
+  }, [config.columns, config.filters, resource, searchParams,userColumns]);
   useEffect(() => () => window.clearTimeout(autoSearchTimer.current), [canControl]);
 
   const applySearch = (nextFilters = draftFilters, control: "query" | "reset-query" = "query") => {
@@ -276,7 +338,7 @@ export default function SystemManagement() {
   ): Promise<SearchableOption[]> => {
     if (field.type === "action-group") {
       const result = await listActionGroups(query);
-      return result.items.map((group) => ({ label: group, value: group }));
+      return [...new Set([...knownActionGroups.filter(g=>g.toLowerCase().includes(query.toLowerCase())),...result.items])].map(group=>({label:group,value:group}));
     }
     const definitions =
       field.type === "action-select"
@@ -326,8 +388,22 @@ export default function SystemManagement() {
     return [...options.values()];
   };
 
+  useEffect(()=>{
+    if(!editorOpen || resource!=="action" || editing || typeof form.word!=="string" || !form.word.trim()){
+      setExistingDefinition(undefined);return;
+    }
+    const word=form.word.trim();
+    let active=true;
+    const timer=window.setTimeout(()=>{
+      listRecords("action",{word,p:1,s:20,f:"id,word,config"}).then(result=>{
+        if(active)setExistingDefinition(result.items.find(row=>"word" in row && row.word===word));
+      }).catch(()=>{if(active)setExistingDefinition(undefined);});
+    },180);
+    return ()=>{active=false;window.clearTimeout(timer);};
+  },[editorOpen,resource,editing,form.word]);
+
   const openEditor = async (sparse?: SystemRecord) => {
-    if (!currentControl(sparse ? "edit" : "create") || loading) return;
+    if (!currentControl(sparse ? "edit" : "create") || (sparse && loading)) return;
     const run = ++editorRun.current;
     let record: SystemRecord | undefined;
     try { record = sparse ? await getAdminRecord(resource, sparse.id) as unknown as SystemRecord : undefined; }
@@ -357,7 +433,10 @@ export default function SystemManagement() {
           label: `${action.name} · ${action.word}`,
           value: action.code,
         }));
-      if ("role" in record && record.role)
+      if ("role_summary" in record && record.role_summary) {
+        const role=record.role_summary as {id:number;name:string;word:string};
+        selectedOptions.role_id=[{label:`${role.name} · ${role.word}`,value:role.id}];
+      } else if ("role" in record && record.role)
         selectedOptions.role_id = [
           {
             label: `${record.role.name} · ${record.role.word}`,
@@ -379,6 +458,7 @@ export default function SystemManagement() {
     setInitialForm(values);
     setEditorOptions(selectedOptions);
     setFormErrors({});
+    setError("");
     setEditorOpen(true);
   };
 
@@ -390,21 +470,21 @@ export default function SystemManagement() {
       const value = form[field.key];
       if (
         (field.required || (!editing && field.key === "password")) &&
-        (value === undefined || value === null || value === "")
+        (value === undefined || value === null || (typeof value==="string" && !value.trim()))
       )
-        nextErrors[field.key] = t("validation.required", {
+        nextErrors[field.key] = text("system.validation.required", {
           field: t(field.label),
         });
     }
     if (resource === "user") {
-      if (!isValidUsername(form.username))
+      if (form.username && !isValidUsername(form.username))
         nextErrors.username = t("validation.username");
-      if ((!editing || form.password) && !isValidUserPassword(form.password))
+      if ((!editing || form.password) && form.password && !isValidUserPassword(form.password))
         nextErrors.password = t("validation.password");
     }
     if (resource === "action") {
       if (typeof form.word !== "string" || !/^[a-z][a-z0-9_-]*:(?:read|create|update|delete|all|default|grant):[a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*)+$/.test(form.word) || form.word.length > 128) nextErrors.word = t("catalogUI.invalid");
-      if (typeof form.group !== "string" || !isValidActionGroup(form.group, String(form.word).split(":")[0])) nextErrors.group = t("catalogUI.invalid");
+      if (typeof form.group !== "string" || !isValidActionGroup(form.group, String(form.word).split(":")[0])) nextErrors.group = text("system.validation.required", {field:t("fields.group")});
     }
     if (resource === "dictionary") {
       if (
@@ -419,26 +499,22 @@ export default function SystemManagement() {
       }
     }
     setFormErrors(nextErrors);
-    if (Object.keys(nextErrors).length || !permissionValid) return;
+    if (Object.keys(nextErrors).length || !permissionValid || (resource==="action"&&!editing&&existingDefinition && "word" in existingDefinition && existingDefinition.word===form.word)) return;
     setSubmitting(true);
     setError("");
     setNotice("");
     try {
-      let payload: Record<string, unknown> = {};
-      for (const field of config.fields) {
-        let value = form[field.key];
-        if (typeof value === "string" && field.type !== "json")
-          value = value.trim();
-        if (field.type === "json" && typeof value === "string")
-          value = JSON.parse(value);
-        let initialValue = initialForm[field.key];
-        if (field.type === "json" && typeof initialValue === "string")
-          initialValue = JSON.parse(initialValue);
-        if (field.key === "password" && editing && !value) continue;
-        if (!editing || !sameAdminValue(value, initialValue))
-          payload[field.key] = value;
+      let payload = changedEditorFields(config.fields,form,initialForm,!!editing);
+      if (resource === "action") {
+        delete payload.name;
+        const initialNames = (initialForm.names ?? {}) as Record<string, string>;
+        const names = Object.fromEntries(
+          Object.entries((form.names ?? {}) as Record<string, string>)
+            .filter(([tag, value]) => !editing || value !== initialNames[tag]),
+        );
+        if (Object.keys(names).length > 0) payload.names = names;
+        payload.config = form.config ?? { bindings: [], ui: [], endpoints: [] };
       }
-      if (resource === "action") { delete payload.name; payload.names = Object.fromEntries(Object.entries((form.names ?? {}) as Record<string,string>).filter(([tag, value]) => !editing || value !== ((initialForm.names ?? {}) as Record<string,string>)[tag])); payload.config = form.config ?? { bindings: [], ui: [], endpoints: [] }; }
       if (form.action_bindings !== undefined) {
         const bindings = form.action_bindings as ActionResourceBinding[];
         if (resource === "action") {
@@ -451,17 +527,17 @@ export default function SystemManagement() {
       }
       if (resource === "user-group" && editing) {
         delete payload.user_ids;
-        if (memberAdded.length) payload.add_user_ids = memberAdded;
-        if (memberRemoved.length) payload.remove_user_ids = memberRemoved;
+        if (memberAdded.length && currentControl("add-members")) payload.add_user_ids = memberAdded;
+        if (memberRemoved.length && currentControl("remove-members")) payload.remove_user_ids = memberRemoved;
       }
-      payload = authorizedEditorPayload(resource, payload, access.current.user?.permission.permission_scope === "*" || !!access.current.user?.permission.permission_scopes?.includes(`${resource}:${editing ? "update" : "create"}`), access.current.user?.permission.permission_scope === "*", !!editing);
+      payload = authorizedEditorPayload(resource, payload, currentControl(editing ? "edit" : "create"), currentControl(editing ? "edit" : "create"), !!editing);
       if (editing && Object.keys(payload).length === 0) {
         setError(t("messages.noChanges"));
         return;
       }
       if (!currentControl(editing ? "edit" : "create") || (editing && !manageableDefinition(editing as unknown as AdminRecord, access.current))) return;
-      if (editing) await updateRecord(resource, editing.id, payload);
-      else await createRecord(resource, payload);
+      const saved = editing ? await updateRecord(resource, editing.id, payload) : await createRecord(resource, payload);
+      if (saved?.id && currentControl("view-detail")) setDetailRecord(saved as unknown as AdminRecord);
       setNotice(t(editing ? "messages.updated" : "messages.created"));
       setEditorOpen(false);
       setSummaryRevision((value) => value + 1);
@@ -469,7 +545,7 @@ export default function SystemManagement() {
     } catch (caught) {
       setError(
         caught instanceof ApiError
-          ? caught.message
+          ? caught.data.error_code==="DICTIONARY_CONFLICT" ? t("managementValidation.duplicateDictionary") : caught.message
           : caught instanceof Error
             ? caught.message
             : t("errors.network"),
@@ -479,39 +555,49 @@ export default function SystemManagement() {
     }
   };
 
-  const remove = async (ids: number[], control: "delete" | "delete-selected" = "delete") => {
-    if (!ids.length || !currentControl(control) || ids.some(id => !records.some(record => record.id === id))) return;
+  function remove(ids: number[], control: "delete" | "delete-selected" = "delete", anchor?: HTMLElement) {
+    if(!ids.length || !currentControl(control) || ids.some(id=>!records.some(record=>record.id===id && canRemoveRecord(record as unknown as AdminRecord,control,access.current))))return;
+    const record=records.find(row=>row.id===ids[0]);
+    const label = control === "delete-selected"
+      ? text("system.confirm.deleteSelected")
+      : text("system.confirm.delete", { name: recordName(record as unknown as AdminRecord) });
+    setDeleteTarget({ resource, ids: [...ids], control, label, anchor });
+  }
+  async function confirmDelete() {
+    if(!deleteTarget || deleteTarget.resource!==resource || deleting)return;
+    const {ids,control}=deleteTarget;
+    setDeleting(true);
     try {
-      const details = await Promise.all(ids.map(id => getAdminRecord(resource, id)));
-      if (!currentControl(control) || details.some(record => !canRemoveRecord(record, control, access.current))) return;
-      if (!window.confirm(t("confirm.delete")) || !currentControl(control)) return;
-      await deleteRecords(resource, ids);
-      if (records.length === ids.length && page > 1) setPage(value => value - 1);
-      else { setSummaryRevision(value => value + 1); await load(); }
+      if(!currentControl(control))return;
+      await deleteRecords(resource,ids);
+      setSelected([]);setDeleteTarget(undefined);
+      setSummaryRevision(n=>n+1);
+      if(records.length===ids.length && page>1)setPage(n=>n-1);else await load();
       setNotice(t("messages.deleted"));
-    } catch (caught) { setError(caught instanceof ApiError ? caught.message : t("errors.network")); }
-  };
+    }catch(err){setError(err instanceof Error?err.message:t("errors.network"));setDeleteTarget(undefined);}
+    finally{setDeleting(false);}
+  }
 
-  const approve = async (user: UserRecord, approved: boolean) => {
-    if (resource !== "user" || !currentControl("approve")) return;
-    const metadata = { ...(user.metadata || {}) };
-    if (approved) delete metadata.reject_register_reason;
-    else {
-      const reason = window.prompt(t("users.rejectionReason"));
-      if (!reason?.trim()) return;
-      metadata.reject_register_reason = reason.trim();
-    }
-    await updateRecord("user", user.id, { metadata, status: approved ? 1 : 0 });
-    setNotice(t(approved ? "messages.approved" : "messages.rejected"));
-    setSummaryRevision((value) => value + 1);
-    await load();
-  };
-
+  function openReview(user: UserRecord) {
+    if(resource!=="user" || !currentControl("approve"))return;
+    setDecision("approve");setReason("");setReviewError("");setReviewTarget(user);
+  }
+  async function submitReview(event:React.FormEvent) {
+    event.preventDefault();
+    if(!reviewTarget || submitting || !currentControl("approve"))return;
+    if(decision==="reject" && !reason.trim()){setReviewError(t("users.rejectionReason"));return;}
+    setSubmitting(true);
+    try{
+      await updateRecord("user",reviewTarget.id,decision==="approve"?{review_decision:decision}:{review_decision:decision,reject_reason:reason.trim()});
+      setReviewTarget(null);setSummaryRevision(n=>n+1);await load();
+      setNotice(t(decision==="approve"?"messages.approved":"messages.rejected"));
+    }catch(cause){setReviewError(cause instanceof Error?cause.message:t("errors.network"));}
+    finally{setSubmitting(false);}
+  }
   const unlock = async (user: UserRecord) => {
     if (resource !== "user" || !currentControl("unlock")) return;
-    const metadata = { ...(user.metadata || {}) };
-    delete metadata.lock_expired_at;
-    await updateRecord("user", user.id, { metadata, status: 1 });
+    await jsonRequest("/user/"+user.id+"/unlock","POST");
+    setUnlockTarget(undefined);
     setNotice(t("messages.unlocked"));
     setSummaryRevision((value) => value + 1);
     await load();
@@ -533,43 +619,48 @@ export default function SystemManagement() {
     const expiration =
       lockMode === "permanent" ? 0 : parseAdminDateTime(lockUntil, timezone);
     // eslint-disable-next-line react-hooks/purity -- This deadline check runs only in the form submit handler.
-    if (lockMode === "until" && expiration <= Date.now())
+    if (lockMode === "until" && (!Number.isFinite(expiration) || expiration <= Date.now()))
       return setLockError(t("users.futureLock"));
     setLockError("");
-    await updateRecord("user", lockUser.id, {
-      metadata: { ...(lockUser.metadata || {}), lock_expired_at: expiration },
-      status: 2,
-    });
+    try {
+      await jsonRequest("/user/"+lockUser.id+"/lock","POST",{lock_expired_at:expiration});
+    } catch (cause) {
+      setLockError(cause instanceof Error ? cause.message : t("errors.network"));
+      return;
+    }
     setLockUser(null);
     setNotice(t("messages.locked"));
     setSummaryRevision((value) => value + 1);
     await load();
   };
 
-  function closeEditor() {
-    if (submitting) return;
-    if (
-      JSON.stringify(form) !== JSON.stringify(initialForm) ||
-      memberAdded.length ||
-      memberRemoved.length
-    )
-      setDiscardOpen(true);
-    else setEditorOpen(false);
+  function finishEditing(toDetail:boolean) {
+    setEditorOpen(false);
+    if(toDetail && editing && currentControl("view-detail"))setDetailRecord(editing as unknown as AdminRecord);
+  }
+  function closeEditor(toDetail=false) {
+    if(submitting)return;
+    if(JSON.stringify(form)!==JSON.stringify(initialForm) || memberAdded.length || memberRemoved.length){
+      setDiscardToDetail(toDetail);setDiscardOpen(true);
+    }else finishEditing(toDetail);
   }
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const selectableRecords = records.filter(record => canSelectRecord(record as unknown as AdminRecord));
   const checkedSelected = selected.filter(id => selectableRecords.some(record => record.id === id));
   const allSelected = selectableRecords.length > 0 && checkedSelected.length === selectableRecords.length;
-  const tableColumns = useMemo(
-    () =>
-      config.columns.filter(
-        (column) =>
-          visibleColumnKeys.includes(column.key) &&
-          (view !== "matrix" ||
-            ["name", "resource", "menu", "button"].includes(column.key)),
-      ),
-    [config.columns, visibleColumnKeys, view],
-  );
+  const displayColumns = useMemo(() => {
+    if (view !== "matrix") return config.columns;
+    const labels: Record<string, string> = {
+      menu: "permission-display.relatedMenus",
+      resource: "permission-display.allowedOperations",
+      button: "permission-display.includedFeatures",
+    };
+    return ["name", "menu", "resource", "button"].flatMap(key => {
+      const column = config.columns.find(item => item.key === key);
+      return column ? [{ ...column, label: labels[key] ?? column.label }] : [];
+    });
+  }, [config.columns, view]);
+  const tableColumns = displayColumns.filter(column => visibleColumnKeys.includes(column.key));
   const visibleFilters = searchExpanded
     ? config.filters
     : config.filters.slice(0, 3);
@@ -584,8 +675,46 @@ export default function SystemManagement() {
     const value = (record as unknown as Record<string, unknown>)[key];
     if (resource === "action" && ["resource", "menu", "button"].includes(key) && "config" in record) {
       const result = permissionResult(record.config);
-      const labels = key === "resource" ? result.operations.map(operation => String(t(`operations.${operation}`, {defaultValue:operation}))) : key === "menu" ? result.menus.map(menu => String(t(`menus.${menu}`, {defaultValue:menu}))) : result.features.map(feature => String(t(`features.${feature}`, {defaultValue:feature})));
-      return <button className="flex max-w-80 flex-wrap gap-1 text-start" type="button" disabled={!canControl("view-detail")} onClick={() => openDetail(record as unknown as AdminRecord)}>{(result.all ? [t("catalogUI.all")] : labels.length ? labels : ["—"]).map((label, index) => <span key={`${index}:${label}`} className="rounded bg-brand-50 px-2 py-1 text-xs text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">{label}</span>)}</button>;
+      const kind = key === "resource" ? "operations" : key === "menu" ? "menus" : "features";
+      const entries = result[kind];
+      const readable = (value: string) => t(`${kind}.${value}`, {
+        defaultValue: t("permission-display.unresolvedLabel"),
+      });
+      if (!result.available || (key === "button" && !result.featuresKnown && !result.all)) {
+        return <span className="text-xs text-gray-500 dark:text-gray-400">{t("permission-display.unavailable")}</span>;
+      }
+      if (result.all) {
+        const label = { operations: "allOperations", menus: "allMenus", features: "allFeatures" }[kind];
+        return <span className="rounded bg-error-50 px-2 py-1 text-xs text-error-700 dark:bg-error-500/15 dark:text-error-300">{t(`permission-display.${label}`)}</span>;
+      }
+      if (!entries.length) {
+        const label = { operations: "noOperations", menus: "noResource", features: "noFeatures" }[kind];
+        return <span className="text-xs text-gray-500 dark:text-gray-400">{t(`permission-display.${label}`)}</span>;
+      }
+      const shown = key === "resource" ? entries : entries.slice(0, 3);
+      return (
+        <div className="flex max-w-96 flex-wrap items-center gap-1.5" data-permission-result={key}>
+          {key === "button" ? (
+            <span className="wrap-anywhere">{shown.map(readable).join("、")}</span>
+          ) : shown.map(value => (
+            <span
+              className={`rounded px-2 py-1 text-xs wrap-anywhere ${key === "menu" ? "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300" : value === "delete" ? "bg-error-50 text-error-700 dark:bg-error-500/15 dark:text-error-300" : "bg-gray-100 dark:bg-white/10"}`}
+              key={value}
+            >
+              {readable(value)}
+            </span>
+          ))}
+          {entries.length > shown.length && (canControl("view-detail") ? (
+            <button className="text-brand-500 hover:underline" onClick={() => openDetail(record as unknown as AdminRecord)} type="button">
+              {t("permission-display.viewAll").replace("{count}", String(entries.length))}
+            </button>
+          ) : (
+            <span className="text-xs text-gray-500 dark:text-gray-400">
+              {t("permission-display.total").replace("{count}", String(entries.length))}
+            </span>
+          ))}
+        </div>
+      );
     }
     if (key === "last_logged_in_at" && !value)
       return text("system-insights.neverLoggedIn");
@@ -662,7 +791,7 @@ export default function SystemManagement() {
         <span
           className={`rounded px-2 py-1 text-xs ${value ? "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-300" : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"}`}
         >
-          {t(value ? "common.yes" : "common.no")}
+          {resource === "dictionary" ? text(value ? "system.enabled.yes" : "system.enabled.no") : t(value ? "common.yes" : "common.no")}
         </span>
       );
     if (kind === "category")
@@ -690,7 +819,7 @@ export default function SystemManagement() {
         </div>
       );
     return value === undefined || value === null || value === ""
-      ? "-"
+      ? "—"
       : String(value);
   };
 
@@ -699,6 +828,9 @@ export default function SystemManagement() {
     setFormErrors((current) => ({ ...current, [field.key]: "" }));
   };
 
+  const selectedActionGroups = selectedGroupFilter(filters.groups_exact, filters.group_exact);
+  const entity = t(config.entity);
+  const editorDirty = JSON.stringify(form) !== JSON.stringify(initialForm) || memberAdded.length > 0 || memberRemoved.length > 0;
   if (!canOpenPage) return <NotFound />;
   return (
     <>
@@ -706,141 +838,156 @@ export default function SystemManagement() {
         title={`${t(config.title)} | TailAdmin`}
         description={t("system.description")}
       />
-      <PageBreadCrumb pageTitle={t(config.title)} />
+      <h1 className="sr-only">{t(config.title)}</h1>
       <div
-        className={`space-y-5 ${isFullscreen ? "fixed inset-0 z-99999 overflow-auto bg-gray-50 p-4 dark:bg-gray-950" : ""}`}
+        className={`grid grid-cols-1 items-start gap-4 ${resource === "action" ? "md:grid-cols-[10rem_minmax(0,1fr)] xl:grid-cols-[12rem_minmax(0,1fr)]" : ""} ${isFullscreen ? "fixed inset-0 z-99999 content-start overflow-auto bg-gray-50 p-4 dark:bg-gray-950" : ""}`}
+        data-testid="system-management-page"
         ref={tableContainerRef}
       >
-        {resource === "action" && <ActionGroupNavigation onSaved={() => { setSummaryRevision(value => value + 1); void load(); }} revision={summaryRevision} selected={filters.group_exact} onChange={group => { const next = {...draftFilters}; if (group === undefined) delete next.group_exact; else next.group_exact = group; setDraftFilters(next); applySearch(next); }} />}
-        <ManagementOverview
-          resource={resource}
-          allowed={canRead}
-          refreshKey={summaryRevision}
-          filters={filters}
-          onFilter={(updates) => {
-            const next = { ...draftFilters };
-            for (const [key, value] of Object.entries(updates)) {
-              if (value === undefined) delete next[key];
-              else next[key] = String(value);
-            }
-            setDraftFilters(next);
-            applySearch(next);
-          }}
-          onGroup={(id) => { if (canControl("view-detail")) void getAdminRecord("user-group", id).then(openDetail); }}
-        />
-        <ActiveFilters
-          filters={filters}
-          onChange={(updates) => {
-            const next = { ...draftFilters };
-            for (const [key, value] of Object.entries(updates)) {
-              if (value === undefined) delete next[key];
-              else next[key] = String(value);
-            }
-            setDraftFilters(next);
-            applySearch(next);
-          }}
-        />
-        <div className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/3">
+        {resource !== "dictionary" && <div className="col-span-full min-w-0">
+          <ManagementOverview
+            resource={resource}
+            allowed={canRead}
+            refreshKey={summaryRevision}
+            filters={filters}
+            onFilter={(updates) => {
+              const next = { ...draftFilters };
+              for (const [key, value] of Object.entries(updates)) {
+                if (value === undefined) delete next[key];
+                else next[key] = String(value);
+              }
+              setDraftFilters(next);
+              applySearch(next);
+            }}
+            onGroup={(id) => { if (canControl("view-detail")) void getAdminRecord("user-group", id).then(openDetail); }}
+          />
+        </div>}
+        <div className="col-span-full min-w-0 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/3">
+          <ActiveFilters
+            filters={filters}
+            onChange={(updates) => {
+              const next = { ...draftFilters };
+              for (const [key, value] of Object.entries(updates)) {
+                if (value === undefined) delete next[key];
+                else next[key] = String(value);
+              }
+              setDraftFilters(next);
+              applySearch(next);
+            }}
+          />
           <form
-            className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4"
+            data-testid="management-search"
+            className="flex flex-col items-stretch gap-4 lg:flex-row lg:items-start lg:justify-between"
             onSubmit={(event) => {
               event.preventDefault();
               applySearch();
             }}
           >
-            {visibleFilters.map((filter) =>
-              filter.type === "status" ? (
-                <SimpleSelect
-                  ariaLabel={t(filter.label)}
-                  key={filter.key}
-                  name={filter.key}
-                  onChange={(nextValue) => {
-                    const next = {
-                      ...draftFilters,
-                      [filter.key]: String(nextValue),
-                    };
-                    setDraftFilters(next);
-                    scheduleSearch(next);
-                  }}
-                  options={[
-                    { label: t(filter.label), value: "" },
-                    { label: t("status.pending"), value: "0" },
-                    { label: t("status.active"), value: "1" },
-                    { label: t("status.locked"), value: "2" },
-                  ]}
-                  placeholder={t(filter.label)}
-                  value={draftFilters[filter.key] || ""}
-                />
-              ) : filter.type === "boolean" ? (
-                <SimpleSelect
-                  ariaLabel={t(filter.label)}
-                  key={filter.key}
-                  name={filter.key}
-                  onChange={(nextValue) => {
-                    const next = {
-                      ...draftFilters,
-                      [filter.key]: String(nextValue),
-                    };
-                    setDraftFilters(next);
-                    scheduleSearch(next);
-                  }}
-                  options={[
-                    { label: t(filter.label), value: "" },
-                    { label: t("common.yes"), value: "true" },
-                    { label: t("common.no"), value: "false" },
-                  ]}
-                  placeholder={t(filter.label)}
-                  value={draftFilters[filter.key] || ""}
-                />
-              ) : filter.type === "category" ? (
-                <SimpleSelect
-                  ariaLabel={t(filter.label)}
-                  key={filter.key}
-                  name={filter.key}
-                  onChange={(nextValue) => {
-                    const next = {
-                      ...draftFilters,
-                      [filter.key]: String(nextValue),
-                    };
-                    setDraftFilters(next);
-                    scheduleSearch(next);
-                  }}
-                  options={[
-                    { label: t(filter.label), value: "" },
-                    { label: t("category.permission"), value: "0" },
-                    { label: t("category.jwt"), value: "1" },
-                  ]}
-                  placeholder={t(filter.label)}
-                  value={draftFilters[filter.key] || ""}
-                />
-              ) : (
-                <SearchFilterInput
-                  fieldKey={filter.key}
-                  key={filter.key}
-                  label={t(filter.label)}
-                  onChange={(nextValue) =>
-                    setDraftFilters((value) => ({
-                      ...value,
-                      [filter.key]: nextValue,
-                    }))
-                  }
-                  onCommit={(nextValue) =>
-                    scheduleSearch({ ...draftFilters, [filter.key]: nextValue })
-                  }
-                  resource={resource}
-                  value={draftFilters[filter.key] || ""}
-                />
-              ),
-            )}
-            <div className="flex items-center gap-2">
-              {canControl("query") && <button
-                className={`${buttonClass} bg-brand-500 text-white hover:bg-brand-600`}
-                type="submit"
-              >
-                {t("common.search")}
-              </button>}
+            <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-3">
+              {visibleFilters.map((filter) => (
+                <div className="flex w-full items-center gap-2 sm:w-auto" key={filter.key}>
+                  <span aria-hidden="true" className="shrink-0 text-sm text-gray-700 after:content-[':'] dark:text-gray-300">
+                    {t(filter.label)}
+                  </span>
+                  <div className={`min-w-0 flex-1 ${filter.type === "status" || filter.type === "tags" ? "sm:w-70" : filter.type ? "sm:w-40" : "sm:w-52"}`}>
+                    {filter.type === "status" ? (
+                      <SimpleSelect
+                        testId={`system-filter-${filter.key}`}
+                        ariaLabel={t(filter.label)}
+                        name={filter.key}
+                        compact
+                        multiple
+                        clearable
+                        onChange={(nextValue) => {
+                          const next = {
+                            ...draftFilters,
+                            [filter.key]: String(nextValue),
+                          };
+                          setDraftFilters(next);
+                          scheduleSearch(next);
+                        }}
+                        options={[
+                          { label: t("status.pending"), value: "0" },
+                          { label: t("status.active"), value: "1" },
+                          { label: t("status.locked"), value: "2" },
+                        ]}
+                        placeholder={t(filter.label)}
+                        value={draftFilters[filter.key] || ""}
+                      />
+                    ) : filter.type === "boolean" ? (
+                      <SimpleSelect
+                        testId={`system-filter-${filter.key}`}
+                        ariaLabel={t(filter.label)}
+                        name={filter.key}
+                        compact
+                        clearable
+                        onChange={(nextValue) => {
+                          const next = {
+                            ...draftFilters,
+                            [filter.key]: String(nextValue),
+                          };
+                          setDraftFilters(next);
+                          scheduleSearch(next);
+                        }}
+                        options={[
+                          { label: t(filter.label), value: "" },
+                          { label: t("common.yes"), value: "true" },
+                          { label: t("common.no"), value: "false" },
+                        ]}
+                        placeholder={t(filter.label)}
+                        value={draftFilters[filter.key] || ""}
+                      />
+                    ) : filter.type === "category" ? (
+                      <SimpleSelect
+                        testId={`system-filter-${filter.key}`}
+                        ariaLabel={t(filter.label)}
+                        name={filter.key}
+                        compact
+                        clearable
+                        onChange={(nextValue) => {
+                          const next = {
+                            ...draftFilters,
+                            [filter.key]: String(nextValue),
+                          };
+                          setDraftFilters(next);
+                          scheduleSearch(next);
+                        }}
+                        options={[
+                          { label: t(filter.label), value: "" },
+                          { label: t("category.permission"), value: "0" },
+                          { label: t("category.jwt"), value: "1" },
+                        ]}
+                        placeholder={t(filter.label)}
+                        value={draftFilters[filter.key] || ""}
+                      />
+                    ) : (
+                      <SearchFilterInput
+                        fieldKey={filter.key}
+                        label={t(filter.label)}
+                        placeholder={text("system.common.enter", { field: t(filter.label) })}
+                        multiple={filter.type === "tags"}
+                        splitLines={filter.splitLines}
+                        onChange={(nextValue) =>
+                          setDraftFilters((value) => ({
+                            ...value,
+                            [filter.key]: nextValue,
+                          }))
+                        }
+                        onCommit={(nextValue) =>
+                          scheduleSearch({ ...draftFilters, [filter.key]: nextValue })
+                        }
+                        onFocus={() => window.clearTimeout(autoSearchTimer.current)}
+                        resource={resource}
+                        value={draftFilters[filter.key] || ""}
+                      />
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
               {canControl("reset-query") && <button
-                className={`${buttonClass} border border-gray-300 text-gray-700 dark:border-gray-700 dark:text-gray-300`}
+                className={`${listButtonClass} border border-gray-300 text-gray-700 dark:border-gray-700 dark:text-gray-300`}
                 onClick={() => {
                   if (!canControl("reset-query")) return;
                   setDraftFilters({});
@@ -850,46 +997,98 @@ export default function SystemManagement() {
               >
                 {t("common.reset")}
               </button>}
+              {canControl("query") && <button
+                className={`${listButtonClass} bg-brand-500 text-white hover:bg-brand-600`}
+                aria-busy={loading}
+                type="submit"
+              >
+                {t("common.search")}
+              </button>}
               {config.filters.length > 3 && (
                 <button
-                  className="inline-flex items-center gap-1 px-2 py-2 text-sm font-medium text-brand-500"
+                  className={`${listButtonClass} gap-1 text-brand-500`}
+                  data-testid="management-more-filters" aria-expanded={searchExpanded}
                   onClick={() => setSearchExpanded((current) => !current)}
                   type="button"
                 >
                   {t(searchExpanded ? "common.less" : "common.more")}
-                  <span aria-hidden="true">{searchExpanded ? "⌃" : "⌄"}</span>
+                  <ChevronDownIcon aria-hidden="true" className={`size-4 ${searchExpanded ? "rotate-180" : ""}`} />
                 </button>
               )}
             </div>
           </form>
         </div>
 
-        <div className="rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 p-5 dark:border-gray-800">
+        {resource === "action" && <ActionGroupNavigation
+          onOptions={setKnownActionGroups}
+          createRequest={groupCreateRequest}
+          onCreated={group => {
+            if (!editorOpen) return;
+            setForm(current => ({ ...current, group }));
+            setEditorOptions(current => ({ ...current, group: [{ label: group, value: group }] }));
+          }}
+          onSaved={() => {
+            setSummaryRevision(value => value + 1);
+            void load();
+          }}
+          revision={summaryRevision}
+          selected={selectedActionGroups}
+          onChange={groups => {
+            const next = { ...draftFilters };
+            delete next.group_exact;
+            if (groups.length) next.groups_exact = JSON.stringify(groups);
+            else delete next.groups_exact;
+            setDraftFilters(next);
+            applySearch(next);
+          }}
+        />}
+        <div className="min-w-0 rounded-xl border border-gray-200 bg-white p-4.5 dark:border-gray-800 dark:bg-gray-900">
+          {resource !== "user" && (
+            <div className="mb-4 flex justify-end" data-testid="management-result-caption">
+              <div className="inline-flex rounded-md bg-gray-100 p-0.5 dark:bg-white/5" data-testid="management-view-switch">
+                {(
+                  [resource === "action" ? "matrix" : "cards", "table"] as const
+                ).map((mode) => {
+                  const ViewIcon = mode === "cards" ? LayoutGridIcon : mode === "matrix" ? TablePropertiesIcon : OutlineListIcon;
+                  return (
+                    <label className="relative block cursor-pointer" key={mode}>
+                      <input
+                        checked={view === mode}
+                        className="peer sr-only"
+                        name="management-view"
+                        onChange={() => setView(mode)}
+                        type="radio"
+                        value={mode}
+                      />
+                      <span
+                        className="flex h-7 items-center gap-1.5 rounded px-3 text-sm text-gray-600 peer-checked:bg-white peer-checked:text-brand-600 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500 dark:text-gray-300 dark:peer-checked:bg-gray-800 dark:peer-checked:text-brand-300"
+                        data-testid={`management-view-${mode}`}
+                      >
+                        <ViewIcon aria-hidden="true" className="size-4" />
+                        {text(`system-insights.${mode}`)}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              {(
-                [resource === "action" ? "matrix" : "cards", "table"] as const
-              ).map((mode) => (
-                <AButton
-                  key={mode}
-                  active={view === mode}
-                  onClick={() => setView(mode)}
-                >
-                  {text(`system-insights.${mode}`)}
-                </AButton>
-              ))}
               {canControl("create") && (
-                <button
-                  className={`${buttonClass} bg-brand-500 text-white hover:bg-brand-600`}
+                <button data-testid="management-create"
+                  className={`${listButtonClass} gap-1.5 bg-brand-500 text-white hover:bg-brand-600`}
                   onClick={() => openEditor()}
                   type="button"
                 >
+                  <PlusLineIcon aria-hidden="true" className="size-4" />
                   {t("common.create")}
                 </button>
               )}
-              {canControl("delete-selected") && checkedSelected.length > 0 && (
+              {(view === "cards" || selectionVisible) && canControl("delete-selected") && checkedSelected.length > 0 && (
                 <button
-                  className={`${buttonClass} bg-error-500 text-white`}
+                  className={`${listButtonClass} border border-error-500 text-error-600 hover:bg-error-50 dark:hover:bg-error-500/10`}
+                  disabled={loading}
                   onClick={() => void remove(checkedSelected, "delete-selected")}
                   type="button"
                 >
@@ -898,6 +1097,8 @@ export default function SystemManagement() {
               )}
             </div>
             <ResultToolbar
+              loading={loading}
+              cardView={view === "cards"}
               canRefresh={canControl("refresh")}
               refresh={() => {
                 if (!canControl("refresh")) return;
@@ -908,64 +1109,87 @@ export default function SystemManagement() {
               setDensity={setTableDensity}
               fullscreen={isFullscreen}
               toggleFullscreen={() => setIsFullscreen((v) => !v)}
-              columns={config.columns}
-              visible={visibleColumnKeys}
-              setVisible={setVisibleColumnKeys}
+              columns={displayColumns}
+              selectionColumn={{visible:selectionVisible,toggle:()=>{setSelectionVisible(value=>!value);setSelected([]);}}}
+              visible={tableColumns.map(column => column.key)}
+              setVisible={next => setVisibleColumnKeys(current => {
+                const displayKeys = new Set(displayColumns.map(column => column.key));
+                const previous = current.filter(key => displayKeys.has(key));
+                return [...current.filter(key => !displayKeys.has(key)), ...(typeof next === "function" ? next(previous) : next)];
+              })}
               settings={tableSettings}
               setSettings={setTableSettings}
             />
           </div>
-          {error && (
-            <p className="m-5 rounded-lg bg-error-50 p-3 text-sm text-error-600 dark:bg-error-500/10 dark:text-error-400">
+          {error && !editorOpen && (
+            <p role="alert" className="m-5 rounded-lg bg-error-50 p-3 text-sm text-error-600 dark:bg-error-500/10 dark:text-error-400">
               {error}
             </p>
           )}
           {notice && (
-            <p
-              className="m-5 rounded-lg bg-success-50 p-3 text-sm text-success-700 dark:bg-success-500/10 dark:text-success-300"
+            <div
+              className="pointer-events-none fixed inset-x-0 top-4 z-99999 flex justify-center px-4"
               role="status"
             >
-              {notice}
-            </p>
+              <p className="inline-flex items-center gap-2 rounded-lg bg-success-50 px-4 py-2 text-sm text-success-700 shadow-theme-md dark:bg-gray-800 dark:text-success-300">
+                <CheckCircleIcon aria-hidden="true" className="size-4" />
+                {notice}
+              </p>
+            </div>
           )}
           {!canRead ? (
             <p className="p-8 text-center text-gray-500">
               {t("errors.noPermission")}
             </p>
           ) : view === "cards" ? (
-            <ResourceCards
-              resource={resource}
-              records={records as unknown as AdminRecord[]}
-              loading={loading}
-              selected={checkedSelected}
-              canSelectRecord={canSelectRecord}
-              canEditRecord={record => manageableDefinition(record)}
-              canDeleteRecord={record => canRemoveRecord(record)}
-              onSelect={(id) => {
-                if (!records.some(record => record.id === id && canSelectRecord(record as unknown as AdminRecord))) return;
-                setSelected((old) =>
-                  old.includes(id)
-                    ? old.filter((value) => value !== id)
-                    : [...old, id],
-                );
-              }}
-              onDetail={canControl("view-detail") ? openDetail : undefined}
-              onEdit={
-                canControl("edit")
-                  ? (record) => openEditor(record as unknown as SystemRecord)
-                  : undefined
-              }
-              onDelete={canControl("delete") ? (id) => void remove([id]) : undefined}
-              renderValue={(key, _value, record) =>
-                renderValue(
-                  record as unknown as SystemRecord,
-                  key,
-                  config.columns.find((column) => column.key === key)?.kind,
-                )
-              }
-            />
+            <>
+              <div className="mb-3.5 mt-1 flex items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
+                <Checkbox
+                  ariaLabel={text("system-insights.selectAllPage")}
+                  checked={allSelected}
+                  indeterminate={checkedSelected.length > 0 && !allSelected}
+                  disabled={loading || !selectableRecords.length}
+                  onChange={(checked) => {
+                    if (!currentControl("delete-selected")) return;
+                    setSelected(checked ? selectableRecords.map(record => record.id) : []);
+                  }}
+                />
+                {checkedSelected.length > 0 && text("system-insights.selected", { count: checkedSelected.length })}
+              </div>
+              <ResourceCards
+                resource={resource}
+                records={records as unknown as AdminRecord[]}
+                loading={loading}
+                selected={checkedSelected}
+                canSelectRecord={canSelectRecord}
+                canEditRecord={record => manageableDefinition(record)}
+                canDeleteRecord={record => canRemoveRecord(record)}
+                onSelect={(id) => {
+                  if (!records.some(record => record.id === id && canSelectRecord(record as unknown as AdminRecord))) return;
+                  setSelected((old) =>
+                    old.includes(id)
+                      ? old.filter((value) => value !== id)
+                      : [...old, id],
+                  );
+                }}
+                onDetail={canControl("view-detail") ? openDetail : undefined}
+                onEdit={
+                  canControl("edit")
+                    ? (record) => openEditor(record as unknown as SystemRecord)
+                    : undefined
+                }
+                onDelete={canControl("delete") ? (id) => void remove([id]) : undefined}
+                renderValue={(key, _value, record) =>
+                  renderValue(
+                    record as unknown as SystemRecord,
+                    key,
+                    config.columns.find((column) => column.key === key)?.kind,
+                  )
+                }
+              />
+            </>
           ) : (
-            <div className="relative overflow-x-auto">
+            <div className={`relative overflow-x-auto ${tableSettings.bordered ? "rounded-t-md border border-gray-200 dark:border-gray-800" : ""}`}>
               <table
                 data-testid="management-table"
                 className="w-full text-start text-sm"
@@ -973,19 +1197,21 @@ export default function SystemManagement() {
                 <thead
                   className={tableSettings.sticky ? "sticky top-0 z-20" : ""}
                 >
-                  <tr className="border-b border-gray-200 bg-gray-50 text-xs text-gray-500 uppercase dark:border-gray-800 dark:bg-gray-900">
-                    <th
+                  <tr className="border-b border-gray-200 bg-gray-50 text-gray-700 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300">
+                    {selectionVisible && <th
                       className={`${cellPadding} ${tableSettings.bordered ? "border-e border-gray-200 dark:border-gray-800" : ""}`}
                     >
                       <Checkbox
                         checked={allSelected}
+                        ariaLabel={text("system-insights.selectAllPage")}
+                        indeterminate={checkedSelected.length > 0 && !allSelected}
                         disabled={!selectableRecords.length}
                         onChange={(checked) => {
                           if (!currentControl("delete-selected")) return;
                           setSelected(checked ? selectableRecords.map(record => record.id) : []);
                         }}
                       />
-                    </th>
+                    </th>}
                     {tableColumns.map((column) => (
                       <th
                         className={`${cellPadding} text-start whitespace-nowrap ${tableSettings.bordered ? "border-e border-gray-200 dark:border-gray-800" : ""}`}
@@ -995,7 +1221,7 @@ export default function SystemManagement() {
                       </th>
                     ))}
                     {canRead && (
-                      <th className="sticky end-0 z-10 border-s border-gray-200 bg-gray-50 px-4 py-3 text-start shadow-theme-sm dark:border-gray-800 dark:bg-gray-900">
+                      <th className={`sticky end-0 z-10 border-s border-gray-200 bg-gray-50 text-start shadow-theme-sm dark:border-gray-800 dark:bg-gray-900 ${cellPadding}`}>
                         {t("common.actions")}
                       </th>
                     )}
@@ -1003,11 +1229,11 @@ export default function SystemManagement() {
                 </thead>
                 <tbody>
                   {records.map((record, rowIndex) => (
-                    <tr
+                    <tr data-row-key={record.id}
                       className={`group border-b border-gray-100 text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-white/3 ${tableSettings.striped && rowIndex % 2 === 1 ? "bg-gray-50/70 dark:bg-white/2" : ""}`}
                       key={record.id}
                     >
-                      <td
+                      {selectionVisible && <td
                         className={`${cellPadding} ${tableSettings.bordered ? "border-e border-gray-100 dark:border-gray-800" : ""}`}
                       >
                         <Checkbox
@@ -1022,20 +1248,30 @@ export default function SystemManagement() {
                             );
                           }}
                         />
-                      </td>
+                      </td>}
                       {tableColumns.map((column) => (
                         <td
                           className={`max-w-96 align-top ${cellPadding} ${tableSettings.bordered ? "border-e border-gray-100 dark:border-gray-800" : ""}`}
                           key={column.key}
                         >
-                          {renderValue(record, column.key, column.kind)}
+                          {resource === "user" && column.key === "username" ? (
+                            <div className="flex min-w-36 items-center gap-2">
+                              <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-brand-50 text-sm font-medium text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">
+                                {(record as UserRecord).username.slice(0, 1).toUpperCase()}
+                              </span>
+                              <div className="min-w-0">
+                                <strong className="block font-medium wrap-anywhere">{(record as UserRecord).username}</strong>
+                                <span className="text-xs text-gray-500 dark:text-gray-400">{(record as UserRecord).code}</span>
+                              </div>
+                            </div>
+                          ) : renderValue(record, column.key, column.kind)}
                         </td>
                       ))}
                       {canRead && (
                         <td
                           className={`sticky end-0 z-10 min-w-52 border-s border-gray-100 bg-white align-top shadow-theme-sm group-hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900 dark:group-hover:bg-gray-900 ${cellPadding}`}
                         >
-                          <div className="flex flex-wrap gap-2">
+                          <div className="flex w-max items-center gap-3 whitespace-nowrap">
                             {canControl("view-detail") && <button
                               type="button"
                               className="text-brand-500"
@@ -1046,24 +1282,13 @@ export default function SystemManagement() {
                             {canControl("approve") &&
                               resource === "user" &&
                               (record as UserRecord).status === 0 && (
-                                <>
-                                  <button
-                                    className="text-brand-500"
-                                    onClick={() =>
-                                      void approve(record as UserRecord, true)
-                                    }
-                                  >
-                                    {t("users.approve")}
-                                  </button>
-                                  <button
-                                    className="text-warning-600"
-                                    onClick={() =>
-                                      void approve(record as UserRecord, false)
-                                    }
-                                  >
-                                    {t("users.reject")}
-                                  </button>
-                                </>
+                                <button
+                                  className="text-brand-500"
+                                  onClick={() => openReview(record as UserRecord)}
+                                  type="button"
+                                >
+                                  {t("users.approve")}
+                                </button>
                               )}
                             {canControl("edit") && manageableDefinition(record as unknown as AdminRecord) && (
                               <button
@@ -1090,13 +1315,13 @@ export default function SystemManagement() {
                               (record as UserRecord).status === 2 && (
                                 <button
                                   className="text-success-600"
-                                  onClick={() =>
-                                    void unlock(record as UserRecord)
-                                  }
+                                  onClick={(event) => setUnlockTarget({ user: record as UserRecord, anchor: event.currentTarget })}
                                 >
                                   {t("users.unlock")}
                                 </button>
                               )}
+                            {resource==="user" && canControl("reset-password") && <button className="text-brand-500" onClick={()=>openReset(record as UserRecord,"password")}>{t("security.adminResetPassword")}</button>}
+                            {resource==="user" && auth.options?.totp_enabled && canControl("reset-totp") && <button className="text-warning-600" onClick={()=>openReset(record as UserRecord,"totp")}>{t("security.resetTotp")}</button>}
                             {canControl("unlock-password") &&
                               resource === "user" &&
                               Number(
@@ -1115,7 +1340,7 @@ export default function SystemManagement() {
                             {canRemoveRecord(record as unknown as AdminRecord) && (
                               <button
                                 className="text-error-500"
-                                onClick={() => void remove([record.id])}
+                                onClick={(event) => remove([record.id], "delete", event.currentTarget)}
                               >
                                 {t("common.delete")}
                               </button>
@@ -1139,29 +1364,16 @@ export default function SystemManagement() {
               )}
             </div>
           )}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 p-5 dark:border-gray-800">
-            <div className="flex items-center gap-3 text-sm text-gray-500">
-              <span>{t("table.total", { count: total })}</span>
-              <SimpleSelect
-                ariaLabel={t("table.pageSize")}
-                className="w-24"
-                onChange={(nextValue) => {
-                  setPageSize(Number(nextValue));
-                  setPage(1);
-                }}
-                options={[10, 20, 50].map((size) => ({
-                  label: `${size} / ${t("table.page")}`,
-                  value: size,
-                }))}
-                value={pageSize}
-              />
-            </div>
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+            <span className="text-sm text-gray-500 dark:text-gray-400">{t("table.total", { count: total })}</span>
             <div className="flex items-center gap-1">
               <button
                 aria-label={t("common.previous")}
-                className="flex size-9 items-center justify-center rounded-lg border border-gray-300 text-sm disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700"
+                className="flex size-8 items-center justify-center rounded-md text-sm hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-gray-800"
                 disabled={page <= 1}
                 onClick={() => setPage((value) => value - 1)}
+                title={t("table.previousPage")}
+                type="button"
               >
                 <ChevronLeftIcon className="size-4 rtl:rotate-180" />
               </button>
@@ -1180,8 +1392,9 @@ export default function SystemManagement() {
                     )}
                     <button
                       aria-current={item === page ? "page" : undefined}
-                      className={`flex size-9 items-center justify-center rounded-lg text-sm font-medium ${item === page ? "bg-brand-500 text-white" : "border border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-white/5"}`}
+                      className={`flex size-8 items-center justify-center rounded-md text-sm ${item === page ? "border border-brand-500 font-medium text-brand-600 dark:text-brand-300" : "hover:bg-gray-50 dark:hover:bg-white/5"}`}
                       onClick={() => setPage(item)}
+                      type="button"
                     >
                       {item}
                     </button>
@@ -1189,18 +1402,40 @@ export default function SystemManagement() {
                 ))}
               <button
                 aria-label={t("common.next")}
-                className="flex size-9 items-center justify-center rounded-lg border border-gray-300 text-sm disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700"
+                className="flex size-8 items-center justify-center rounded-md text-sm hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-gray-800"
                 disabled={page >= pages}
                 onClick={() => setPage((value) => value + 1)}
+                title={t("table.nextPage")}
+                type="button"
               >
                 <ChevronLeftIcon className="size-4 rotate-180 rtl:rotate-0" />
               </button>
             </div>
+            <SimpleSelect
+              ariaLabel={t("table.pageSize")}
+              className="w-28"
+              compact
+              onChange={(nextValue) => {
+                setPageSize(Number(nextValue));
+                setPage(1);
+              }}
+              options={[10, 20, 50, 100].map((size) => ({
+                label: `${size} / ${t("table.page")}`,
+                value: size,
+              }))}
+              value={pageSize}
+            />
           </div>
         </div>
       </div>
 
       <RecordDetail
+        entity={entity}
+        canEditRecord={manageableDefinition}
+        actions={resource==="user" ? record=><>
+          {canControl("reset-password") && <AButton onClick={()=>openReset(record as unknown as UserRecord,"password")}>{t("security.adminResetPassword")}</AButton>}
+          {auth.options?.totp_enabled && canControl("reset-totp") && <AButton onClick={()=>openReset(record as unknown as UserRecord,"totp")}>{t("security.resetTotp")}</AButton>}
+        </> : undefined}
         resource={resource}
         record={canControl("view-detail") ? detailRecord : undefined}
         canViewMembers={canControl("view-members")}
@@ -1218,41 +1453,193 @@ export default function SystemManagement() {
           )
         }
       />
+      <Modal
+        ariaLabel={t("managementValidation.reviewTitle")}
+        className="mx-4 max-w-lg p-6 pe-18"
+        closeLabel={t("common.close")}
+        isOpen={!!reviewTarget}
+        onClose={() => { if (!submitting) setReviewTarget(null); }}
+        showCloseButton={!submitting}
+      >
+        <form className="grid gap-4 text-gray-800 dark:text-white/90" onSubmit={submitReview}>
+          <h2 className="text-lg font-semibold">{t("managementValidation.reviewTitle")}</h2>
+          <strong>{reviewTarget?.username}</strong>
+          <label>{t("managementValidation.decision")}
+            <select className={inputClass} value={decision} onChange={event=>{setDecision(event.target.value as typeof decision);setReviewError("");}}>
+              <option value="approve">{t("users.approve")}</option><option value="reject">{t("users.reject")}</option>
+            </select>
+          </label>
+          {decision==="reject" && <label>{t("users.rejectionReason")}<textarea className={inputClass} value={reason} onChange={event=>setReason(event.target.value)} /></label>}
+          {reviewError && <p role="alert">{reviewError}</p>}
+          <div className="flex justify-end gap-3">
+            <button className={buttonClass+" border border-gray-300 dark:border-gray-700"} disabled={submitting} onClick={() => setReviewTarget(null)} type="button">{t("common.cancel")}</button>
+            <button className={buttonClass+" bg-brand-500 text-white"} disabled={submitting} type="submit">{t("security.confirmAction")}</button>
+          </div>
+        </form>
+      </Modal>
+      {resource === "user" && unlockTarget && (
+        <RecordOperationConfirm
+          anchor={unlockTarget.anchor}
+          title={text("system.confirm.unlock", { name: unlockTarget.user.username })}
+          busy={submitting}
+          onClose={() => setUnlockTarget(undefined)}
+          onConfirm={async () => {
+            if (submitting) return;
+            setSubmitting(true);
+            try {
+              await unlock(unlockTarget.user);
+            } catch (error) {
+              setError(error instanceof Error ? error.message : t("errors.network"));
+              setUnlockTarget(undefined);
+            } finally {
+              setSubmitting(false);
+            }
+          }}
+        />
+      )}
+      {deleteTarget?.resource === resource && (
+        deleteTarget.anchor ? (
+          <RecordOperationConfirm
+            anchor={deleteTarget.anchor}
+            title={deleteTarget.label}
+            busy={deleting}
+            onClose={() => setDeleteTarget(undefined)}
+            onConfirm={() => void confirmDelete()}
+          />
+        ) : (
+          <AdminConfirm
+            open
+            title={deleteTarget.label}
+            description={deleteTarget.control === "delete-selected" ? text("system.confirm.deleteDescription", { count: deleteTarget.ids.length }) : undefined}
+            busy={deleting}
+            onClose={() => setDeleteTarget(undefined)}
+            onConfirm={() => void confirmDelete()}
+          />
+        )
+      )}
+      <Modal
+        ariaLabel={t(resetTarget?.kind === "totp" ? "security.resetTotp" : "security.adminResetPassword")}
+        className="mx-4 max-w-lg p-6"
+        closeLabel={t("common.close")}
+        isOpen={!!resetTarget}
+        onClose={() => { if (!submitting) closeReset(); }}
+        showCloseButton={!submitting && resetTarget?.kind === "password"}
+      >
+        {resetTarget && <form className="grid gap-4 text-gray-800 dark:text-white/90" onSubmit={async e=>{
+          e.preventDefault();
+          if(submitting || !currentControl(resetTarget.kind==="password"?"reset-password":"reset-totp"))return;
+          if (resetTarget.kind==="password" && resetValue!==resetConfirmation) {
+            setResetError(t("validation.passwordMismatch"));return;
+          }
+          setSubmitting(true);setResetError("");
+          try{
+            const id = resetTarget.user.id;
+            if(resetTarget.kind==="totp")await jsonRequest("/totp/reset/"+id,"POST",{});
+            else await jsonRequest(`/user/${id}/reset-password`,"POST",undefined,{prepareBody:()=>userPasswordCredential(resetValue)});
+            closeReset();
+            if(id===auth.user?.id)await auth.logout();else await load();
+          }catch(err){setResetError(err instanceof Error?err.message:t("errors.network"));}finally{setSubmitting(false);}
+        }}>
+          <h2 className="pe-12 text-lg font-semibold">
+            {t(resetTarget.kind === "totp" ? "security.resetTotp" : "security.adminResetPassword")}
+            {resetTarget.kind === "totp" && ` · ${resetTarget.user.username}`}
+          </h2>
+          {resetTarget.kind === "password" ? <>
+          <div className="flex items-center gap-3 rounded-md border border-gray-200 p-3 dark:border-gray-700">
+            <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-brand-50 text-sm font-medium text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">
+              {resetTarget.user.username.slice(0, 1).toUpperCase()}
+            </span>
+            <div className="min-w-0 flex-1">
+              <strong className="block wrap-anywhere">{resetTarget.user.username}</strong>
+              <span className="text-xs text-gray-500 dark:text-gray-400">{resetTarget.user.code}</span>
+            </div>
+            {renderValue(resetTarget.user, "status", "status")}
+          </div>
+          <div className="grid items-center gap-2 text-sm sm:grid-cols-[7rem_minmax(0,1fr)]">
+            <label htmlFor="admin-reset-password">{t("auth.newPassword")}</label>
+            <AuthPasswordInput
+              autoComplete="new-password"
+              disabled={submitting}
+              id="admin-reset-password"
+              onChange={(event) => setResetValue(event.target.value)}
+              required
+              toggleVisibility={() => setResetVisible(!resetVisible)}
+              value={resetValue}
+              visible={resetVisible}
+            />
+          </div>
+          <div className="grid items-center gap-2 text-sm sm:grid-cols-[7rem_minmax(0,1fr)]">
+            <label htmlFor="admin-confirm-password">{t("security.confirmNewPassword")}</label>
+            <AuthPasswordInput
+              autoComplete="new-password"
+              disabled={submitting}
+              id="admin-confirm-password"
+              onChange={(event) => {
+                setResetConfirmation(event.target.value);
+                setResetError("");
+              }}
+              required
+              toggleVisibility={() => setResetConfirmationVisible(!resetConfirmationVisible)}
+              value={resetConfirmation}
+              visible={resetConfirmationVisible}
+            />
+          </div>
+          <p className="flex items-start gap-2 rounded-md border border-brand-200 bg-brand-50 p-3 text-sm text-gray-700 dark:border-brand-500/25 dark:bg-brand-500/10 dark:text-gray-300">
+            <InfoIcon aria-hidden="true" className="size-4 shrink-0 text-brand-500" />
+            {text("system.user.resetConsequence")}
+          </p>
+          </> : <p className="text-sm">{t("security.resetTotpConsequence")}</p>}
+          {resetError && <p role="alert" className="text-error-500">{resetError}</p>}
+          <div className="flex justify-end gap-3">
+            <button className={buttonClass+" border border-gray-300 dark:border-gray-700"} disabled={submitting} type="button" onClick={closeReset}>{t("common.cancel")}</button>
+            <button className={buttonClass+" bg-brand-500 text-white"} disabled={submitting} type="submit">{t(resetTarget.kind==="password"?"security.confirmReset":"security.confirmAction")}</button>
+          </div>
+        </form>}
+      </Modal>
       <AdminDrawer
+        allowFullscreen
         open={editorOpen}
         title={t(editing ? "common.editEntity" : "common.createEntity", {
-          entity: t(config.entity),
+          entity,
         })}
-        onClose={closeEditor}
+        recordHeading={{ entity, id: editing?.id, compact: resource === "dictionary" }}
+        onClose={()=>closeEditor()}
         footer={
-          <div className="flex justify-end gap-3">
+          <>
             <button
               className={`${buttonClass} border border-gray-300 dark:border-gray-700`}
-              onClick={closeEditor}
+              data-testid="management-cancel-edit"
+              disabled={submitting}
+              onClick={()=>closeEditor(!!editing)}
               type="button"
             >
-              {t("common.cancel")}
+              {text(editing ? "system-editor.cancelEdit" : "system-editor.cancel")}
             </button>
+            {editorDirty && <span className="text-sm text-gray-500 dark:text-gray-400">{text("system-editor.unsaved")}</span>}
             <button
-              className={`${buttonClass} bg-brand-500 text-white`}
+              className={`${buttonClass} gap-1.5 bg-brand-500 text-white`}
+              aria-busy={submitting}
               disabled={submitting}
               type="submit"
+              data-testid="management-save"
               form="management-editor-form"
             >
-              {submitting ? t("common.loading") : t("common.save")}
+              {editing
+                ? <CheckLineIcon aria-hidden="true" className="size-4" />
+                : <PlusLineIcon aria-hidden="true" className="size-4" />}
+              {editing ? text("system-editor.save") : t("common.createEntity", { entity })}
             </button>
-          </div>
+          </>
         }
       >
         <form
+          data-testid="management-editor"
           id="management-editor-form"
           className="space-y-5"
           noValidate
           onSubmit={submitEditor}
         >
-          {resource === "action" && <div className="grid gap-3 md:grid-cols-2">{actionLocales.map(locale => <Field key={locale.tag} title={locale.name} value={(form.names as Record<string,string> | undefined)?.[locale.tag] ?? ""} onChange={value => setForm(current => ({...current,names:{...(current.names as Record<string,string> ?? {}),[locale.tag]:value}}))} />)}</div>}
-          {resource === "action" && <PermissionEditor key={`action-${editing?.id ?? "new"}`} definition config={form.config as never} bindings={form.action_bindings as ActionResourceBinding[] | undefined} onValidity={setPermissionValid} onChange={value => setForm(current => ({ ...current, action_bindings: value, ...(!editing && !current.word && value[0] ? {word: `${value[0].resource_key.split(":")[0]}:${value[0].operation}:${value[0].resource_key.split(":").slice(1).join(":")}`} : {}) }))} />}
-          {config.fields.filter(field => (resource !== "action" || !["name", "resource", "menu", "button"].includes(field.key)) && (!editing || auth.user?.permission.permission_scope === "*" || !isExistingCredentialField(resource, field.key)) && (!isAssignmentField(resource, field.key) || auth.user?.permission.permission_scope === "*" || !!auth.user?.permission.permission_scopes?.includes(`${resource}:${editing ? "update" : "create"}`))).map((field) => {
+          {config.fields.filter(field => (resource !== "action" || !["name", "resource", "menu", "button"].includes(field.key)) && (!editing || !(resource==="user" && field.key==="password")) && (!isAssignmentField(resource, field.key) || canControl(editing ? "edit" : "create"))).map((field) => {
             const fieldId = `${resource}-${field.key}`;
             const searchable = [
               "action-group",
@@ -1269,7 +1656,7 @@ export default function SystemManagement() {
                   {t(field.label)}
                   {(field.required ||
                     (!editing && field.key === "password")) && (
-                    <span className="text-error-500"> *</span>
+                    <span aria-hidden="true" className="text-error-500"> *</span>
                   )}
                 </label>
                 {field.key === "user_ids" &&
@@ -1277,6 +1664,9 @@ export default function SystemManagement() {
                 resource === "user-group" ? (
                   <GroupMemberEditor
                     record={editing as unknown as AdminRecord}
+                    canAdd={canControl("add-members")}
+                    canRemove={canControl("remove-members")}
+                    canView={canControl("view-members")}
                     added={memberAdded}
                     removed={memberRemoved}
                     onChange={(added, removed) => {
@@ -1284,8 +1674,10 @@ export default function SystemManagement() {
                       setMemberRemoved(removed);
                     }}
                   />
+                ) : field.type === "action-select" && !auth.canMenu("/system/action") ? (
+                  <p className="text-sm text-gray-500">{t("managementValidation.readRequired")}</p>
                 ) : field.type === "action-select" ? (
-                  <PermissionEditor key={`${resource}-${editing?.id ?? "new"}`} codes={(form.action_codes as string[]) ?? []} bindings={form.action_bindings as ActionResourceBinding[] | undefined} disabled={!(auth.user?.permission.permission_scope === "*" || auth.user?.permission.permission_scopes?.includes(`${resource}:${editing ? "update" : "create"}`))} onValidity={setPermissionValid} onChange={value => setForm(current => ({ ...current, action_bindings: value }))} />
+                  <PermissionEditor key={`${resource}-${editing?.id ?? "new"}`} codes={(form.action_codes as string[]) ?? []} bindings={form.action_bindings as ActionResourceBinding[] | undefined} disabled={!(canControl(editing ? "edit" : "create"))} onValidity={setPermissionValid} onChange={value => setForm(current => ({ ...current, action_bindings: value }))} />
                 ) : field.type === "user-select" ? (
                   <AssociationEditor
                     resource={
@@ -1316,7 +1708,7 @@ export default function SystemManagement() {
                     value={String(form[field.key] ?? "")}
                   />
                 ) : field.type === "boolean" ? (
-                  <Switch
+                  <Switch id={fieldId} ariaLabel={t(field.label)}
                     checked={Boolean(form[field.key])}
                     label={form[field.key] ? t("common.yes") : t("common.no")}
                     onChange={(checked) => updateForm(field, checked)}
@@ -1336,18 +1728,29 @@ export default function SystemManagement() {
                     value={Number(form[field.key] ?? 0)}
                   />
                 ) : searchable ? (
-                  <SearchableSelect
-                    id={fieldId}
-                    initialOptions={editorOptions[field.key]}
-                    multiple={false}
-                    name={field.key}
-                    onChange={(value) => updateForm(field, value)}
-                    onSearch={(query) => searchEditorOptions(field, query)}
-                    value={form[field.key]}
-                  />
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <SearchableSelect
+                        id={fieldId}
+                        initialOptions={editorOptions[field.key]}
+                        multiple={false}
+                        name={field.key}
+                        onChange={(value) => updateForm(field, value)}
+                        onSearch={(query) => searchEditorOptions(field, query)}
+                        value={form[field.key]}
+                      />
+                    </div>
+                    {field.type === "action-group" && auth.canButton("system.action.create-group") && (
+                      <AButton ariaLabel={t("developer.addGroup")} onClick={() => setGroupCreateRequest(value => value + 1)}>
+                        <PlusLineIcon aria-hidden="true" className="size-4" />
+                        {t("common.create")}
+                      </AButton>
+                    )}
+                  </div>
                 ) : (
                   <input
                     aria-invalid={Boolean(formErrors[field.key])}
+                    disabled={resource==="action"&&!permissionValid}
                     autoComplete={
                       field.type === "password" ? "new-password" : undefined
                     }
@@ -1367,8 +1770,51 @@ export default function SystemManagement() {
               </div>
             );
           })}
+          {resource === "action" && (
+            <>
+              {!editing && existingDefinition && "word" in existingDefinition && existingDefinition.word === form.word && (
+                <div role="alert">
+                  {t("managementValidation.duplicateAction")}{" "}
+                  {canControl("edit") && (
+                    <AButton onClick={() => void openEditor(existingDefinition)}>
+                      {t("managementValidation.editExisting")}
+                    </AButton>
+                  )}
+                </div>
+              )}
+              <section className="space-y-3">
+                <h3 className="text-sm font-semibold">{t("catalogUI.localizedNames")}</h3>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {actionLocales.map(locale => (
+                    <Field
+                      key={locale.tag}
+                      title={locale.name}
+                      value={(form.names as Record<string, string> | undefined)?.[locale.tag] ?? ""}
+                      onChange={value => setForm(current => ({
+                        ...current,
+                        names: { ...current.names as Record<string, string> | undefined, [locale.tag]: value },
+                      }))}
+                    />
+                  ))}
+                </div>
+              </section>
+              <PermissionEditor
+                key={`action-${editing?.id ?? "new"}`}
+                definition
+                config={form.config as never}
+                bindings={form.action_bindings as ActionResourceBinding[] | undefined}
+                onValidity={setPermissionValid}
+                onChange={value => setForm(current => {
+                  const first = value[0];
+                  if (editing || current.word || !first) return { ...current, action_bindings: value };
+                  const [scope, ...resourcePath] = first.resource_key.split(":");
+                  return { ...current, action_bindings: value, word: [scope, first.operation, ...resourcePath].join(":") };
+                })}
+              />
+            </>
+          )}
           {error && (
-            <p className="rounded-lg bg-error-50 p-3 text-sm text-error-600">
+            <p role="alert" className="rounded-lg bg-error-50 p-3 text-sm text-error-600">
               {error}
             </p>
           )}
@@ -1389,7 +1835,7 @@ export default function SystemManagement() {
           <AButton
             onClick={() => {
               setDiscardOpen(false);
-              setEditorOpen(false);
+              finishEditing(discardToDetail);
             }}
           >
             {text("system-editor.discard")}
@@ -1427,7 +1873,7 @@ export default function SystemManagement() {
           </div>
           {lockMode === "until" && (
             <div>
-              <label className="mb-2 block text-sm font-medium">
+              <label htmlFor="lock-expiration" className="mb-2 block text-sm font-medium">
                 {t("users.lockedUntil")}
               </label>
               <input
@@ -1437,7 +1883,7 @@ export default function SystemManagement() {
                   setLockUntil(event.target.value);
                   setLockError("");
                 }}
-                type="datetime-local"
+                id="lock-expiration" type="datetime-local" step={1}
                 value={lockUntil}
               />
               {lockError && (

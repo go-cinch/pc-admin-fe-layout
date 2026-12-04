@@ -35,12 +35,14 @@ function readPalette() {
 }
 
 export default function AuditTrend({
+  kind = "login",
   summary,
   result,
   timezone,
   text,
   onScope,
 }: {
+  kind?: "login" | "operation";
   summary?: AuditSummary;
   result: string;
   timezone: string;
@@ -74,7 +76,8 @@ export default function AuditTrend({
   const points = summary?.trend ?? [];
   const options: ApexOptions = {
     chart: {
-      type: "area",
+      type: kind === "operation" ? "bar" : "area",
+      stacked: kind === "operation",
       background: "transparent",
       foreColor: palette.text,
       fontFamily: palette.font,
@@ -88,7 +91,13 @@ export default function AuditTrend({
         ) => {
           const point = points[config?.dataPointIndex ?? -1];
           if (point)
-            onScope(point.at, point.at + (summary?.bucket_ms ?? 3600000));
+            onScope(
+              Math.max(summary?.from ?? point.at, point.at),
+              Math.min(
+                summary?.to ?? Infinity,
+                point.at + (summary?.bucket_ms ?? 3600000),
+              ),
+            );
         },
         zoomed: (
           _context,
@@ -113,7 +122,13 @@ export default function AuditTrend({
       },
     },
     yaxis: { min: 0, decimalsInFloat: 0 },
-    tooltip: { x: { formatter: (value) => adminDate(value, timezone) } },
+    plotOptions: { bar: { columnWidth: "70%" } },
+    markers: { size: kind === "login" ? 3 : 0 },
+    tooltip: {
+      shared: false,
+      intersect: true,
+      x: { formatter: (value) => adminDate(value, timezone) },
+    },
     legend: { show: true },
   };
   const series = [
@@ -141,7 +156,12 @@ export default function AuditTrend({
           <div className="h-64 animate-pulse rounded bg-gray-100 dark:bg-gray-800" />
         }
       >
-        <Chart type="area" height={256} options={options} series={series} />
+        <Chart
+          type={kind === "operation" ? "bar" : "area"}
+          height={256}
+          options={options}
+          series={series}
+        />
       </Suspense>
     </div>
   );

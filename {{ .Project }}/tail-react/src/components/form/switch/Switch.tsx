@@ -2,6 +2,9 @@ import { useState } from "react";
 
 interface SwitchProps {
   label?: string;
+  labelPlacement?: "before" | "after";
+  ariaLabel?: string;
+  id?: string;
   checked?: boolean;
   defaultChecked?: boolean;
   disabled?: boolean;
@@ -10,7 +13,8 @@ interface SwitchProps {
 }
 
 const Switch: React.FC<SwitchProps> = ({
-  label,
+  label, ariaLabel, id,
+  labelPlacement = "after",
   checked,
   defaultChecked = false,
   disabled = false,
@@ -33,11 +37,13 @@ const Switch: React.FC<SwitchProps> = ({
 
   return (
     <label
-      className={`flex items-center gap-3 text-sm font-medium select-none ${disabled ? "text-gray-400" : "text-gray-700 dark:text-gray-400"}`}
+      className={`flex items-center gap-3 text-sm font-medium select-none ${labelPlacement === "before" ? "flex-row-reverse justify-between" : ""} ${disabled ? "text-gray-400" : "text-gray-700 dark:text-gray-400"}`}
     >
       <button
+        id={id}
+        aria-label={ariaLabel}
         aria-checked={isChecked}
-        className={`relative h-6 w-11 rounded-full transition ${background} disabled:cursor-not-allowed disabled:opacity-50`}
+        className={`relative h-6 w-11 shrink-0 rounded-full transition ${background} disabled:cursor-not-allowed disabled:opacity-50`}
         disabled={disabled}
         onClick={handleToggle}
         role="switch"

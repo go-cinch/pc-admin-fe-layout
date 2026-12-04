@@ -1,7 +1,8 @@
 <script setup lang="ts">
-  import { computed, ref, watch, onBeforeUnmount } from 'vue'
+  import { computed, nextTick, ref, shallowReactive, watch, onBeforeUnmount } from 'vue'
+  import type { ButtonInstance, InputInstance } from 'element-plus'
   import { $t } from '@/locales'
-  import { useUserStore } from '@/store/modules/user'
+  import { usePermissions } from '@/composables/use-permissions'
   import { msgApi } from '@/api/msg'
   import { associationOptions } from '@/utils/admin/service'
   import { recordName, type AdminRecord } from '@/utils/admin/model'
@@ -26,17 +27,16 @@
     loading = ref(false),
     error = ref(false),
     retry = ref(0)
-  const user = useUserStore(),
-    canBrowse = computed(
-      () =>
-        user.info.buttons?.some(
-          (code) =>
-            code === '*' ||
-            code ===
-              (props.kind === 'recipient' ? 'system.msg.send' : `system.${props.resource}.read`)
-        ) ?? false
-    )
-  const cache = new Map<string, AdminRecord>()
+  const addButton = ref<ButtonInstance>()
+  const searchInput = ref<InputInstance>()
+  const { hasButton, hasPage } = usePermissions()
+  const canBrowse = computed(() =>
+    props.kind === 'recipient'
+      ? hasButton('admin:btn:system:msg:send', '/system/msg')
+      : hasPage('/system/' + props.resource)
+  )
+
+  const cache = shallowReactive(new Map<string, AdminRecord>())
   watch(
     () => props.seed,
     (value) => {
@@ -49,25 +49,41 @@
       `pc.system-editor.associations.${props.kind === 'recipient' ? 'recipient' : props.resource === 'action' ? 'action' : 'user'}`
     )
   )
+  const searchLabel = computed(() =>
+    $t(
+      `pc.system-editor.${props.kind === 'recipient' ? 'searchRecipient' : props.resource === 'action' ? 'searchPermission' : 'searchMember'}`
+    )
+  )
   function key(record: AdminRecord) {
     return props.resource === 'action' ? String(record.code) : record.id
   }
-  function label(id: string | number) {
+  function itemName(id: string | number) {
     const record = cache.get(String(id))
-    return record
-      ? props.kind === 'recipient'
-        ? recordName(record)
-        : `${recordName(record)} · ${String(record.word ?? record.code ?? '')}`
-      : String(id)
+    return record ? recordName(record) : String(id)
+  }
+  function itemIdentifier(id: string | number) {
+    const record = cache.get(String(id))
+    return String(record?.word ?? record?.code ?? '#' + id)
   }
   let generation = 0,
     timer: ReturnType<typeof setTimeout>
   watch(
-    () => [open.value, query.value, page.value, props.resource, props.excludeGroup, retry.value],
+    () => [
+      open.value,
+      canBrowse.value,
+      query.value,
+      page.value,
+      props.resource,
+      props.excludeGroup,
+      retry.value
+    ],
     () => {
       const run = ++generation
       clearTimeout(timer)
-      if (!open.value || !canBrowse.value) return
+      if (!open.value || !canBrowse.value) {
+        loading.value = false
+        return
+      }
       loading.value = true
       error.value = false
       timer = setTimeout(async () => {
@@ -119,153 +135,317 @@
       ? chosen.value.filter((value) => value !== id)
       : [...chosen.value, id]
   }
+  async function openPicker() {
+    chosen.value = []
+    query.value = ''
+    page.value = 1
+    rows.value = []
+    total.value = 0
+    open.value = true
+    await nextTick()
+    searchInput.value?.focus()
+  }
+  async function closePicker() {
+    open.value = false
+    await nextTick()
+    addButton.value?.ref?.focus()
+  }
+  function addSelected() {
+    if (!chosen.value.length || loading.value || !canBrowse.value) return
+    emit('update:modelValue', [...new Set([...props.modelValue, ...chosen.value])])
+    void closePicker()
+  }
 </script>
+
 <template>
-  <div class="association-editor" data-testid="association-editor"
-    ><div v-for="id in modelValue" :key="id" class="association-row"
-      ><span>{{ label(id) }}</span
-      ><ElButton
-        text
-        :aria-label="$t('pc.system-editor.removeItem', { name: label(id) })"
+  <div
+    class="association-editor"
+    :data-testid="kind === 'recipient' ? 'association-recipient' : 'association-' + resource"
+  >
+    <article v-for="id in modelValue" :key="id" class="association-row" :aria-label="itemName(id)">
+      <ElAvatar v-if="resource === 'user'" :size="34">{{
+        [...itemName(id)][0]?.toUpperCase()
+      }}</ElAvatar>
+      <div class="association-identity">
+        <strong>{{ itemName(id) }}</strong>
+        <small v-if="kind !== 'recipient'">{{ itemIdentifier(id) }}</small>
+      </div>
+      <ElButton
+        class="remove-association"
+        size="small"
+        :aria-label="$t('pc.system-editor.removeItem', { name: itemName(id) })"
         @click="remove(id)"
-        >{{ $t('pc.system-members.remove') }}</ElButton
-      ></div
-    ><div
+      >
+        <ArtSvgIcon icon="lucide:minus" />
+      </ElButton>
+    </article>
+    <div
       v-for="id in removed.filter((id) => !modelValue.includes(id))"
       :key="id"
-      class="association-row"
-      ><span>{{ $t('pc.system-editor.removedItem', { name: label(id) }) }}</span
-      ><ElButton text @click="emit('update:modelValue', [...modelValue, id])">{{
-        $t('pc.system-editor.undo')
-      }}</ElButton></div
-    ><ElButton
-      class="w-full"
+      class="association-undo"
+      role="status"
+    >
+      <span>{{ $t('pc.system-editor.removedItem', { name: itemName(id) }) }}</span>
+      <ElButton
+        link
+        type="primary"
+        size="small"
+        @click="emit('update:modelValue', [...modelValue, id])"
+      >
+        {{ $t('pc.system-editor.undo') }}
+      </ElButton>
+    </div>
+    <ElButton
+      v-if="!open"
+      ref="addButton"
+      class="association-add"
       :disabled="!canBrowse"
-      @click="
-        () => {
-          chosen = []
-          query = ''
-          page = 1
-          open = true
-        }
-      "
-      >{{ $t('pc.system-editor.addItem', { entity }) }}</ElButton
-    ><ElDrawer
-      v-model="open"
-      :title="$t('pc.system-editor.chooseExisting', { entity })"
-      size="min(600px,100vw)"
-      append-to-body
-      destroy-on-close
-      ><ElInput
-        v-model="query"
-        :aria-label="
-          $t(
-            `pc.system-editor.${kind === 'recipient' ? 'searchRecipient' : resource === 'action' ? 'searchPermission' : 'searchMember'}`
-          )
-        "
-        :placeholder="
-          $t(
-            `pc.system-editor.${kind === 'recipient' ? 'searchRecipient' : resource === 'action' ? 'searchPermission' : 'searchMember'}`
-          )
-        "
-        clearable
-        @input="
-          () => {
-            page = 1
-            rows = []
-          }
-        "
-      /><ElAlert
-        v-if="error"
-        :title="$t('pc.system-cards.loadError')"
-        type="error"
-        :closable="false"
-        ><ElButton @click="retry++">{{ $t('pc.system-cards.retry') }}</ElButton></ElAlert
-      ><div v-loading="loading" class="association-options"
-        ><button
-          v-for="record in rows"
-          :key="record.id"
-          type="button"
-          :disabled="modelValue.includes(key(record))"
-          :aria-pressed="modelValue.includes(key(record)) || chosen.includes(key(record))"
-          @click="toggle(key(record))"
-          ><strong>{{ recordName(record) }}</strong
-          ><small>{{ record.word ?? record.code }}</small
-          ><span v-if="modelValue.includes(key(record))">{{
-            $t('pc.system-editor.alreadyAdded')
-          }}</span
-          ><ElTag
-            v-if="resource === 'action' && String(record.resource ?? '').includes('*')"
-            type="warning"
-            >{{ $t('pc.system-editor.highRiskPermission') }}</ElTag
-          ></button
-        ></div
-      ><ElEmpty
-        v-if="!loading && !rows.length"
-        :description="$t('pc.system-editor.noMatches')"
-      /><ElButton v-if="rows.length < total" :loading="loading" @click="page++">{{
-        $t('pc.system-editor.loadMore')
-      }}</ElButton
-      ><template #footer
-        ><ElButton
-          type="primary"
-          :disabled="!chosen.length"
-          @click="
+      @click="openPicker"
+    >
+      <ArtSvgIcon icon="lucide:plus" class="mr-1" />
+      {{ $t('pc.system-editor.addItem', { entity }) }}
+    </ElButton>
+    <section
+      v-else
+      class="association-picker"
+      :data-testid="kind === 'recipient' ? 'recipient-picker' : resource + '-picker'"
+      :aria-label="$t('pc.system-editor.chooseExisting', { entity })"
+      @keydown.esc.stop.prevent="closePicker"
+    >
+      <header>
+        <h4>{{ $t('pc.system-editor.chooseExisting', { entity }) }}</h4>
+        <ElButton
+          text
+          size="small"
+          class="association-close"
+          :aria-label="$t('pc.system-cards.close')"
+          @click="closePicker"
+        >
+          <ArtSvgIcon icon="lucide:x" />
+        </ElButton>
+      </header>
+      <div class="association-search">
+        <ElInput
+          ref="searchInput"
+          v-model="query"
+          :aria-label="searchLabel"
+          :placeholder="searchLabel"
+          :disabled="!canBrowse"
+          clearable
+          @input="
             () => {
-              emit('update:modelValue', [...new Set([...modelValue, ...chosen])])
-              open = false
+              page = 1
+              rows = []
             }
           "
-          >{{ $t('pc.system-editor.addSelected', { count: chosen.length }) }}</ElButton
-        ></template
-      ></ElDrawer
-    ></div
-  >
+        >
+          <template #prefix><ArtSvgIcon icon="lucide:search" /></template>
+        </ElInput>
+        <ElAlert
+          v-if="error"
+          :title="$t('pc.system-cards.loadError')"
+          type="error"
+          :closable="false"
+        >
+          <ElButton size="small" @click="retry++">{{ $t('pc.system-cards.retry') }}</ElButton>
+        </ElAlert>
+      </div>
+      <div v-loading="loading" class="association-options" :aria-busy="loading">
+        <ElCheckbox
+          v-for="record in rows"
+          :key="record.id"
+          class="association-option"
+          :model-value="modelValue.includes(key(record)) || chosen.includes(key(record))"
+          :disabled="loading || !canBrowse || modelValue.includes(key(record))"
+          :aria-label="recordName(record) + ' #' + record.id"
+          @change="toggle(key(record))"
+        >
+          <span class="association-identity">
+            <strong>{{ recordName(record) }}</strong>
+            <small>{{
+              kind === 'recipient' ? '#' + record.id : (record.word ?? record.code)
+            }}</small>
+            <ElTag
+              v-if="resource === 'action' && String(record.resource ?? '').includes('*')"
+              type="warning"
+              size="small"
+            >
+              <ArtSvgIcon icon="lucide:triangle-alert" />
+              {{ $t('pc.system-editor.highRiskPermission') }}
+            </ElTag>
+          </span>
+          <ElTag v-if="modelValue.includes(key(record))" type="info" size="small">{{
+            $t('pc.system-editor.alreadyAdded')
+          }}</ElTag>
+        </ElCheckbox>
+        <p v-if="!loading && !error && !rows.length" class="association-empty">{{
+          $t('pc.system-editor.noMatches')
+        }}</p>
+        <ElButton
+          v-if="rows.length < total && !error"
+          class="association-more"
+          link
+          type="primary"
+          :loading="loading"
+          @click="page++"
+        >
+          {{ $t('pc.system-editor.loadMore') }}
+        </ElButton>
+      </div>
+      <footer>
+        <span aria-live="polite">{{
+          $t('pc.system-editor.selectedCount', { count: chosen.length })
+        }}</span>
+        <ElButton
+          type="primary"
+          :disabled="!chosen.length || loading || !canBrowse"
+          @click="addSelected"
+        >
+          {{ $t('pc.system-editor.addSelected', { count: chosen.length }) }}
+        </ElButton>
+      </footer>
+    </section>
+  </div>
 </template>
+
 <style scoped>
   .association-editor {
     display: grid;
-    gap: 10px;
+    gap: 12px;
     width: 100%;
+    min-width: 0;
   }
+
   .association-row {
     display: flex;
+    gap: 12px;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px;
+    padding: 14px;
     border: 1px solid var(--el-border-color);
     border-radius: var(--el-border-radius-base);
   }
-  .association-options {
-    display: grid;
-    gap: 10px;
-    margin: 18px 0;
-    min-height: 100px;
+
+  .association-identity {
+    flex: 1;
+    min-width: 0;
   }
-  .association-options button {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    padding: 16px;
-    text-align: start;
-    border: 1px solid var(--el-border-color);
-    border-radius: var(--el-border-radius-base);
-    background: var(--el-bg-color);
-    color: var(--el-text-color-primary);
-    cursor: pointer;
+
+  .association-identity strong,
+  .association-identity small {
+    display: block;
+    overflow-wrap: anywhere;
   }
-  .association-options button[aria-pressed='true'] {
-    border-color: var(--el-color-primary);
+
+  .association-identity strong {
+    font-weight: 500;
+  }
+
+  .association-identity small,
+  .association-picker footer > span {
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+
+  .association-row .el-avatar {
+    flex: none;
+    color: var(--el-color-primary);
     background: var(--el-color-primary-light-9);
   }
-  .association-options button:disabled {
-    opacity: 0.5;
-    cursor: default;
+
+  .remove-association,
+  .association-close {
+    width: 28px;
+    height: 28px;
+    padding: 0;
   }
-  .association-options small {
-    font-family: monospace;
+
+  .remove-association:hover {
+    color: var(--el-color-danger);
+    border-color: var(--el-color-danger);
+  }
+
+  .association-add {
+    width: 100%;
+    min-height: 38px;
+    color: var(--el-color-primary);
+    border-style: dashed;
+  }
+
+  .association-undo {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .association-picker {
+    min-width: 0;
+    border: 1px solid var(--el-border-color);
+    border-radius: var(--el-border-radius-base);
+  }
+
+  .association-picker header,
+  .association-picker footer {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 50px;
+    padding: 10px 14px;
+  }
+
+  .association-picker header h4 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .association-picker footer {
+    background: var(--el-fill-color-lighter);
+    border-top: 1px solid var(--el-border-color);
+  }
+
+  .association-search {
+    display: grid;
+    gap: 10px;
+    padding: 0 14px 12px;
+  }
+
+  .association-options {
+    max-height: 300px;
+    min-height: 100px;
+    overflow: auto;
+    border-top: 1px solid var(--el-border-color);
+  }
+
+  .association-options .association-option {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: auto;
+    min-height: 42px;
+    padding: 10px 14px;
+    margin: 0;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+  }
+
+  .association-option :deep(.el-checkbox__label) {
+    display: flex;
+    flex: 1;
+    gap: 10px;
+    align-items: flex-start;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .association-more {
+    width: 100%;
+    min-height: 36px;
+  }
+
+  .association-empty {
+    padding: 20px 14px;
+    margin: 0;
     color: var(--el-text-color-secondary);
   }
 </style>

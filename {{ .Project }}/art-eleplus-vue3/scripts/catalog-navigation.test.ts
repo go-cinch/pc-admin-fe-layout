@@ -78,13 +78,14 @@ const role = leaf('admin:system:role', '/system/role')
 const action = leaf('admin:system:action', '/system/action')
 const login = leaf('admin:audit:login', '/audit/login')
 
-test('a User-only account registers its actual page and universal dashboard without extra pages', () => {
+test('a User-only account registers its actual page and personal profile without extra pages', () => {
   const tree = build([directory('admin:system', [user])], [user])
   assert.equal(tree[0].path, '/system')
   assert.equal(tree[0].children![0].path, 'user')
   const router = registered(tree)
   assert.equal(router.resolve('/system/user').name, 'SystemUser')
-  assert.equal(router.resolve('/dashboard/overview').name, 'Overview')
+  assert.equal(router.hasRoute('Overview'), false)
+  assert.equal(router.resolve('/profile').name, 'Profile')
   assert.equal(router.hasRoute('SystemRole'), false)
 })
 
@@ -148,7 +149,9 @@ test('references deduplicate pages while hidden allowed pages survive and forbid
 test('top-level direct entries never replace each other through an empty wrapper name', () => {
   const inbox = leaf('admin:default:inbox', '/msg/inbox')
   const profile = leaf('admin:default:profile', '/profile')
-  const router = registered(build([], [inbox, profile]))
+  const router = registered(
+    build([], [inbox, profile, leaf('admin:dashboard:overview', '/dashboard/overview')])
+  )
   for (const [path, name] of [
     ['/msg/inbox', 'Inbox'],
     ['/profile', 'Profile'],
@@ -214,5 +217,6 @@ test('missing navigation never falls back to every static page', () => {
   assert.equal(router.hasRoute('SystemUser'), true)
   assert.equal(router.hasRoute('SystemRole'), false)
   assert.equal(router.hasRoute('SystemAction'), false)
-  assert.equal(router.hasRoute('Overview'), true)
+  assert.equal(router.hasRoute('Overview'), false)
+  assert.equal(router.hasRoute('Profile'), true)
 })

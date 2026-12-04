@@ -1,6 +1,8 @@
 'use client';
 
-import { resolveHomePath, useAuth } from '@/features/auth/auth-context';
+import { canVisit, stepPaths } from '../navigation';
+import { SessionError } from './auth-step-guard';
+import { useAuth } from '@/features/auth/auth-context';
 import { usePathname, useRouter } from 'next/navigation';
 import * as React from 'react';
 import { useLocale } from '@/features/i18n/locale-context';
@@ -11,24 +13,20 @@ export function DashboardGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { pick } = useLocale();
   React.useEffect(() => {
-    if (auth.loading) return;
-    if (auth.passwordResetRequired) router.replace('/auth/reset-password');
-    else if (!auth.user) router.replace(`/auth/login?redirect=${encodeURIComponent(pathname)}`);
-    else if (
-      pathname === '/dashboard/workspace' &&
-      !auth.user.permission.menus.includes('/dashboard/workspace')
-    )
-      router.replace(resolveHomePath(auth.user));
-  }, [auth.loading, auth.passwordResetRequired, auth.user, pathname, router]);
-  if (auth.loading || !auth.user || auth.passwordResetRequired)
+    if (auth.loading || auth.sessionError) return;
+    const redirect = encodeURIComponent(pathname + window.location.search + window.location.hash);
+    if (auth.step) router.replace(stepPaths[auth.step] + '?redirect=' + redirect);
+    else if (!auth.user) router.replace('/auth/login?redirect=' + redirect);
+    else if(pathname!=='/forbidden' && !canVisit(auth.user.permission,pathname))router.replace('/forbidden');
+  }, [auth.loading, auth.step, auth.user, auth.sessionError, pathname, router]);
+  if (auth.sessionError) return <SessionError />;
+  if (auth.loading || !auth.user || auth.step)
     return (
       <div className='flex min-h-screen items-center justify-center text-sm text-muted-foreground'>
         {pick('Loading session…', '正在加载会话…')}
       </div>
     );
-  const allowed =
-    ['/dashboard/overview', '/profile'].includes(pathname) ||
-    auth.user.permission.menus.includes(pathname);
+  const allowed = pathname==='/forbidden' || canVisit(auth.user.permission, pathname);
   if (!allowed)
     return (
       <div

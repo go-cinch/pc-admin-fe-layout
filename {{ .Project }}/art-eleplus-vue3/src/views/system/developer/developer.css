@@ -44,6 +44,10 @@
   align-items: center;
 }
 
+.catalog-toolbar .catalog-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
 .catalog-actions {
   flex-wrap: wrap;
   gap: 8px;
@@ -91,7 +95,11 @@
   border-radius: calc(var(--el-border-radius-base) * 2.5);
 }
 
-.catalog-tabs > .el-tabs-nav {
+.catalog-tabs.el-tabs {
+  --el-tabs-header-height: 56px;
+}
+
+.catalog-tabs > .el-tabs__header {
   position: sticky;
   z-index: 2;
   top: 0;
@@ -100,11 +108,7 @@
   background: var(--el-bg-color);
 }
 
-.catalog-tabs > .el-tabs-nav .el-tabs-tab {
-  padding: 18px 0;
-}
-
-.catalog-tabs > .el-tabs-content-holder {
+.catalog-tabs > .el-tabs__content {
   padding: 24px;
 }
 
@@ -1407,11 +1411,11 @@
 }
 
 @media (max-width: 900px) {
-  .catalog-tabs > .el-tabs-nav {
+  .catalog-tabs > .el-tabs__header {
     padding: 0 16px;
   }
 
-  .catalog-tabs > .el-tabs-content-holder {
+  .catalog-tabs > .el-tabs__content {
     padding: 20px 16px;
   }
 
@@ -1606,7 +1610,7 @@
   margin-top: 20px;
 }
 
-.catalog-detail-tabs > .el-tabs-nav {
+.catalog-detail-tabs > .el-tabs__header {
   margin-bottom: 24px;
 }
 
@@ -1977,11 +1981,15 @@
   max-width: none;
 }
 
+.catalog-parent-select .el-select__placeholder {
+  pointer-events: none;
+}
+
 .catalog-node-editor .catalog-node-error {
   margin-top: 16px;
 }
 
-.catalog-node-tabs > .el-tabs-nav {
+.catalog-node-tabs > .el-tabs__header {
   margin-bottom: 24px;
 }
 
@@ -2147,6 +2155,38 @@
 
 .catalog-feature-editor {
   margin: 0;
+}
+
+.catalog-feature-editor > .el-collapse-item > .el-collapse-item__header {
+  scroll-margin-top: 164px;
+}
+
+.catalog-feature-editor--inserting .el-collapse-transition-enter-active,
+.catalog-feature-editor--inserting .el-collapse-transition-leave-active {
+  transition: none;
+}
+
+.catalog-feature-panel--highlighted > .el-collapse-item__header {
+  background: var(--el-color-primary-light-9);
+  box-shadow: inset 3px 0 var(--el-color-primary);
+  animation: catalog-feature-highlight 2s ease-out both;
+}
+
+@keyframes catalog-feature-highlight {
+  60% {
+    background: var(--el-color-primary-light-9);
+    box-shadow: inset 3px 0 var(--el-color-primary);
+  }
+  100% {
+    background: transparent;
+    box-shadow: inset 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .catalog-feature-panel--highlighted > .el-collapse-item__header {
+    animation: none;
+  }
 }
 
 .catalog-mapping-editor {

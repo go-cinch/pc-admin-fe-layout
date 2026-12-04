@@ -16,15 +16,56 @@ export default function AuditTrend({
   result,
   timezone,
   text,
-  onScope
+  onScope,
+  interactive = true
 }: {
   summary?: AuditSummary;
   result: string;
   timezone: string;
   text: (key: string) => string;
+  interactive?: boolean;
   onScope: (from: number, to: number) => void;
 }) {
   const points = summary?.trend ?? [];
+  type Bucket = NonNullable<AuditSummary['trend']>[number];
+  const finish = (bucket: Bucket) => bucket.ended_at ?? bucket.at + (summary?.bucket_ms ?? 3600000);
+  function dot({ cx, cy, payload }: { cx?: number; cy?: number; payload?: Bucket }) {
+    if (!payload || !interactive || (!payload.success && !payload.failure))
+      return <g key={payload?.at} />;
+    return (
+      <circle
+        key={payload.at}
+        cx={cx}
+        cy={cy}
+        r={4}
+        fill={result === 'failure' ? 'var(--destructive)' : 'var(--primary)'}
+        role='button'
+        tabIndex={0}
+        data-bucket-start={payload.at}
+        aria-label={
+          adminDate(payload.at, timezone) +
+          ' · ' +
+          text('audit.success') +
+          ' ' +
+          payload.success +
+          ' · ' +
+          text('audit.failure') +
+          ' ' +
+          payload.failure
+        }
+        onClick={(event) => {
+          event.stopPropagation();
+          onScope(payload.at, finish(payload));
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onScope(payload.at, finish(payload));
+          }
+        }}
+      />
+    );
+  }
   return (
     <div className='h-64' data-testid='audit-trend'>
       <ResponsiveContainer width='100%' height='100%'>
@@ -33,7 +74,7 @@ export default function AuditTrend({
           onClick={(event) => {
             const index = Number(event.activeTooltipIndex);
             const point = points[index];
-            if (point) onScope(point.at, point.at + (summary?.bucket_ms ?? 3600000));
+            if (interactive && point) onScope(point.at, finish(point));
           }}
         >
           <CartesianGrid strokeDasharray='3 3' vertical={false} />
@@ -45,6 +86,7 @@ export default function AuditTrend({
           <Tooltip labelFormatter={(value) => adminDate(Number(value), timezone)} />
           {result !== 'failure' && (
             <Area
+              dot={dot}
               dataKey='success'
               name={text('audit.success')}
               stroke='var(--primary)'
@@ -54,6 +96,7 @@ export default function AuditTrend({
           )}
           {result !== 'success' && (
             <Area
+              dot={result === 'failure' ? dot : false}
               dataKey='failure'
               name={text('audit.failure')}
               stroke='var(--destructive)'
@@ -69,7 +112,7 @@ export default function AuditTrend({
               if (range.startIndex === undefined || range.endIndex === undefined) return;
               const first = points[range.startIndex],
                 last = points[range.endIndex];
-              if (first && last) onScope(first.at, last.at + (summary?.bucket_ms ?? 3600000));
+              if (interactive && first && last) onScope(first.at, finish(last));
             }}
           />
         </AreaChart>

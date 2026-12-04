@@ -1,8 +1,10 @@
+import { isAxiosError } from 'axios'
 import { computed, nextTick, onBeforeUnmount, reactive, watch } from 'vue'
 import { useUserStore } from '@/components/catalog/runtime'
 import { usePermissions } from '@/composables/use-permissions'
-import { listDictionaries, updateDictionary } from '@/api/permission-catalog'
+import { listDictionaries, publishDictionaryCatalog } from '@/api/permission-catalog'
 import type { DictionaryRecord } from '@/api/permission-catalog'
+import { refreshI18nCatalog } from '@/locales'
 import {
   assign,
   clone,
@@ -41,12 +43,14 @@ export function useCatalogDraft() {
     restored: false,
     loading: false,
     publishing: false,
+    publicationCheck: '' as '' | 'checking' | 'unknown',
     error: '',
     storageError: false,
     external: false,
     ready: false
   })
   let repository: DraftStorage | undefined
+  let submittedCatalog: Catalog | undefined
   let run = 0
   let paused = false
   const writer = crypto.randomUUID()
@@ -57,6 +61,7 @@ export function useCatalogDraft() {
       state.ready &&
       !state.external &&
       !state.publishing &&
+      !state.publicationCheck &&
       !state.loading
   )
   const changes = computed(() =>
@@ -137,10 +142,15 @@ export function useCatalogDraft() {
   }
   async function initialize() {
     const current = ++run
+    submittedCatalog = undefined
+    state.publicationCheck = ''
+    state.publishing = false
+    state.loading = false
     let upgradedCatalog = false
     state.ready = false
     state.draft = null
     state.online = null
+    state.record = null
     state.error = ''
     state.external = false
     state.storageError = false
@@ -310,8 +320,12 @@ export function useCatalogDraft() {
       state.online = clone(record.value)
       state.fetchedAt = Date.now()
       return true
-    } catch {
-      state.error = 'loadFailed'
+    } catch (error) {
+      if (current !== run) return false
+      state.record = null
+      state.online = null
+      state.error =
+        error instanceof Error && error.message === 'catalogMissing' ? 'catalogMissing' : 'loadFailed'
       return false
     } finally {
       if (current === run) state.loading = false
@@ -336,6 +350,36 @@ export function useCatalogDraft() {
       assign(base, conflict.path, conflict.base)
     }
     rebase(latest.document, base)
+  }
+  function finishPublication(catalog: Catalog) {
+    if (!state.draft) return
+    rebase(catalog, catalog)
+    state.draft.ui.groupRenames = {}
+    state.draft.ui.resourceRenames = {}
+    state.draft.ui.featureRenames = {}
+  }
+  async function checkPublication() {
+    const submitted = submittedCatalog
+    if (!submitted || state.publicationCheck === 'checking') return false
+    const current = run
+    state.publicationCheck = 'checking'
+    const loaded = await refresh()
+    if (current !== run || !state.draft) return false
+    if (!loaded || !state.online) {
+      state.error = ''
+      state.publicationCheck = 'unknown'
+      return false
+    }
+    state.publicationCheck = ''
+    submittedCatalog = undefined
+    if (!equal(state.online, submitted)) {
+      state.draft.ui.tab = 'diff'
+      state.error = 'submitFailed'
+      return false
+    }
+    finishPublication(state.online)
+    await refreshI18nCatalog()
+    return current === run
   }
   async function publish() {
     if (
@@ -366,6 +410,7 @@ export function useCatalogDraft() {
     persist()
     if (state.storageError || state.external) return false
     const current = run
+    const submitted = clone(normalizeCatalog(state.draft.document))
     state.publishing = true
     try {
       const renames = pendingResourceRenames(
@@ -374,8 +419,8 @@ export function useCatalogDraft() {
         state.draft.ui.resourceRenames,
         state.draft.ui.featureRenames
       )
-      const response = await updateDictionary(state.record.id, {
-        value: normalizeCatalog(state.draft.document),
+      const response = await publishDictionaryCatalog({
+        value: submitted,
         expected_value: clone(state.record.rawValue ?? state.draft.base),
         group_renames: pendingGroupRenames(
           state.draft.base,
@@ -389,16 +434,21 @@ export function useCatalogDraft() {
       state.record = response
       state.online = clone(response.value as Catalog)
       state.fetchedAt = Date.now()
-      rebase(response.value as Catalog)
-      state.draft.ui.groupRenames = {}
-      state.draft.ui.resourceRenames = {}
-      state.draft.ui.featureRenames = {}
+      finishPublication(response.value as Catalog)
       return true
-    } catch {
-      if (current === run) {
-        state.error = 'submitFailed'
-        await refresh()
-        state.error = 'submitFailed'
+    } catch (error) {
+      if (current !== run) return false
+      if (isAxiosError(error)) {
+        const status = error.response?.status
+        if (error.code === 'ERR_CANCELED') return false
+        if (!status || status === 408 || status >= 500) {
+          submittedCatalog = submitted
+          return await checkPublication()
+        }
+      }
+      const loaded = await refresh()
+      if (current === run && state.draft) {
+        if (loaded) state.error = 'submitFailed'
         state.draft.ui.tab = 'diff'
       }
       return false
@@ -458,6 +508,7 @@ export function useCatalogDraft() {
     persist,
     refresh,
     publish,
+    checkPublication,
     rebase,
     mergeOnlineUpdates,
     exportDraft,

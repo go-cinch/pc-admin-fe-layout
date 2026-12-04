@@ -29,7 +29,7 @@
       v-model="open"
       :title="$t('msg.history')"
       size="min(640px,100vw)"
-      :show-close="false"
+      :with-header="false"
       destroy-on-close
       @closed="closed"
       ><InboxFeed v-if="open" @close="open = false"

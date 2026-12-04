@@ -1,6 +1,10 @@
 'use client';
 import { groupMemberAccess } from '../management-access';
 import PermissionDetail from '@/features/permissions/detail';
+import { Icons } from '@/components/icons';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   AButton,
@@ -11,6 +15,7 @@ import {
   panelClass,
   mutedClass
 } from './admin-ui';
+import AssociationMemberSearch, { MemberMatch } from './association-member-search';
 import { getAdminRecord, getGroupMembers } from '@/features/admin/service';
 import {
   type AdminRecord,
@@ -22,15 +27,23 @@ import {
 } from '@/features/admin/model';
 export default function RecordDetail({
   resource,
+  entity,
   record,
+  focusField,
   onClose,
   onEdit,
+  canEdit,
+  resetAuthenticator,
   renderValue
 }: {
   resource: AdminResource;
+  entity: string;
   record?: AdminRecord;
+  focusField?: 'button' | 'menu';
   onClose: () => void;
   onEdit?: (record: AdminRecord) => void;
+  canEdit?: (record: AdminRecord) => boolean;
+  resetAuthenticator?: { label: string; run: (record: AdminRecord) => void };
   renderValue: (key: string, value: unknown, record: AdminRecord) => ReactNode;
 }) {
   const text = useAdminText();
@@ -65,13 +78,29 @@ export default function RecordDetail({
     <AdminDrawer
       wide={['action', 'role', 'user', 'user-group'].includes(resource)}
       open={!!record}
-      title={text('system-cards.recordDetails')}
+      title={text('system-editor.detailTitle', { entity })}
+      recordContext={{
+        entity,
+        id: record?.id,
+        mode: 'detail',
+        width: ['action', 'role', 'user', 'user-group'].includes(resource)
+          ? 1000
+          : resource === 'dictionary'
+            ? 720
+            : 600
+      }}
       onClose={onClose}
       footer={
         <>
           <AButton onClick={onClose}>{text('system-cards.backToList')}</AButton>
-          {data && onEdit && (
-            <AButton active onClick={() => onEdit(data)}>
+          {data && resetAuthenticator && (
+            <AButton disabled={loading || error} onClick={() => resetAuthenticator.run(data)}>
+              {resetAuthenticator.label}
+            </AButton>
+          )}
+          {data && onEdit && (!canEdit || canEdit(data)) && (
+            <AButton active disabled={loading || error} onClick={() => onEdit(data)}>
+              <Icons.pencil />
               {text('system.common.edit')}
             </AButton>
           )}
@@ -89,10 +118,9 @@ export default function RecordDetail({
         </div>
       ) : (
         data && (
-          <div className='space-y-5' data-testid='record-detail'>
+          <div className='space-y-5' data-testid='management-record-detail'>
             <div>
               <h3 className='text-xl font-semibold'>{recordName(data)}</h3>
-              <span className={mutedClass}>#{data.id}</span>
             </div>
             <dl className='grid gap-3 sm:grid-cols-2'>
               {Object.entries(data)
@@ -143,14 +171,21 @@ export default function RecordDetail({
                 ))}
             </dl>
             {['action', 'role', 'user', 'user-group'].includes(resource) && (
-              <PermissionDetail record={data} />
+              <PermissionDetail record={data} focusField={focusField} />
             )}
             {resource === 'user-group' && <MemberList id={data.id} count={countMembers(data)} />}
             <details>
               <summary className='cursor-pointer'>{text('system-cards.rawRecord')}</summary>
-              <pre className='mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border p-3 text-xs'>
-                {JSON.stringify(data, null, 2)}
-              </pre>
+              <div
+                role='textbox'
+                aria-readonly='true'
+                aria-multiline='true'
+                aria-label={text('system-cards.rawRecord')}
+                tabIndex={0}
+                className='mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border p-3 text-xs'
+              >
+                <pre>{JSON.stringify(data, null, 2)}</pre>
+              </div>
             </details>
           </div>
         )
@@ -253,12 +288,14 @@ export function MemberList({
   id,
   count,
   removed = [],
+  editable = false,
   disabled = false,
   onRemove
 }: {
   id: number;
   count: number;
   removed?: number[];
+  editable?: boolean;
   disabled?: boolean;
   onRemove?: (member: AdminRecord) => void;
 }) {
@@ -304,34 +341,56 @@ export function MemberList({
       className='space-y-3'
       data-testid='group-members'
     >
-      <h3 className='font-semibold'>{text('system-members.count', { count: total })}</h3>
-      <input
-        className='w-full rounded-lg border bg-transparent p-2'
-        aria-label={text('system-editor.searchMember')}
-        placeholder={text('system-editor.searchMember')}
+      <header className='flex flex-wrap items-center gap-2'>
+        {!editable && <h3 className='font-semibold'>{text('system.fields.members')}</h3>}
+        <span className='text-xs text-muted-foreground'>{text('system-members.count', { count })}</span>
+      </header>
+      <AssociationMemberSearch
         value={query}
+        candidates={rows}
         disabled={disabled}
-        onChange={(event) => {
-          setQuery(event.target.value);
+        focusOnMount={false}
+        onChange={(value) => {
+          if (value === query) return;
+          setQuery(value);
+          setRows([]);
           setPage(1);
         }}
       />
       {error ? (
         <div role='alert'>
           {text('system-cards.loadError')}
-          <AButton disabled={disabled} onClick={() => { if (!disabled && access.view) setRetry((value) => value + 1); }}>
+          <AButton
+            disabled={disabled}
+            onClick={() => {
+              if (!disabled && access.view) setRetry((value) => value + 1);
+            }}
+          >
             {text('system-cards.retry')}
           </AButton>
         </div>
       ) : (
-        <div aria-busy={loading} className='min-h-24 space-y-2'>
+        <div aria-busy={loading} className='max-h-[360px] space-y-1 overflow-auto'>
+          {loading && !rows.length && (
+            <div className='flex items-center gap-3 border-b py-2.5' aria-hidden='true'>
+              <Skeleton className='size-8 rounded-full' />
+              <div className='grid gap-1.5'>
+                <Skeleton className='h-4 w-28' />
+                <Skeleton className='h-3 w-16' />
+              </div>
+            </div>
+          )}
           {rows.map((member) => (
-            <div
+            <article
               key={member.id}
-              className='flex items-center justify-between gap-2 rounded-lg border p-3'
+              className={cn('flex items-center gap-3 border-b py-2.5', removed.includes(member.id) && 'opacity-50')}
             >
-              <span className={removed.includes(member.id) ? 'line-through opacity-50' : ''}>
-                {recordName(member)} · {String(member.code ?? '')}
+              <Avatar className='size-8' aria-hidden='true'><AvatarFallback>{[...recordName(member)][0]?.toUpperCase() || '?'}</AvatarFallback></Avatar>
+              <span className={cn('grid min-w-0 flex-1 break-words', removed.includes(member.id) && 'line-through')}>
+                <strong><MemberMatch value={recordName(member)} query={query} /></strong>
+                <span className='font-mono text-xs text-muted-foreground'>
+                  <MemberMatch value={String(member.code ?? '')} query={query} />
+                </span>
               </span>
               {onRemove && access.remove && (
                 <AButton
@@ -339,21 +398,29 @@ export function MemberList({
                     removed.includes(member.id) ? 'system-editor.undo' : 'system-editor.removeItem',
                     { name: recordName(member) }
                   )}
-                  disabled={disabled}
-                  onClick={() => { if (!disabled && access.remove) onRemove(member); }}
+                  disabled={disabled || loading}
+                  onClick={() => {
+                    if (!disabled && access.remove) onRemove(member);
+                  }}
                 >
                   {text(
                     removed.includes(member.id) ? 'system-editor.undo' : 'system-members.remove'
                   )}
                 </AButton>
               )}
-            </div>
+            </article>
           ))}
-          {!loading && !rows.length && <p>{text('system-cards.noMembers')}</p>}
+          {!loading && !rows.length && (
+            <p>{text(query ? 'system-editor.noMatches' : 'system-cards.noMembers')}</p>
+          )}
         </div>
       )}
+      {total > 20 && (
       <div className='flex justify-between gap-2'>
-        <AButton disabled={disabled || loading || page === 1} onClick={() => setPage((value) => value - 1)}>
+        <AButton
+          disabled={disabled || loading || page === 1}
+          onClick={() => setPage((value) => value - 1)}
+        >
           {text('system.common.previous')}
         </AButton>
         <span>
@@ -366,6 +433,7 @@ export function MemberList({
           {text('system.common.next')}
         </AButton>
       </div>
+      )}
     </section>
   );
 }

@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import i18n from './index'
-import { authRequestClient } from '@/api/catalog-client'
+import { authPublicClient } from '@/api/auth-service'
+import { acceptLanguages, localeKey } from './choices'
 export interface I18nCatalog {
   group_order?: string[]
   default_locale: string
@@ -12,6 +13,7 @@ let catalog: I18nCatalog | undefined
 const revision = ref(0)
 const bundled = new Map<string, Record<string, any>>()
 let pending: Promise<void> | undefined
+let lastSnapshot: string | undefined
 export function catalogDefaultLocale() {
   void revision.value
   return catalog?.default_locale ?? 'en-US'
@@ -41,25 +43,41 @@ export function catalogGroupNames(word: string) {
     ])
   )
 }
+export function ensureI18nCatalog() {
+  return pending ?? (catalog ? Promise.resolve() : fetchI18nCatalog())
+}
+
 export function refreshI18nCatalog() {
+  // An in-flight read may have started before the catalog write committed.
+  return pending ? pending.then(fetchI18nCatalog) : fetchI18nCatalog()
+}
+
+function fetchI18nCatalog() {
   if (pending) return pending
   pending = (async () => {
     try {
-      const next = await authRequestClient.get<I18nCatalog>('/dictionary/pub/i18n', {
+      const { data: next } = await authPublicClient.get<I18nCatalog>('/pub/i18n', {
         params: { f: 'default_locale,locales,group_order,frontend_messages' }
       })
       if (next.schema_version !== 2 || !Array.isArray(next.locales) || !next.messages) return
-      catalog = next
-      revision.value++
+      const snapshot = JSON.stringify(next)
+      if (snapshot === lastSnapshot) return
+      acceptLanguages(next.locales, next.default_locale)
       for (const [tag, messages] of Object.entries(next.messages)) {
-        if (tag === 'zh-CN' || tag === 'en-US') {
-          const local = tag === 'zh-CN' ? 'zh' : 'en'
+        if (next.locales.some((item) => item.tag === tag && item.enabled)) {
+          const local = localeKey(tag)
           if (!bundled.has(local))
-            bundled.set(local, JSON.parse(JSON.stringify(i18n.global.getLocaleMessage(local))))
+            bundled.set(
+              local,
+              JSON.parse(JSON.stringify(i18n.global.getLocaleMessage(local) ?? {}))
+            )
           i18n.global.setLocaleMessage(local, JSON.parse(JSON.stringify(bundled.get(local))))
           i18n.global.mergeLocaleMessage(local, messages.frontend ?? {})
         }
       }
+      catalog = next
+      lastSnapshot = snapshot
+      revision.value++
     } catch {
       /* Last good labels remain available offline. */
     }

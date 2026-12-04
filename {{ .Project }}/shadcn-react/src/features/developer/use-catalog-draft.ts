@@ -1,13 +1,14 @@
 /* oxlint-disable react/set-state-in-effect -- Hydrate and reset local request state when the authenticated owner changes. */
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { API_BASE } from '@/features/auth/api';
+import { API_BASE, request } from '@/features/auth/api';
 import { useAuth } from '@/features/auth/auth-context';
-import { listRecords, updateRecord } from '@/features/system/api';
+import { listRecords } from '@/features/system/api';
 import { refreshCatalog } from '@/features/permissions/catalog-context';
 import { pendingGroupRenames } from '@/features/permissions/action-group-model';
 import {
   assign,
+  at,
   clone,
   differences,
   initialUI,
@@ -35,7 +36,7 @@ export function useCatalogDraft() {
   const [external, setExternal] = useState(false);
   const [restored, setRestored] = useState(false);
   const repository = useRef<DraftStorage>(undefined);
-  const record = useRef<{ id: number; raw: Catalog; enabled: boolean }>(undefined);
+  const readVersion = useRef(0);
   const current = useRef<Draft>(undefined);
   const writer = useRef('');
   const generation = useRef(0);
@@ -48,8 +49,11 @@ export function useCatalogDraft() {
     });
     const item = result.items.find((item) => item.key === 'I18N_CATALOG');
     if (!item || !isCatalog(item.value)) throw new Error('catalogMissing');
-    record.current = { id: item.id, raw: clone(item.value), enabled: item.enabled === true };
-    return normalizeCatalog(item.value);
+    return {
+      raw: clone(item.value),
+      value: normalizeCatalog(item.value),
+      enabled: item.enabled === true
+    };
   }, []);
   const persist = useCallback(
     (next: Draft) => {
@@ -71,6 +75,7 @@ export function useCatalogDraft() {
   );
   const initialize = useCallback(async () => {
     const run = ++generation.current;
+    setPublishing(false);
     setDraft(undefined);
     current.current = undefined;
     setOnline(undefined);
@@ -95,7 +100,7 @@ export function useCatalogDraft() {
         setExternal(true);
       }
       setRestored(!!saved);
-      const latest = await fetchOnline();
+      const { value: latest } = await fetchOnline();
       if (run !== generation.current) return;
       setOnline(latest);
       const next = saved ?? {
@@ -108,13 +113,16 @@ export function useCatalogDraft() {
         ui: initialUI()
       };
       if (!saved) {
-        next.ui.resource = latest.resource_catalog.resources['admin:system:user'] ? 'admin:system:user' : '';
+        next.ui.resource = latest.resource_catalog.resources['admin:system:user']
+          ? 'admin:system:user'
+          : '';
         next.ui.expanded = Object.entries(latest.resource_catalog.resources)
           .filter(([key, node]) => key.startsWith('admin:') && node.kind === 'directory')
           .map(([key, node]) => `${node.parent ?? ''}|node|${key}`);
       }
       if (
         saved &&
+        !saved.ui.buffer &&
         !saved.ui.resourceEditor &&
         !saved.ui.groupEditor &&
         differences(saved.base, saved.document).length === 0
@@ -153,47 +161,81 @@ export function useCatalogDraft() {
     action(next);
     persist(next);
   };
-  async function refresh() {
+  async function refreshSnapshot() {
+    const version = ++readVersion.current;
+    const owner = generation.current;
+    const currentRead = () => owner === generation.current && version === readVersion.current;
     setLoading(true);
     setError('');
     try {
-      const next = await fetchOnline();
-      setOnline(next);
-      return next;
+      const snapshot = await fetchOnline();
+      if (!currentRead()) return;
+      setOnline(snapshot.value);
+      const local = current.current;
+      if (
+        local &&
+        !external &&
+        !storageError &&
+        !local.ui.buffer &&
+        !local.ui.resourceEditor &&
+        !local.ui.groupEditor &&
+        !differences(local.base, local.document).length &&
+        differences(local.base, snapshot.value).length
+      ) {
+        persist({ ...local, base: clone(snapshot.value), document: clone(snapshot.value) });
+      }
+      return snapshot;
     } catch {
-      setError('loadFailed');
+      if (currentRead()) setError('loadFailed');
     } finally {
-      setLoading(false);
+      if (currentRead()) setLoading(false);
     }
+  }
+  async function refresh() {
+    return (await refreshSnapshot())?.value;
   }
   const changes = draft && online ? differences(online, draft.document) : [];
   const pending = draft ? differences(draft.base, draft.document) : [];
   const merged = draft && online ? merge(draft.base, draft.document, online) : undefined;
   const problems = draft ? validate(draft.document) : [];
   async function preparePublish() {
-    if (!current.current || !canPublish || external || storageError ||
-      current.current.ui.buffer || current.current.ui.resourceEditor || current.current.ui.groupEditor) return;
-    const latest = await refresh();
+    if (
+      !current.current ||
+      !canPublish ||
+      external ||
+      storageError ||
+      current.current.ui.buffer ||
+      current.current.ui.resourceEditor ||
+      current.current.ui.groupEditor
+    )
+      return;
+    const latest = await refreshSnapshot();
     if (!latest || !current.current) return;
-    const combined = merge(current.current.base, current.current.document, latest);
-    if (combined.conflicts.length || validate(current.current.document).some((problem) => !problem.warning) ||
-      validate(combined.document).some((problem) => !problem.warning)) {
-      mutate((draft) => { draft.ui.tab = 'diff'; });
+    const combined = merge(current.current.base, current.current.document, latest.value);
+    if (
+      combined.conflicts.length ||
+      validate(current.current.document).some((problem) => !problem.warning) ||
+      validate(combined.document).some((problem) => !problem.warning)
+    ) {
+      mutate((draft) => {
+        draft.ui.tab = 'diff';
+      });
       setError('validationFailed');
       return;
     }
     return latest;
   }
   async function publish() {
+    const owner = generation.current;
     const latest = await preparePublish();
-    if (!latest || !current.current) return false;
-    if (!record.current?.enabled) {
+    if (!latest || !current.current || owner !== generation.current) return false;
+    if (!latest.enabled) {
       setError('catalogDisabled');
       return false;
     }
     const next = clone(current.current);
-    const combined = merge(next.base, next.document, latest);
-    if (!differences(latest, combined.document).length) return false;
+    const combined = merge(next.base, next.document, latest.value);
+    if (!differences(latest.value, combined.document).length) return false;
     // Recheck synchronous persistence immediately before making a remote write.
     try {
       if (!repository.current) return false;
@@ -214,15 +256,21 @@ export function useCatalogDraft() {
         next.ui.resourceRenames,
         next.ui.featureRenames
       );
-      const response = await updateRecord('dictionary', record.current.id, {
-        value: normalizeCatalog(combined.document),
-        expected_value: clone(record.current.raw),
-        group_renames: pendingGroupRenames(next.base, combined.document, next.ui.groupRenames),
-        resource_renames: renames.resources,
-        feature_renames: renames.features
+      const response = await request<{ value: unknown }>('/dictionary/catalog', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          value: normalizeCatalog(combined.document),
+          expected_value: latest.raw,
+          group_renames: pendingGroupRenames(next.base, combined.document, next.ui.groupRenames),
+          resource_renames: renames.resources,
+          feature_renames: renames.features
+        })
       });
+      if (owner !== generation.current) return false;
       if (!isCatalog(response.value)) throw new Error('Invalid catalog');
       const document = normalizeCatalog(response.value);
+      ++readVersion.current;
+      setLoading(false);
       setOnline(document);
       next.base = clone(document);
       next.document = clone(document);
@@ -234,12 +282,15 @@ export function useCatalogDraft() {
       await auth.reload();
       return true;
     } catch {
+      if (owner !== generation.current) return false;
       await refresh();
       setError('submitFailed');
-      mutate((draft) => { draft.ui.tab = 'diff'; });
+      mutate((draft) => {
+        draft.ui.tab = 'diff';
+      });
       return false;
     } finally {
-      setPublishing(false);
+      if (owner === generation.current) setPublishing(false);
     }
   }
   function rebase(latest: Catalog | undefined = online) {
@@ -255,24 +306,14 @@ export function useCatalogDraft() {
       draft.document = clone(combined.document);
     });
   }
-  function resolve(path: string[], value: unknown) {
-    if (!online) return;
+  function resolve(choices: Array<{ path: string[]; value: unknown }>) {
+    if (!online || !current.current) return;
+    const latest = online;
     mutate((draft) => {
-      assign(draft.document, path, clone(value));
-      assign(
-        draft.base,
-        path,
-        clone(
-          online &&
-            path.reduce<unknown>(
-              (value, key) =>
-                value && typeof value === 'object'
-                  ? (value as Record<string, unknown>)[key]
-                  : undefined,
-              online
-            )
-        )
-      );
+      for (const { path, value } of choices) {
+        assign(draft.document, path, clone(value));
+        assign(draft.base, path, clone(at(latest, path)));
+      }
     });
   }
   function discard() {

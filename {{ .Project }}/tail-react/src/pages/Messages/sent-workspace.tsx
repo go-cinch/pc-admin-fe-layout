@@ -2,6 +2,7 @@
 import { useAdminNow } from "@/utils/admin/clock";
 import { useEffect, useState } from "react";
 import { msgApi, type Msg } from "@/api/msg";
+import { MailOpenIcon, PanelRightOpenIcon } from "@/icons";
 import {
   AButton,
   ACheck,
@@ -20,6 +21,7 @@ export default function SentWorkspace({
   onDelete,
   visible,
   density,
+  selectionVisible,
 }: {
   rows: Msg[];
   loading: boolean;
@@ -30,8 +32,11 @@ export default function SentWorkspace({
   onDelete?: (row: Msg) => void;
   visible: string[];
   density: string;
+  selectionVisible: boolean;
 }) {
-  const now = useAdminNow();
+  const pollTime = useAdminNow();
+  const [expiryTime, setExpiryTime] = useState(0);
+  const now = Math.max(pollTime, expiryTime);
   const text = useAdminText(),
     zone = useAdminTimezone(),
     [id, setId] = useState<number>(),
@@ -39,6 +44,19 @@ export default function SentWorkspace({
     [detailLoading, setDetailLoading] = useState(false),
     [error, setError] = useState(false),
     [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const times = [
+      ...rows.map((row) => row.expired_at),
+      detail?.expired_at,
+    ].filter((at): at is number => typeof at === "number" && at > now);
+    if (!times.length) return;
+    const deadline = Math.min(...times);
+    const timer = setTimeout(
+      () => setExpiryTime(Date.now()),
+      Math.min(2_147_483_647, Math.max(0, deadline - Date.now()) + 1),
+    );
+    return () => clearTimeout(timer);
+  }, [rows, detail, now]);
   useEffect(() => {
     if (!rows.some((row) => row.id === id)) setId(rows[0]?.id);
   }, [rows, id]);
@@ -84,15 +102,17 @@ export default function SentWorkspace({
         aria-label={text("msg.publishedRecords")}
       >
         <div className="sticky top-0 flex items-center gap-3 border-b bg-white p-3 dark:bg-gray-900">
-          <ACheck
-            showLabel
-            label={text("msg.selectAll")}
-            checked={rows.every((row) => checked.includes(row.id))}
-            disabled={loading}
-            onChange={(value) =>
-              onCheck(value ? rows.map((row) => row.id) : [])
-            }
-          />
+          {selectionVisible && (
+            <ACheck
+              showLabel
+              label={text("msg.selectAll")}
+              checked={rows.every((row) => checked.includes(row.id))}
+              disabled={loading}
+              onChange={(value) =>
+                onCheck(value ? rows.map((row) => row.id) : [])
+              }
+            />
+          )}
           <strong className="text-sm">{text("msg.publishedRecords")}</strong>
         </div>
         {rows.map((row) => (
@@ -101,18 +121,20 @@ export default function SentWorkspace({
             className="flex items-start gap-3 border-b p-4"
             data-testid={`message-sent-item-${row.id}`}
           >
-            <ACheck
-              label={`${text("msg.select")} ${row.title}`}
-              checked={checked.includes(row.id)}
-              disabled={loading}
-              onChange={(value) =>
-                onCheck(
-                  value
-                    ? [...new Set([...checked, row.id])]
-                    : checked.filter((id) => id !== row.id),
-                )
-              }
-            />
+            {selectionVisible && (
+              <ACheck
+                label={`${text("msg.select")} ${row.title}`}
+                checked={checked.includes(row.id)}
+                disabled={loading}
+                onChange={(value) =>
+                  onCheck(
+                    value
+                      ? [...new Set([...checked, row.id])]
+                      : checked.filter((id) => id !== row.id),
+                  )
+                }
+              />
+            )}
             <button
               type="button"
               className="min-w-0 flex-1 text-start aria-pressed:text-brand-500"
@@ -158,12 +180,20 @@ export default function SentWorkspace({
         aria-label={text("msg.preview")}
         aria-busy={detailLoading}
       >
-        <header className="mb-5 flex items-center justify-between gap-2">
-          <h2 className="font-semibold">{text("msg.preview")}</h2>
-          {detail && canView && (
-            <AButton onClick={() => onView(detail)}>
-              {text("msg.detail")}
-            </AButton>
+        <header className="mb-4 flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+          <MailOpenIcon aria-hidden="true" className="size-4" />
+          <h2 className="font-medium">{text("msg.preview")}</h2>
+          {detail && <span>#{detail.id}</span>}
+          {detail && canView && !detailLoading && !error && (
+            <button
+              aria-label={text("msg.detail")}
+              className="ms-auto grid size-6 place-items-center rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+              onClick={() => onView(detail)}
+              title={text("msg.detail")}
+              type="button"
+            >
+              <PanelRightOpenIcon aria-hidden="true" className="size-4" />
+            </button>
           )}
         </header>
         {detailLoading ? (
@@ -178,6 +208,9 @@ export default function SentWorkspace({
         ) : detail ? (
           <>
             <div className="flex flex-wrap gap-2 text-xs">
+              {detail.expired_at && detail.expired_at <= now && (
+                <span>{text("msg.expired")}</span>
+              )}
               <span className="rounded border px-2 py-1">
                 {text(`msg.${detail.type}`)}
               </span>
@@ -205,7 +238,10 @@ export default function SentWorkspace({
                 <>
                   <p className={mutedClass}>
                     {text("msg.recipientCount", {
-                      count: detail.recipient_ids?.length ?? detail.recipients?.length ?? 0,
+                      count:
+                        detail.recipient_ids?.length ??
+                        detail.recipients?.length ??
+                        0,
                     })}
                   </p>
                   <div className="mt-3 flex flex-wrap gap-2">

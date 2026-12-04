@@ -1,7 +1,9 @@
 <script setup lang="ts">
+  import axios from 'axios'
+  import { publishInput, type MessageDraft } from './publish-input'
   import { visitMessages } from '@/utils/message-attention'
 
-  import type { Msg, MsgInput, MsgUser } from '@/api/msg'
+  import type { Msg, MsgUser } from '@/api/msg'
 
   import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 
@@ -58,11 +60,17 @@
   const canRead = computed(() => hasPage(sent.value ? '/system/msg' : '/msg/inbox'))
   const canSend = computed(() => sent.value && canControl('send'))
   const canDelete = computed(() => canControl('delete'))
+  const selectionVisible = ref(true)
   const table = ref<TableInstance>()
   const checkedRows = ref<Msg[]>([])
   const checkedVisible = computed(() =>
     checkedRows.value.filter((row) => rows.value.some((item) => item.id === row.id))
   )
+  watch(selectionVisible, (visible) => {
+    if (visible) return
+    table.value?.clearSelection()
+    checkedRows.value = []
+  })
   const page = ref(1)
   const rows = ref<Msg[]>([])
   const defaultPageSize = useDefaultPageSize()
@@ -81,9 +89,14 @@
     sentView = ref('split'),
     summaryRevision = ref(0),
     previewId = ref<number>(),
+    publishedPreviewId = ref<number>(),
     preview = ref<Msg>(),
     previewLoading = ref(false),
     previewError = ref(false)
+  const sentViewOptions = computed(() => [
+    { value: 'split', label: $t('pc.msg.splitView'), icon: 'lucide:panel-left' },
+    { value: 'table', label: $t('pc.msg.tableView'), icon: 'lucide:table-2' }
+  ])
   let searchTimer: ReturnType<typeof setTimeout>,
     previewRun = 0
   const suggestions = ref<string[]>([])
@@ -108,6 +121,7 @@
   }
   function applyKeyword() {
     clearTimeout(searchTimer)
+    publishedPreviewId.value = undefined
     query.value = keyword.value.trim()
     search()
   }
@@ -130,6 +144,14 @@
       if (run === previewRun) previewLoading.value = false
     }
   }
+  function selectPublishedRow(row: Msg) {
+    publishedPreviewId.value = undefined
+    void selectPreview(row)
+  }
+  function changePage(value: number) {
+    publishedPreviewId.value = undefined
+    page.value = value
+  }
   const status = ref('')
   const type = ref('')
   const detailLoading = ref(false)
@@ -138,11 +160,11 @@
   const attempted = ref(false)
   const compose = ref(false)
   const sendError = ref('')
-  const form = ref<MsgInput>({
+  const form = ref<MessageDraft>({
     title: '',
     content: '',
     type: 'notice',
-    scope: 'all',
+    scope: '',
     recipient_ids: [],
     expired_at: null
   })
@@ -151,6 +173,7 @@
   const density = ref<'large' | 'default' | 'small'>('default')
   const bordered = ref(true)
   const striped = ref(true)
+  const sticky = ref(true)
   const visible = ref(['type', 'scope', 'published_at'])
   const listFields = computed(() =>
     [
@@ -168,9 +191,21 @@
   let generation = 0
   let userGeneration = 0
   let userTimer: ReturnType<typeof setTimeout>
-  let sendKey = ''
-  let lastPayload = ''
+  const pendingSends = reactive(new Map<string, string>())
+  const rejectedRecipients = ref('')
+  const signature = computed(() => JSON.stringify(publishInput(form.value)))
+  const awaitingReceipt = computed(() => pendingSends.has(signature.value))
+  const sendLabel = computed(() =>
+    awaitingReceipt.value ? 'confirmSend' : pendingSends.size ? 'sendAsNew' : 'send'
+  )
+  const recipientsRejected = computed(
+    () =>
+      form.value.scope === 'targeted' &&
+      !!rejectedRecipients.value &&
+      form.value.recipient_ids?.join(',') === rejectedRecipients.value
+  )
   const issues = computed(() => ({
+    scope: form.value.scope ? '' : $t('msg.scopeError'),
     title:
       !form.value.title.trim() || [...form.value.title.trim()].length > 200
         ? $t('msg.titleError')
@@ -185,6 +220,7 @@
         ? $t('msg.recipientError')
         : '',
     expiry:
+      !awaitingReceipt.value &&
       form.value.expired_at !== null &&
       (!Number.isFinite(form.value.expired_at) || form.value.expired_at <= Date.now())
         ? $t('msg.expiryError')
@@ -194,6 +230,7 @@
     if (!active.value && !props.embedded) return
     const current = ++generation
     if (!canRead.value) {
+      publishedPreviewId.value = undefined
       rows.value = []
       total.value = 0
       return
@@ -218,7 +255,13 @@
       rows.value = result.items
       total.value = result.t
       if (sent.value && sentView.value === 'split') {
-        const row = result.items.find((item) => item.id === previewId.value) ?? result.items[0]
+        const matchingPreview = result.items.find((item) => item.id === previewId.value)
+        if (
+          !matchingPreview &&
+          publishedPreviewId.value !== undefined &&
+          publishedPreviewId.value === previewId.value
+        ) return
+        const row = matchingPreview ?? result.items[0]
         if (!row) {
           previewRun++
           preview.value = undefined
@@ -284,6 +327,7 @@
     if (
       busy.value ||
       loading.value ||
+      !selectionVisible.value ||
       !checkedVisible.value.length ||
       (read ? sent.value || !canControl('mark-selected-read') : !canControl('delete-selected'))
     )
@@ -310,6 +354,7 @@
         if (!canControl(read ? 'mark-selected-read' : 'delete-selected')) break
         if (read) await msgApi.read(id)
         else await msgApi.remove(id, management)
+        if (id === publishedPreviewId.value) publishedPreviewId.value = undefined
         const row = rows.value.find((value) => value.id === id)
         if (row) table.value?.toggleRowSelection(row, false)
         checkedRows.value = checkedRows.value.filter((value) => value.id !== id)
@@ -333,6 +378,7 @@
     busy.value = true
     try {
       await msgApi.remove(row.id, sent.value)
+      if (row.id === publishedPreviewId.value) publishedPreviewId.value = undefined
       detailOpen.value = false
       msgChanged()
       await load()
@@ -371,40 +417,69 @@
       title: '',
       content: '',
       type: 'notice',
-      scope: 'all',
+      scope: '',
       recipient_ids: [],
       expired_at: null
     }
     attempted.value = false
     sendError.value = ''
-    sendKey = crypto.randomUUID()
-    lastPayload = ''
+    pendingSends.clear()
+    rejectedRecipients.value = ''
     compose.value = true
     void searchUsers('')
   }
   async function send() {
     attempted.value = true
-    if (Object.values(issues.value).some(Boolean)) return
+    const payload = publishInput(form.value)
+    if (
+      busy.value ||
+      !canControl('send') ||
+      recipientsRejected.value ||
+      !payload ||
+      Object.values(issues.value).some(Boolean)
+    )
+      return
     busy.value = true
     sendError.value = ''
+    const serialized = signature.value
+    const sendKey = pendingSends.get(serialized) ?? crypto.randomUUID()
     try {
-      const payload = {
-        ...form.value,
-        recipient_ids: form.value.scope === 'targeted' ? form.value.recipient_ids : []
-      }
-      const serialized = JSON.stringify(payload)
-      if (serialized !== lastPayload) {
-        sendKey = crypto.randomUUID()
-        lastPayload = serialized
-      }
-      await msgApi.send(payload, sendKey)
+      const published = await msgApi.send(payload, sendKey)
+      pendingSends.clear()
       compose.value = false
       ElMessage.success($t('msg.sent'))
+      if (sentView.value === 'split') {
+        publishedPreviewId.value = published.id
+        await selectPreview(published)
+      }
+      summaryRevision.value++
       msgChanged()
       if (page.value !== 1) page.value = 1
       else await load()
     } catch (e) {
-      sendError.value = (e as Error).message
+      if (
+        axios.isAxiosError(e) &&
+        !axios.isCancel(e) &&
+        (!e.response || e.response.status >= 500)
+      ) {
+        pendingSends.set(serialized, sendKey)
+      } else if (
+        axios.isAxiosError(e) &&
+        e.response?.data?.error_code === 'MSG_INVALID_RECIPIENT'
+      ) {
+        rejectedRecipients.value = payload.recipient_ids?.join(',') ?? ''
+      } else if (
+        pendingSends.has(serialized) &&
+        axios.isAxiosError(e) &&
+        e.response?.data?.error_code === 'MSG_NOT_FOUND'
+      ) {
+        pendingSends.clear()
+        compose.value = false
+        ElMessage.info($t('msg.sendWithdrawn'))
+        await load()
+      } else {
+        sendError.value = (e as Error).message
+      }
     } finally {
       busy.value = false
     }
@@ -418,7 +493,7 @@
         form.value.recipient_ids?.length ||
         form.value.expired_at !== null ||
         form.value.type !== 'notice' ||
-        form.value.scope !== 'all') &&
+        form.value.scope !== '') &&
       !(await ask($t('msg.unsaved')))
     )
       return false
@@ -434,6 +509,7 @@
     else page.value = 1
   }
   function resetSearch() {
+    publishedPreviewId.value = undefined
     keyword.value = ''
     query.value = ''
     scope.value = ''
@@ -443,6 +519,7 @@
   }
   defineExpose({ closeCompose })
   watch([sent, status, type, size, scope], () => {
+    publishedPreviewId.value = undefined
     page.value = 1
     detailOpen.value = false
     void load()
@@ -452,6 +529,7 @@
     checkedRows.value = []
   })
   watch(listFields, () => void load())
+  watch(sentView, () => (publishedPreviewId.value = undefined))
   watch(page, load)
   watch(canRead, load, { immediate: true })
   let timer: ReturnType<typeof setInterval>
@@ -471,6 +549,7 @@
   })
   onDeactivated(() => {
     active.value = false
+    publishedPreviewId.value = undefined
     generation++
     loading.value = false
   })
@@ -493,67 +572,94 @@
   <div class="message-page">
     <div
       data-testid="message-management"
-      class="msg-region space-y-5"
+      class="msg-region"
       :class="{ 'msg-fullscreen': isFullscreen }"
     >
       <SentSummary v-if="sent" :allowed="canRead" :revision="summaryRevision" />
       <ElCard shadow="never"
-        ><ElForm inline @submit.prevent="applyKeyword">
-          <ElFormItem v-if="sent" :label="$t('pc.msg.keyword')"
+        ><ElForm class="message-filters" inline @submit.prevent="applyKeyword">
+          <ElFormItem v-if="sent && canControl('query')" data-testid="message-search" :label="$t('pc.msg.keyword')"
             ><ElAutocomplete
               v-model="keyword"
               :aria-label="$t('pc.msg.searchMessages')"
               :placeholder="$t('pc.msg.searchMessages')"
               :fetch-suggestions="suggestKeyword"
               clearable
-              style="width: 300px"
+              style="width: 280px"
               @blur="scheduleKeyword"
               @select="applyKeyword"
               @keyup.enter="applyKeyword"
           /></ElFormItem>
-          <ElFormItem v-if="sent" :label="$t('pc.msg.scope')"
-            ><ElSelect v-model="scope" :aria-label="$t('pc.msg.scope')" style="width: 180px"
-              ><ElOption
-                v-for="value in ['', 'all', 'targeted']"
-                :key="value"
-                :value="value"
-                :label="$t(`pc.msg.${value || 'allScopes'}`)" /></ElSelect
-          ></ElFormItem>
           <ElFormItem v-if="!sent" :label="$t('msg.read')"
-            ><ElSelect v-model="status" :aria-label="$t('msg.read')" style="width: 240px"
+            ><ElSelect v-model="status" :empty-values="[null, undefined]" :aria-label="$t('msg.read')" style="width: 280px"
               ><ElOption
                 v-for="v in ['', 'unread', 'read']"
                 :key="v"
                 :value="v"
                 :label="$t(`msg.${v || 'allStatus'}`)" /></ElSelect></ElFormItem
           ><ElFormItem :label="$t('msg.type')"
-            ><ElSelect v-model="type" :aria-label="$t('msg.type')" style="width: 240px"
+            ><ElSelect v-model="type" :empty-values="[null, undefined]" :aria-label="$t('msg.type')" style="width: 280px"
               ><ElOption
                 v-for="v in ['', 'system', 'notice']"
                 :key="v"
                 :value="v"
                 :label="$t(`msg.${v || 'allTypes'}`)" /></ElSelect></ElFormItem
-          ><ElFormItem
-            ><ElButton @click="resetSearch">{{ $t('system.common.reset') }}</ElButton
-            ><ElButton type="primary" native-type="submit">{{
-              $t('system.common.search')
-            }}</ElButton></ElFormItem
+          ><ElFormItem v-if="sent" :label="$t('pc.msg.scope')">
+            <ElSelect
+              v-model="scope"
+              :empty-values="[null, undefined]"
+              data-testid="message-scope"
+              :aria-label="$t('pc.msg.scope')"
+              style="width: 200px"
+            >
+              <ElOption
+                v-for="value in ['', 'all', 'targeted']"
+                :key="value"
+                :value="value"
+                :label="$t(`pc.msg.${value || 'allScopes'}`)"
+              />
+            </ElSelect>
+          </ElFormItem>
+          <ElFormItem v-if="canControl('reset-query') || canControl('query')" class="message-filter-actions">
+            <ElButton v-if="canControl('reset-query')" @click="resetSearch">
+              {{ $t('system.common.reset') }}
+            </ElButton>
+            <ElButton
+              v-if="canControl('query')"
+              type="primary"
+              native-type="submit"
+              :loading="loading"
+              :aria-busy="loading"
+            >
+              {{ $t('system.common.search') }}
+            </ElButton>
+          </ElFormItem
           ></ElForm
         ></ElCard
       >
-      <ElCard shadow="never"
-        ><div class="mb-5 flex flex-wrap items-center justify-between gap-3"
+      <ElCard shadow="never" class="message-results">
+        <div v-if="sent" class="mb-4 flex justify-end" data-testid="message-result-caption">
+          <ElSegmented v-model="sentView" :options="sentViewOptions" data-testid="message-view">
+            <template #default="{ item }">
+              <span class="inline-flex items-center gap-1.5">
+                <ArtSvgIcon :icon="item.icon" aria-hidden="true" /> {{ item.label }}
+              </span>
+            </template>
+          </ElSegmented>
+        </div>
+        <div class="mb-5 flex flex-wrap items-center justify-between gap-3"
           ><div class="flex flex-wrap items-center gap-2"
-            ><ElButton v-if="canSend" type="primary" @click="newMessage">{{
-              $t('msg.send')
-            }}</ElButton
+            ><ElButton v-if="canSend" type="primary" @click="newMessage">
+              <template #icon><ArtSvgIcon icon="lucide:plus" /></template>
+              {{ $t('msg.send') }}
+            </ElButton
             ><ElButton
               v-if="!sent && canControl('read-all')"
               :disabled="loading || busy"
               @click="readAll"
               >{{ $t('msg.readAll') }}</ElButton
             >
-            <template v-if="canRead && checkedVisible.length">
+            <template v-if="canRead && selectionVisible && checkedVisible.length">
               <ElButton
                 data-testid="message-bulk-delete"
                 v-if="canControl('delete-selected')"
@@ -572,16 +678,15 @@
               >
             </template></div
           >
-          <ElRadioGroup v-if="sent" v-model="sentView" size="small"
-            ><ElRadioButton value="split">{{ $t('pc.msg.splitView') }}</ElRadioButton
-            ><ElRadioButton value="table">{{ $t('pc.msg.tableView') }}</ElRadioButton></ElRadioGroup
-          >
           <ResultToolbar
             v-model:size="density"
             v-model:visible="visible"
             v-model:bordered="bordered"
             v-model:striped="striped"
+            v-model:sticky="sticky"
             :fullscreen="embedded || isFullscreen"
+            :can-refresh="canControl('refresh')"
+            :loading="loading"
             :columns="
               ['type', 'scope', 'published_at'].map((key) => ({
                 key,
@@ -595,7 +700,14 @@
               }
             "
             @fullscreen="embedded ? emit('close') : fullscreen()"
-        /></div>
+          >
+            <template #column-options>
+              <ElCheckbox v-model="selectionVisible">
+                {{ $t('system.common.selection') }}
+              </ElCheckbox>
+            </template>
+          </ResultToolbar>
+        </div>
         <ElAlert v-if="!canRead" :title="$t('msg.noPermission')" type="info" /><div
           v-else-if="error"
           role="alert"
@@ -607,8 +719,11 @@
         <SentWorkspace
           v-if="sent && canRead && !error && sentView === 'split'"
           :rows="rows"
+          :total="total"
           :loading="loading"
+          :busy="busy"
           :checked="checkedVisible.map((row) => row.id)"
+          :show-selection="selectionVisible"
           :selected="preview"
           :selected-id="previewId"
           :detail-loading="previewLoading"
@@ -616,8 +731,11 @@
           :can-delete="canDelete"
           :visible="visible"
           :density="density"
+          :bordered="bordered"
+          :striped="striped"
+          :sticky="sticky"
           @check="(ids) => (checkedRows = rows.filter((row) => ids.includes(row.id)))"
-          @select="selectPreview"
+          @select="selectPublishedRow"
           @view="openDetail"
           @remove="remove"
           @retry="preview && selectPreview(preview)" />
@@ -630,8 +748,10 @@
           :size="density"
           :border="bordered"
           :stripe="striped"
+          :max-height="sticky ? 'calc(100vh - 360px)' : undefined"
           row-key="id"
           ><ElTableColumn
+            v-if="selectionVisible"
             type="selection"
             width="48"
             :label="$t('msg.selectAll')"
@@ -687,13 +807,14 @@
           ><template #empty><ElEmpty :description="$t('msg.empty')" /></template
         ></ElTable>
         <ElPagination
-          v-if="canRead"
-          class="mt-5"
-          v-model:current-page="page"
+          v-if="canRead && total > 0"
+          class="mt-5 justify-end"
+          :current-page="page"
           v-model:page-size="size"
           :total="total"
           :page-sizes="[10, 20, 50, 100]"
           layout="total,sizes,prev,pager,next"
+          @update:current-page="changePage"
       /></ElCard>
     </div>
     <ElDrawer v-model="detailOpen" :title="$t('msg.detail')" size="min(640px,100vw)"
@@ -714,6 +835,7 @@
       ></ElDrawer
     >
     <ElDrawer
+      data-testid="message-compose-drawer"
       :model-value="compose"
       :title="$t('msg.send')"
       size="min(720px,100vw)"
@@ -723,7 +845,12 @@
           if (await closeCompose()) done()
         }
       "
-      ><ElForm label-position="top" :disabled="busy" @submit.prevent="send">
+      ><ElForm
+        data-testid="message-editor"
+        label-position="top"
+        :disabled="busy"
+        @submit.prevent="send"
+      >
         <ElFormItem :label="$t('msg.title')" :error="attempted ? issues.title : ''"
           ><ElInput v-model="form.title" :aria-label="$t('msg.title')" /></ElFormItem
         ><ElFormItem :label="$t('msg.content')" :error="attempted ? issues.content : ''"
@@ -740,7 +867,7 @@
               :key="v"
               :value="v"
               :label="$t(`msg.${v}`)" /></ElSelect></ElFormItem
-        ><ElFormItem :label="$t('msg.scope')"
+        ><ElFormItem :label="$t('msg.scope')" :error="attempted ? issues.scope : ''"
           ><ElSelect v-model="form.scope" :aria-label="$t('msg.scope')"
             ><ElOption
               v-for="v in ['all', 'targeted']"
@@ -748,7 +875,7 @@
               :value="v"
               :label="$t(`msg.${v}`)" /></ElSelect></ElFormItem
         ><ElFormItem
-          v-if="form.scope === 'targeted'"
+          v-show="form.scope === 'targeted'"
           :label="$t('msg.recipients')"
           :error="attempted ? issues.recipients : ''"
           ><AssociationEditor
@@ -763,17 +890,48 @@
             :placeholder="$t('msg.noExpiry')"
             :aria-label="$t('msg.expiry')"
             @update:model-value="pickerChanged" /></ElFormItem
-        ><ElAlert v-if="sendError" :title="sendError" type="error" /></ElForm
+        ><ElAlert
+          v-if="awaitingReceipt"
+          :title="$t('msg.sendUnknown')"
+          type="warning"
+          :closable="false" />
+        <ElAlert
+          v-else-if="recipientsRejected"
+          :title="$t('msg.invalidRecipients')"
+          type="error"
+          :closable="false" />
+        <ElAlert v-else-if="sendError" :title="sendError" type="error" /></ElForm
       ><template #footer
         ><ElButton :disabled="busy" @click="closeCompose">{{ $t('msg.cancel') }}</ElButton
         ><ElButton :loading="busy" type="primary" @click="send">{{
-          $t('msg.send')
+          $t('msg.' + sendLabel)
         }}</ElButton></template
       ></ElDrawer
     >
   </div>
 </template>
 <style scoped>
+  .msg-region {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .message-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 24px;
+  }
+  .message-filters :deep(.el-form-item) {
+    margin: 0;
+  }
+  .message-filters .message-filter-actions {
+    margin-inline-start: auto;
+  }
+  .message-results {
+    flex: 1;
+    min-height: 360px;
+  }
   .msg-fullscreen {
     position: fixed;
     inset: 0;

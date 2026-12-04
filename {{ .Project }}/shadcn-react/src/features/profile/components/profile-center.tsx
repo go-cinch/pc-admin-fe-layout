@@ -1,8 +1,16 @@
 'use client';
+import { useSearchParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
-import { useAdminNow } from '@/features/admin/clock';
 import InboxComponent from '@/features/messages/inbox-feed';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Icons } from '@/components/icons';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { useLocale } from '@/features/i18n/locale-context';
+import type { PermissionNavigation } from '@/features/auth/api';
+import { useCatalogLabels } from '@/features/permissions/catalog-context';
+import { messagePermissions } from '@/features/messages/permissions';
+import MessageTypeIcon from '@/features/messages/message-type-icon';
 import {
   AButton,
   AdminDrawer,
@@ -12,72 +20,124 @@ import {
   panelClass,
   mutedClass
 } from '@/features/system/components/admin-ui';
-import { auditProfileFields } from '@/features/admin/field-selectors';
-import { getAuditList } from '@/features/admin/service';
-import { adminDate, type AuditEvent } from '@/features/admin/model';
+import { adminDate } from '@/features/admin/model';
+import ProfileActivity from './profile-activity';
 import { msgApi, msgChanged, type Msg } from '@/features/messages/api/service';
+
+const tabs = [
+  { value: 'overview', Icon: Icons.grid },
+  { value: 'account', Icon: Icons.contactCard },
+  { value: 'security', Icon: Icons.shieldCheck }
+] as const;
+
+function visiblePages(nodes: PermissionNavigation[]): PermissionNavigation[] {
+  return nodes.flatMap((node) => (node.menu_path ? [node] : visiblePages(node.children ?? [])));
+}
+
 export default function ProfileCenter({ children }: { children: ReactNode }) {
+  const pageParams = useSearchParams();
+  const { pick } = useLocale();
+  const { label } = useCatalogLabels();
   const text = useAdminText(),
     user = useAdminIdentity(),
-    [tab, setTab] = useState('overview'),
-    [inbox, setInbox] = useState(false);
-  const tabs = ['overview', 'account', 'security'];
+    [tab, setTab] = useState<(typeof tabs)[number]['value']>(
+      pageParams.get('tab') === 'security' ? 'security' : 'overview'
+    ),
+    [inbox, setInbox] = useState(false),
+    [target, setTarget] = useState<Pick<Msg, 'id' | 'title'>>();
+  const inboxAllowed = messagePermissions(user).inbox;
+  const [unread, setUnread] = useState<number>();
+  const inboxTrigger = useRef<HTMLElement>(null);
+
+  const queryTab = pageParams.get('tab');
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- A recovery link can change the query without leaving the profile.
+    if (queryTab === 'security') setTab('security');
+  }, [queryTab]);
+
+  useEffect(() => {
+    if (!inboxAllowed) {
+      // oxlint-disable-next-line react/set-state-in-effect -- Do not reopen the drawer after an inbox grant is revoked.
+      setInbox(false);
+      setUnread(undefined);
+    }
+  }, [inboxAllowed]);
+
+  function openInbox(row?: Pick<Msg, 'id' | 'title'>) {
+    if (!inboxAllowed) return;
+    inboxTrigger.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setTarget(row);
+    setInbox(true);
+  }
+
+  function closeInbox() {
+    setInbox(false);
+    requestAnimationFrame(() => inboxTrigger.current?.focus({ preventScroll: true }));
+  }
+
   const nav = useRef<HTMLDivElement>(null);
   const all = user?.permission.permission_scope === '*';
-  const features = [
-    ['/dashboard/overview', 'system-insights.overview'],
-    ['/system/user', 'system.menu.users'],
-    ['/system/role', 'system.menu.roles'],
-    ['/system/user-group', 'system.menu.groups'],
-    ['/system/action', 'system.menu.actions'],
-    ['/system/dictionary', 'system.menu.dictionary'],
-    ['/system/whitelist', 'system.menu.whitelist'],
-    ['/system/msg', 'msg.manage'],
-    ['/audit/login', 'audit.login'],
-    ['/audit/operation', 'audit.operation']
-  ].filter(
-    ([path]) =>
-      path === '/dashboard/overview' ||
-      user?.permission.menus.includes('*') ||
-      user?.permission.menus.includes(path)
+  const features = visiblePages(user?.permission.navigation ?? []).filter(
+    (node) => node.menu_path !== '/msg/inbox' && node.menu_path !== '/profile'
   );
+  const roleName = user?.role?.name;
+  const identity = [
+    [text('system.fields.username'), user?.username],
+    [text('profile-center.accountId'), user?.id],
+    [
+      text('profile-center.permissionScope'),
+      text(all ? 'profile-center.allPermissions' : 'profile-center.assignedPermissions')
+    ]
+  ];
   return (
     <div
-      className='grid items-start gap-5 xl:grid-cols-[248px_minmax(0,1fr)]'
+      className='mx-auto grid w-full max-w-[1560px] items-start gap-[22px] min-[761px]:grid-cols-[220px_minmax(0,1fr)] min-[1101px]:grid-cols-[248px_minmax(0,1fr)]'
       data-testid='profile-center'
     >
-      <aside className={panelClass} data-testid='profile-identity'>
-        <div className='text-center'>
-          <div className='mx-auto flex size-20 items-center justify-center rounded-full bg-primary/10 text-3xl text-primary'>
+      <aside
+        className='min-w-0 rounded-lg border border-t-4 border-t-primary bg-card'
+        data-testid='profile-identity'
+      >
+        <div className='px-6 pt-7 text-center'>
+          <div className='mx-auto flex size-[76px] items-center justify-center rounded-full bg-primary/10 text-3xl text-primary'>
             {user?.username.slice(0, 1).toLocaleUpperCase()}
           </div>
-          <h2 className='mt-4 text-xl font-semibold'>{user?.username}</h2>
-          <p className={cn(mutedClass, 'my-2')}>{user?.role?.name ?? '—'}</p>
-          <code className='break-all text-xs'>{user?.code}</code>
-          <div className='my-4'>
-            <AButton active onClick={() => setInbox(true)}>
-              {text('profile-center.openInbox')}
-            </AButton>
+          <h2 className='mt-[18px] mb-2.5 text-[22px] font-semibold wrap-anywhere'>
+            {user?.username ?? '—'}
+          </h2>
+          {roleName && <Badge variant='outline'>{roleName}</Badge>}
+          <div className='my-4 mb-[22px] text-xs text-muted-foreground'>
+            <span className='wrap-anywhere'>{user?.code || '—'}</span>
           </div>
+          {inboxAllowed && (
+            <Button
+              className='h-[38px] w-full justify-center gap-2'
+              data-testid='profile-open-inbox'
+              aria-label={text('profile-center.openInbox')}
+              onClick={() => openInbox()}
+            >
+              <Icons.mail className='size-4' aria-hidden='true' />
+              {text('msg.inbox')}
+              {!!unread && <Badge variant='secondary'>{unread > 99 ? '99+' : unread}</Badge>}
+            </Button>
+          )}
         </div>
-        <dl className='space-y-3 border-y py-4 text-sm'>
-          <div>
-            <dt className={mutedClass}>{text('profile-center.accountId')}</dt>
-            <dd>{user?.id}</dd>
-          </div>
-          <div>
-            <dt className={mutedClass}>{text('profile-center.permissionScope')}</dt>
-            <dd>
-              {text(all ? 'profile-center.allPermissions' : 'profile-center.assignedPermissions')}
-            </dd>
-          </div>
+        <dl className='mx-6 mt-6 hidden border-t pt-4 text-xs min-[761px]:block'>
+          {identity.map(([name, value]) => (
+            <div key={name} className='flex justify-between gap-3 py-2'>
+              <dt className={cn(mutedClass, 'shrink-0')}>{name}</dt>
+              <dd className='text-end wrap-anywhere'>{value ?? '—'}</dd>
+            </div>
+          ))}
         </dl>
         <div
           ref={nav}
           role='tablist'
+          aria-label={pick('Profile', '个人中心')}
           tabIndex={-1}
           aria-orientation='vertical'
-          className='mt-4 grid gap-2'
+          className='grid grid-cols-3 gap-1.5 px-2.5 pt-[18px] pb-5 min-[761px]:grid-cols-1 min-[761px]:px-3.5 min-[761px]:pb-6'
           onKeyDown={(event) => {
             const direction = (
               { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 } as Record<string, number>
@@ -86,18 +146,19 @@ export default function ProfileCenter({ children }: { children: ReactNode }) {
               event.key === 'Home'
                 ? 0
                 : event.key === 'End'
-                  ? 2
+                  ? tabs.length - 1
                   : direction === undefined
                     ? -1
-                    : (tabs.indexOf(tab) + direction + tabs.length) % tabs.length;
+                    : (tabs.findIndex((item) => item.value === tab) + direction + tabs.length) %
+                      tabs.length;
             if (next < 0) return;
             event.preventDefault();
-            setTab(tabs[next]);
+            setTab(tabs[next].value);
             const buttons = nav.current?.querySelectorAll<HTMLButtonElement>('[role=tab]');
             buttons?.[next]?.focus();
           }}
         >
-          {tabs.map((value) => (
+          {tabs.map(({ value, Icon }) => (
             <button
               role='tab'
               type='button'
@@ -106,150 +167,144 @@ export default function ProfileCenter({ children }: { children: ReactNode }) {
               aria-controls={`profile-panel-${value}`}
               aria-selected={tab === value}
               tabIndex={tab === value ? 0 : -1}
-              className='rounded-lg p-3 text-start text-sm aria-selected:bg-primary/10 aria-selected:text-primary'
+              className='flex items-center justify-center gap-1.5 rounded-lg px-2 py-3 text-start text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring aria-selected:bg-primary/10 aria-selected:text-primary min-[761px]:justify-start min-[761px]:gap-3 min-[761px]:px-3.5 min-[761px]:text-sm'
               onClick={() => setTab(value)}
             >
+              <Icon className='size-4 shrink-0' aria-hidden='true' />
               {text(`profile-center.${value}`)}
             </button>
           ))}
         </div>
       </aside>
       <div className='min-w-0'>
-        <section id={`profile-panel-${tab}`} role='tabpanel' aria-labelledby={`profile-tab-${tab}`}>
-          {tab === 'overview' ? (
-            <ProfileOverview onInbox={() => setInbox(true)} />
-          ) : tab === 'account' ? (
-            <section className={panelClass} data-testid='profile-account'>
-              <h2 className='text-lg font-semibold'>{text('profile-center.account')}</h2>
-              <dl className='my-6 grid gap-5 sm:grid-cols-2'>
-                {[
-                  ['profile-center.accountId', user?.id],
-                  ['profile-center.accountCode', user?.code],
-                  ['system.fields.username', user?.username],
-                  ['system.fields.role', user?.role?.name]
-                ].map(([key, value]) => (
-                  <div key={String(key)}>
-                    <dt className={mutedClass}>{text(String(key))}</dt>
-                    <dd className='mt-2 break-words'>{value ?? '—'}</dd>
-                  </div>
-                ))}
-              </dl>
-              <h3 className='mb-3 border-t pt-5 font-semibold'>
-                {text('profile-center.accessibleFeatures')}
-              </h3>
-              <div className='flex flex-wrap gap-2'>
-                {features.map(([path, key]) => (
-                  <span key={path} className='rounded border px-2 py-1 text-sm'>
-                    {text(key)}
-                  </span>
-                ))}
-              </div>
-            </section>
-          ) : (
-            <section className={panelClass}>
-              <h2 className='mb-4 text-lg font-semibold'>{text('profile-center.security')}</h2>
-              <p className='mb-5 rounded-lg border border-amber-500/40 p-3 text-sm'>
-                {text('profile-center.passwordNotice')}
-              </p>
-              {children}
-            </section>
-          )}
+        <section
+          id='profile-panel-overview'
+          role='tabpanel'
+          hidden={tab !== 'overview'}
+          aria-labelledby='profile-tab-overview'
+        >
+          <ProfileOverview
+            key={user?.id}
+            onInbox={openInbox}
+            unread={unread}
+            onUnread={setUnread}
+          />
         </section>
+        {tab !== 'overview' && (
+          <section
+            id={`profile-panel-${tab}`}
+            role='tabpanel'
+            aria-labelledby={`profile-tab-${tab}`}
+          >
+            {tab === 'account' ? (
+              <section className={cn(panelClass, 'p-7')} data-testid='profile-account'>
+                <h2 className='text-lg font-semibold'>{text('profile-center.account')}</h2>
+                <dl className='my-6 grid gap-5 sm:grid-cols-2'>
+                  {[
+                    ['system.fields.username', user?.username],
+                    ['system.fields.role', roleName],
+                    ['profile-center.accountId', user?.id],
+                    ['profile-center.accountCode', user?.code]
+                  ].map(([key, value]) => (
+                    <div key={String(key)}>
+                      <dt className={mutedClass}>{text(String(key))}</dt>
+                      <dd className='mt-2 break-words'>
+                        {key === 'system.fields.role' && value ? (
+                          <Badge variant='outline'>{value}</Badge>
+                        ) : (
+                          (value ?? '—')
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                {(features.length > 0 || inboxAllowed) && (
+                  <div className='border-t pt-6'>
+                    <h3 className='mb-4 font-medium'>
+                      {text('profile-center.accessibleFeatures')}
+                    </h3>
+                    <div className='flex flex-wrap gap-2'>
+                      {features.map((node) => (
+                        <Badge key={node.resource_key} variant='outline'>
+                          {label('resources', node.resource_key)}
+                        </Badge>
+                      ))}
+                      {inboxAllowed && <Badge variant='outline'>{text('msg.inbox')}</Badge>}
+                    </div>
+                  </div>
+                )}
+              </section>
+            ) : (
+              <section className={cn(panelClass, 'p-0')}>
+                <h2 className='border-b px-[26px] pt-[22px] pb-[18px] text-lg font-semibold'>
+                  {text('profile-center.security')}
+                </h2>
+                {children}
+              </section>
+            )}
+          </section>
+        )}
       </div>
-      <AdminDrawer bare open={inbox} title={text('msg.feedCenter')} onClose={() => setInbox(false)}>
-        <InboxComponent onClose={() => setInbox(false)} />
-      </AdminDrawer>
+      {inboxAllowed && inbox && (
+        <AdminDrawer bare open title={text('msg.feedCenter')} onClose={closeInbox}>
+          <InboxComponent initialTarget={target} onClose={closeInbox} />
+        </AdminDrawer>
+      )}
     </div>
   );
 }
-export function ProfileOverview({ onInbox }: { onInbox: () => void }) {
-  const now = useAdminNow();
+function ProfileOverview({
+  onInbox,
+  unread,
+  onUnread
+}: {
+  onInbox: (row?: Pick<Msg, 'id' | 'title'>) => void;
+  unread: number | undefined;
+  onUnread: (count: number | undefined) => void;
+}) {
   const text = useAdminText(),
     zone = useAdminTimezone(),
     user = useAdminIdentity();
-  const [kind, setKind] = useState<'login' | 'operation'>('login'),
-    [activity, setActivity] = useState<AuditEvent[]>([]),
-    [activityLoading, setActivityLoading] = useState(false),
-    [activityError, setActivityError] = useState(false),
-    [retryActivity, setRetryActivity] = useState(0);
+  const userId = user?.id;
   const [messages, setMessages] = useState<Msg[]>([]),
-    [unread, setUnread] = useState<number>(),
     [messagesLoading, setMessagesLoading] = useState(true),
     [messagesError, setMessagesError] = useState(false),
     [retryMessages, setRetryMessages] = useState(0),
-    [selected, setSelected] = useState<Msg>(),
-    [detailLoading, setDetailLoading] = useState(false),
-    [detailError, setDetailError] = useState(false),
     [busy, setBusy] = useState(false);
-  const detailRun = useRef(0);
-  const kinds = useMemo(
-    () =>
-      (['login', 'operation'] as const).filter((value) =>
-        user?.permission.permission_scope === '*' || user?.permission.menus.includes(`/audit/${value}`)
-      ),
-    [user?.permission]
-  );
-  useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- Synchronize the local view with its remote query or controlled preference.
-    if (!kinds.includes(kind) && kinds.length) setKind(kinds[0]);
-  }, [kinds, kind]);
-  useEffect(() => {
-    let active = true;
-    // oxlint-disable-next-line react/set-state-in-effect -- Synchronize the local view with its remote query or controlled preference.
-    setActivity([]);
-    setActivityError(false);
-    if (!user || !kinds.includes(kind)) return;
-    setActivityLoading(true);
-    const to = Date.now();
-    getAuditList(kind, {
-      f: auditProfileFields[kind],
-      username: user.username,
-      from: to - 30 * 86400000,
-      to,
-      p: 1,
-      s: 6,
-      sort: 'newest',
-      time_zone: zone
-    })
-      .then((data) => {
-        if (active) setActivity(data.items);
-      })
-      .catch(() => {
-        if (active) setActivityError(true);
-      })
-      .finally(() => {
-        if (active) setActivityLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [user?.id, user?.username, kinds, kind, zone, retryActivity]);
+  const permissions = messagePermissions(user);
+  const canReadAll = permissions.control(false, 'read-all');
+  const canViewDetail = permissions.control(false, 'view-detail');
   useEffect(() => {
     let active = true,
       run = 0;
-    if (!user) return;
+    if (!userId || !permissions.inbox) return;
     async function load() {
       if (document.hidden) return;
       const current = ++run;
       setMessagesLoading(true);
       setMessagesError(false);
       try {
-        const [list, status] = await Promise.all([
+        const [list, count] = await Promise.allSettled([
           msgApi.list(false, {
             f: 'id,title,type,published_at,read_at',
             p: 1,
             s: 3
           }),
-          msgApi.count(user?.id)
+          msgApi.count(userId)
         ]);
         if (active && run === current) {
-          setMessages(list.items);
-          setUnread(status.count);
+          setMessages(list.status === 'fulfilled' ? list.value.items : []);
+          setMessagesError(list.status === 'rejected');
+          onUnread(
+            list.status === 'fulfilled' && count.status === 'fulfilled'
+              ? count.value.count
+              : undefined
+          );
         }
       } catch {
         if (active && run === current) {
           setMessagesError(true);
-          setUnread(undefined);
+          onUnread(undefined);
         }
       } finally {
         if (active && run === current) setMessagesLoading(false);
@@ -262,34 +317,13 @@ export function ProfileOverview({ onInbox }: { onInbox: () => void }) {
     return () => {
       active = false;
       run++;
-      detailRun.current++;
       clearInterval(timer);
       window.removeEventListener('cinch-msg-changed', load);
       document.removeEventListener('visibilitychange', load);
     };
-  }, [user?.id, retryMessages]);
-  async function openMessage(row: Msg) {
-    const run = ++detailRun.current;
-    setSelected(row);
-    setDetailLoading(true);
-    setDetailError(false);
-    try {
-      const data = await msgApi.get(row.id, false);
-      if (run !== detailRun.current) return;
-      setSelected(data);
-      if (!data.read_at) {
-        await msgApi.read(data.id);
-        msgChanged();
-        if (run === detailRun.current) setSelected({ ...data, read_at: now });
-      }
-    } catch {
-      if (run === detailRun.current) setDetailError(true);
-    } finally {
-      if (run === detailRun.current) setDetailLoading(false);
-    }
-  }
+  }, [userId, permissions.inbox, retryMessages, onUnread]);
   async function readAll() {
-    if (busy || !unread) return;
+    if (busy || !unread || !canReadAll) return;
     setBusy(true);
     try {
       await msgApi.readAll();
@@ -302,144 +336,91 @@ export function ProfileOverview({ onInbox }: { onInbox: () => void }) {
   }
   return (
     <div className='space-y-5'>
-      <section className={panelClass} data-testid='profile-messages'>
-        <div className='mb-4 flex flex-wrap justify-between gap-3'>
-          <h2 className='text-lg font-semibold'>
-            {text('msg.inbox')} {unread ? `(${unread})` : ''}
-          </h2>
-          <AButton disabled={!unread || busy} onClick={() => void readAll()}>
-            {text('msg.readAll')}
-          </AButton>
-        </div>
-        {messagesLoading ? (
-          <div className='h-40 animate-pulse rounded bg-muted' />
-        ) : messagesError ? (
-          <div role='alert'>
-            {text('msg.error')}
-            <AButton onClick={() => setRetryMessages((value) => value + 1)}>
-              {text('msg.retry')}
-            </AButton>
-          </div>
-        ) : messages.length ? (
-          <div className='divide-y'>
-            {messages.map((row) => (
-              <button
-                type='button'
-                className='flex w-full items-start justify-between gap-4 py-4 text-start'
-                key={row.id}
-                onClick={() => void openMessage(row)}
-              >
-                <span>
-                  <span className='me-2 rounded border px-2 py-1 text-xs'>
-                    {text(`msg.${row.type}`)}
-                  </span>
-                  <strong className={!row.read_at ? 'font-semibold' : 'font-normal'}>
-                    {row.title}
-                  </strong>
-                </span>
-                <time className='shrink-0 text-xs opacity-60'>
-                  {adminDate(row.published_at, zone)}
-                </time>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className={mutedClass}>{text('msg.empty')}</p>
-        )}
-        <div className='mt-4 border-t pt-4'>
-          <AButton onClick={onInbox}>{text('profile-center.openInbox')}</AButton>
-        </div>
-      </section>
-      <section className={panelClass} data-testid='profile-activity'>
-        <div className='mb-4 flex flex-wrap justify-between gap-3'>
-          <h2 className='text-lg font-semibold'>{text('profile-center.recentActivity')}</h2>
-          <div className='flex gap-2'>
-            {kinds.map((value) => (
-              <AButton key={value} active={kind === value} onClick={() => setKind(value)}>
-                {text(`profile-center.${value}`)}
+      {permissions.inbox && (
+        <section
+          className={cn(panelClass, 'p-0')}
+          data-testid='profile-messages'
+          aria-busy={messagesLoading}
+        >
+          <header className='flex min-h-16 items-center justify-between gap-3 px-6'>
+            <div className='flex flex-wrap items-center gap-2'>
+              <h2 className='text-base font-semibold'>{text('msg.inbox')}</h2>
+              {unread !== undefined && (
+                <Badge variant='outline' data-testid='profile-unread'>
+                  {text('msg.count', { count: unread })}
+                </Badge>
+              )}
+            </div>
+            <Button variant='link' disabled={busy} onClick={() => onInbox()}>
+              {text('profile-center.viewAll')}
+            </Button>
+          </header>
+          {messagesError ? (
+            <div className='flex items-center justify-between gap-3 px-6 pb-4' role='alert'>
+              {text('msg.error')}
+              <AButton onClick={() => setRetryMessages((value) => value + 1)}>
+                {text('msg.retry')}
               </AButton>
-            ))}
-          </div>
-        </div>
-        <p className={cn(mutedClass, 'mb-3')}>
-          {text('profile-center.activityRange', { count: 6 })}
-        </p>
-        {!kinds.length ? (
-          <p>{text('profile-center.noActivityAccess')}</p>
-        ) : activityLoading ? (
-          <div className='h-56 animate-pulse rounded bg-muted' />
-        ) : activityError ? (
-          <div role='alert'>
-            {text('audit.loadError')}
-            <AButton onClick={() => setRetryActivity((value) => value + 1)}>
-              {text('audit.retry')}
-            </AButton>
-          </div>
-        ) : activity.length ? (
-          <div className='divide-y'>
-            {activity.map((row) => (
-              <div key={row.id} className='flex flex-wrap justify-between gap-3 py-4 text-sm'>
-                <div>
-                  <strong>
-                    {kind === 'login'
-                      ? text(
-                          row.status < 400
-                            ? 'profile-center.loginSuccess'
-                            : 'profile-center.loginFailure'
-                        )
-                      : row.operation
-                        ? text(`audit.operationTypes.${row.operation}`)
-                        : row.method}
-                  </strong>
-                  <p className={mutedClass}>
-                    {row.ip} · {kind === 'operation' ? row.path : row.user_agent}
-                  </p>
-                </div>
-                <time className='text-xs opacity-60'>{adminDate(row.occurred_at, zone)}</time>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p>{text('profile-center.noActivity')}</p>
-        )}
-        {kinds.length > 0 &&
-          (user?.permission.menus.includes('*') ||
-            user?.permission.menus.includes(`/audit/${kind}`)) && (
-            <a
-              className='mt-4 inline-block text-primary hover:underline'
-              href={`/audit/${kind}?username=${encodeURIComponent(user?.username ?? '')}&days=30`}
-            >
-              {text('profile-center.viewAudit')}
-            </a>
+            </div>
+          ) : messagesLoading && !messages.length ? (
+            <div className='mx-6 grid min-h-[200px] gap-2 pb-2'>
+              {[0, 1, 2].map((index) => (
+                <div className='h-14 animate-pulse rounded bg-muted' key={index} />
+              ))}
+            </div>
+          ) : messages.length ? (
+            <div className='mx-6 min-h-[200px] divide-y pb-2'>
+              {messages.map((row) => (
+                <button
+                  type='button'
+                  className='group flex w-full items-start gap-3.5 py-[18px] text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50'
+                  key={row.id}
+                  aria-label={row.title}
+                  data-read={!!row.read_at}
+                  data-testid='profile-message'
+                  disabled={busy || !canViewDetail}
+                  onClick={() => onInbox(row)}
+                >
+                  <MessageTypeIcon type={row.type} label={text(`msg.${row.type}`)} />
+                  <span className='grid min-w-0 flex-1 gap-1.5 text-sm'>
+                    <span className={cn('truncate group-hover:text-primary', !row.read_at && 'font-semibold')}>
+                      {row.title}
+                    </span>
+                    <span className='flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums'>
+                      <span>{text(`msg.${row.type}`)}</span>
+                      <time>{adminDate(row.published_at, zone)}</time>
+                    </span>
+                  </span>
+                  {!row.read_at && (
+                    <span
+                      className='mt-2 size-1.5 shrink-0 rounded-full bg-primary'
+                      aria-label={text('msg.unread')}
+                    />
+                  )}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className={cn(mutedClass, 'grid min-h-[200px] place-content-center gap-2 text-center')}>
+              <Icons.inbox aria-hidden='true' className='mx-auto size-8' />
+              <p>{text('msg.empty')}</p>
+            </div>
           )}
-      </section>
-      <AdminDrawer
-        open={!!selected}
-        title={text('msg.detail')}
-        onClose={() => {
-          detailRun.current++;
-          setSelected(undefined);
-        }}
-      >
-        {detailLoading ? (
-          <div className='h-48 animate-pulse rounded bg-muted' />
-        ) : detailError ? (
-          <div role='alert'>
-            {text('msg.detailError')}
-            {selected && (
-              <AButton onClick={() => void openMessage(selected)}>{text('msg.retry')}</AButton>
-            )}
-          </div>
-        ) : (
-          selected && (
-            <>
-              <h2 className='mb-3 text-xl font-semibold'>{selected.title}</h2>
-              <time className={mutedClass}>{adminDate(selected.published_at, zone)}</time>
-              <div className='mt-5 whitespace-pre-wrap break-words'>{selected.content}</div>
-            </>
-          )
-        )}
-      </AdminDrawer>
+          {!!unread && !messagesError && canReadAll && (
+            <footer className='flex justify-end border-t px-6 py-2'>
+              <Button
+                variant='link'
+                disabled={messagesLoading || busy}
+                aria-busy={busy}
+                onClick={() => void readAll()}
+              >
+                {text('msg.readAll')}
+              </Button>
+            </footer>
+          )}
+        </section>
+      )}
+      <ProfileActivity />
     </div>
   );
 }

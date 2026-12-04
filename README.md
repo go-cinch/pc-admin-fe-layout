@@ -1,6 +1,6 @@
 # Go-Cinch PC Admin Layout
 
-Generate PC and H5 admin frontends integrated with `chi-auth-layout` using Scaffold.
+Generate PC admin frontends integrated with `chi-auth-layout` using Scaffold.
 The repository follows the backend layout: `scaffold.yml` defines generation
 parameters, `{{ .Project }}/<ui>` contains each UI template, and the Makefile
 provides generation and validation commands.
@@ -10,9 +10,6 @@ The additional **`tail-react`** option uses TailAdmin, React 19, Vite, and
 Tailwind CSS 4. **`art-eleplus-vue3`** uses Art Design Pro, Vue 3, and
 Element Plus. **`shadcn-react`** uses Next.js 16, React 19, and shadcn/ui.
 `vben`, `tail`, `art`, and `shadcn` are aliases for those options.
-**`tdesign-vue3-h5`** (alias **`tdesign-h5`**) implements the Moonwhite
-mobile-admin prototype with Vue 3 and Tencent TDesign Mobile Vue. Its standalone
-application uses pnpm 10.2.0 and a committed lockfile.
 
 ## Generate a Project
 
@@ -32,8 +29,6 @@ make full PROJECT=my-admin UI=tail-react OUTPUT_DIR=/path/to/projects
 make full PROJECT=my-admin UI=art-eleplus-vue3 OUTPUT_DIR=/path/to/projects
 # Generate the shadcn/ui option (Bun lockfile retained)
 make full PROJECT=my-admin UI=shadcn-react OUTPUT_DIR=/path/to/projects
-# Generate the TDesign H5 option
-make full PROJECT=my-admin UI=tdesign-vue3-h5 OUTPUT_DIR=/path/to/projects
 # Supported alias
 make full PROJECT=my-admin UI=vben
 # Override production API URLs
@@ -42,12 +37,30 @@ make full PROJECT=my-admin \
   VITE_GLOB_AUTH_API_URL=https://auth.example.com
 ```
 
-## Vben login animation
+Web frontends default to port `3000` and use `http://127.0.0.1:8080`
+as the development Auth upstream. Use `HTTP_PORT` with `make full` or
+`make local` to select a different port. Direct Scaffold commands accept
+`http_port=<port>`. Set `AUTH_PROXY_TARGET` in the shell or the generated
+development environment to point to another Auth service. `make local`
+preserves existing ignored development settings across regeneration.
 
-`LOGIN_ANIMATION_DURATION_MS` controls the time budget for the sailing animation
-after a successful login. The default is `2000` milliseconds. Set it to `0` to
-keep the illustration static and continue immediately, or use a positive integer
-such as `500` for a shorter animation.
+## Vben login illustration
+
+Set `USE_VBEN_LOGIN_ILLUSTRATION=true` to generate the original Vben login
+illustration. After a successful login, navigation continues without waiting for
+a docking animation. The default is `false`, which generates the ship scene.
+
+```bash
+make full PROJECT=my-admin UI=vben USE_VBEN_LOGIN_ILLUSTRATION=true
+make local DEMO=vben-antd-vue3 USE_VBEN_LOGIN_ILLUSTRATION=true
+```
+
+Direct Scaffold commands accept `use_vben_login_illustration=true`.
+
+For the ship scene, `LOGIN_ANIMATION_DURATION_MS` controls the time budget for
+the sailing animation after a successful login. The default is `2000`
+milliseconds. Set it to `0` to keep the ship scene static and continue
+immediately, or use a positive integer such as `500` for a shorter animation.
 
 ```bash
 make full PROJECT=e2e-admin UI=vben LOGIN_ANIMATION_DURATION_MS=0
@@ -108,9 +121,9 @@ brand favicon and omit the bundled ICO.
 The original absolute path is not stored in the generated application. Direct
 Scaffold generation must use `--run-hooks=always` for copying and flattening.
 
-Vben defaults both production API URLs to `/api/auth` for every brand.
-Route that path to Auth on the frontend's origin. Explicit `VITE_GLOB_API_URL`
-and `VITE_GLOB_AUTH_API_URL` override the defaults.
+All UI templates default `VITE_GLOB_API_URL` and `VITE_GLOB_AUTH_API_URL` to
+`/api/auth`. Explicit Scaffold or Make values override these defaults.
+For Vben, route `/api/auth` to Auth on the frontend's origin for every brand.
 Branding and local-logo customization currently apply to Vben only.
 
 `make local` preserves an existing Vben `.env`, including its title; use `make full`

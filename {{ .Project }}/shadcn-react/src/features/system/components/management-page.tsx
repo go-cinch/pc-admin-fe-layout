@@ -1,5 +1,11 @@
 'use client';
-import { authorizedGroupMemberDelta, groupMemberAccess, hasManagementControl, hasManagementPage } from '../management-access';
+import {
+  authorizedGroupMemberDelta,
+  groupMemberAccess,
+  hasManagementControl,
+  hasManagementPage
+} from '../management-access';
+import { usePublicOptions } from '@/features/auth/public-options';
 import type { UserInfo } from '@/features/auth/api';
 import { systemListFields } from '../list-fields';
 import PermissionResultCell from '@/features/permissions/result-cell';
@@ -9,7 +15,6 @@ import PermissionAssignment from '@/features/permissions/assignment';
 import type { ActionResourceBinding, ActionConfig } from '@/features/permissions/types';
 import {
   authorizedEditorPayload,
-  canDeleteAssignedRecord,
   canManageDefinition,
   isAssignmentField,
   isExistingCredentialField
@@ -17,11 +22,13 @@ import {
 import { cn } from '@/lib/utils';
 import { useDefaultPageSize } from '@/features/admin/page-size';
 import { StyledSelect, RelationPicker } from './record-selects';
-import ResultToolbar from './result-toolbar';
+import ResultToolbar, { ResultFullscreen, ResultRefresh, TableRowsIcon } from './result-toolbar';
+import ResultPagination from './result-pagination';
 import ActiveFilters from './active-filters';
 import ManagementOverview from './management-overview';
 import ResourceCards from './resource-cards';
 import RecordDetail from './record-detail';
+import RecordOperationConfirmation from './record-operation-confirmation';
 import AssociationEditor from './association-editor';
 import GroupMemberEditor from './group-member-editor';
 import RuleListEditor from './rule-list-editor';
@@ -31,11 +38,12 @@ import {
   adminDate,
   changedFields,
   parseAdminDateTime,
+  recordName,
+  selectedGroupNames,
   type AdminQuery,
   type AdminRecord
 } from '@/features/admin/model';
 
-import { isBadGatewayError } from '@/features/admin/request-error';
 import PageContainer from '@/components/layout/page-container';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -55,28 +63,39 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/features/auth/auth-context';
 import { useLocale, type Locale } from '@/features/i18n/locale-context';
-import {
-  IconChevronDown,
-  IconChevronUp,
-  IconEdit,
-  IconLock,
-  IconPlus,
-  IconSearch,
-  IconTrash,
-  IconUserCheck,
-  IconX
-} from '@tabler/icons-react';
+import { Icons } from '@/components/icons';
 import * as React from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
-import { createRecord, deleteRecords, listActionGroups, listRecords, updateRecord } from '../api';
-import { resourceConfigs } from '../config';
+import {
+  lockAccount,
+  unlockAccount,
+  resetAccountPassword,
+  resetAuthenticator,
+  createRecord,
+  deleteRecords,
+  listActionGroups,
+  listRecords,
+  updateRecord
+} from '../api';
+import { normalizeFilterDraft, resourceConfigs } from '../config';
 import type { FieldConfig, ResourceKind, SystemRecord } from '../types';
 import { isValidPassword, isValidUsername } from '@/features/auth/validation';
 
 type Density = 'compact' | 'default' | 'loose';
 const dictionaryKeyPattern = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
-
+const defaultUserColumns = [
+  'username',
+  'email',
+  'role',
+  'status',
+  'login_count',
+  'last_logged_in_at',
+  'metadata'
+];
+type ListSnapshot = { projection: string; size: number; records: SystemRecord[]; total: number };
+const recentLists = new WeakMap<UserInfo, Map<ResourceKind, ListSnapshot>>();
 
 function initialValues(resource: ResourceKind, record?: SystemRecord) {
   const result: Record<string, unknown> = {};
@@ -328,9 +347,9 @@ function JsonPreview({ value, locale }: { value: unknown; locale: Locale }) {
   );
 }
 
-function loadHistory() {
+function loadHistory(key: string) {
   try {
-    const value = JSON.parse(localStorage.getItem('shadcn-system-filter-history') || '{}');
+    const value = JSON.parse(localStorage.getItem(key) || '{}');
     return value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, string[]>)
       : {};
@@ -340,43 +359,113 @@ function loadHistory() {
 }
 
 export function ManagementPage({ resource }: { resource: ResourceKind }) {
-  const config = resourceConfigs[resource];
+  const publicOptions = usePublicOptions();
+  const config = React.useMemo(() => {
+    const base = resourceConfigs[resource];
+    if (resource !== 'user' || !publicOptions?.email_enabled) return base;
+    const columns = [...base.columns];
+    columns.splice(2, 0, { key: 'email', label: 'Email / 邮箱' });
+    return { ...base, columns };
+  }, [resource, publicOptions?.email_enabled]);
   const auth = useAuth();
   const latestUser = React.useRef(auth.user);
-  React.useEffect(() => { latestUser.current = auth.user; }, [auth.user]);
+  React.useEffect(() => {
+    latestUser.current = auth.user;
+  }, [auth.user]);
   const { locale, pick, timezone } = useLocale();
   const text = useAdminText();
-  const [view, setView] = React.useState<'cards' | 'matrix' | 'table'>(
-    resource === 'user' ? 'table' : resource === 'action' ? 'matrix' : 'cards'
+  const entity = {
+    action: text('system.action.entity'),
+    dictionary: text('system.dictionary.entity'),
+    role: pick('Role', '角色'),
+    user: text('system.user.entity'),
+    'user-group': text('system.userGroup.entity'),
+    whitelist: text('system.whitelist.entity')
+  }[resource];
+  const defaultView = resource === 'user' ? 'table' : resource === 'action' ? 'matrix' : 'cards';
+  const initialColumns =
+    resource === 'user' ? defaultUserColumns : config.columns.map(({ key }) => key);
+  const defaultProjection = systemListFields(
+    resource,
+    defaultView,
+    initialColumns.filter((key) => key !== 'email' || publicOptions?.email_enabled)
   );
+  const [view, setView] = React.useState<'cards' | 'matrix' | 'table'>(defaultView);
   const [summaryRevision, setSummaryRevision] = React.useState(0);
   const [detailRecord, setDetailRecord] = React.useState<AdminRecord>();
+  const [detailFocus, setDetailFocus] = React.useState<'button' | 'menu'>();
   const [memberAdded, setMemberAdded] = React.useState<number[]>([]);
   const [memberRemoved, setMemberRemoved] = React.useState<number[]>([]);
   const [discardOpen, setDiscardOpen] = React.useState(false);
-  function closeEditor() {
-    if (saving) return;
-    if (
-      JSON.stringify(values) !== JSON.stringify(initialEditorValues) ||
-      memberAdded.length ||
-      memberRemoved.length
-    )
-      setDiscardOpen(true);
-    else setOpen(false);
+  const returnToDetails = React.useRef(false);
+  function finishClosingEditor() {
+    setOpen(false);
+    if (returnToDetails.current && editing && canNow('view-detail')) setDetailRecord(editing);
+    returnToDetails.current = false;
   }
-  const [records, setRecords] = React.useState<SystemRecord[]>([]);
-  const [total, setTotal] = React.useState(0);
-  const [page, setPage] = React.useState(1);
+  function editorHasChanges() {
+    return (
+      JSON.stringify(values) !== JSON.stringify(initialEditorValues) ||
+      bindings !== undefined ||
+      memberAdded.length > 0 ||
+      memberRemoved.length > 0
+    );
+  }
+  function closeEditor(showDetails = false) {
+    if (saving) return;
+    returnToDetails.current = showDetails;
+    if (editorHasChanges()) setDiscardOpen(true);
+    else finishClosingEditor();
+  }
   const defaultSize = useDefaultPageSize();
+  const routeQuery = useSearchParams().toString();
+  const routeFilterDraft = React.useMemo(() => {
+    const query = new URLSearchParams(routeQuery);
+    const keys = [
+      ...config.filters.map(({ key }) => key),
+      'created_from',
+      'created_to',
+      'last_logged_in_from',
+      'last_logged_in_to',
+      'has_permissions',
+      'has_members',
+      'group_exact',
+      'groups_all',
+      'groups_exact'
+    ];
+    return Object.fromEntries(
+      keys.map((key) => [key, query.get(key) ?? '']).filter(([, value]) => value !== '')
+    );
+  }, [config.filters, routeQuery]);
+  const snapshot =
+    auth.user && typeof window !== 'undefined' && !window.location.search
+      ? recentLists.get(auth.user)?.get(resource)
+      : undefined;
+  const cachedList =
+    snapshot?.projection === defaultProjection && snapshot.size === defaultSize
+      ? snapshot
+      : undefined;
+  const [records, setRecords] = React.useState<SystemRecord[]>(() => cachedList?.records ?? []);
+  const [total, setTotal] = React.useState(() => cachedList?.total ?? 0);
+  const [page, setPage] = React.useState(1);
   const [size, setSize] = React.useState(defaultSize);
   React.useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- Synchronize the local view with its remote query or controlled preference.
     setSize(defaultSize);
     setPage(1);
   }, [defaultSize]);
-  const [filterDraft, setFilterDraft] = React.useState<Record<string, string>>({});
-  const [activeFilters, setActiveFilters] = React.useState<Record<string, string>>({});
-  const filterDraftRef = React.useRef<Record<string, string>>({});
+  const [filterDraft, setFilterDraft] = React.useState(routeFilterDraft);
+  const [activeFilters, setActiveFilters] = React.useState(() =>
+    normalizeFilterDraft(resource, routeFilterDraft)
+  );
+  const filterDraftRef = React.useRef(routeFilterDraft);
+  const lastRouteFilterDraft = React.useRef(routeFilterDraft);
+  const filtersDirtyRef = React.useRef(false);
+  const filterSearchTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelFilterSearch = React.useCallback(() => {
+    if (filterSearchTimer.current) clearTimeout(filterSearchTimer.current);
+    filterSearchTimer.current = null;
+  }, []);
   function applyInsight(updates: AdminQuery) {
     if (!canNow('query')) return;
     cancelFilterSearch();
@@ -388,12 +477,11 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
     }
     filterDraftRef.current = next;
     setFilterDraft(next);
-    setActiveFilters(next);
+    setActiveFilters(normalizeFilterDraft(resource, next));
     setPage(1);
   }
 
-  const filtersDirtyRef = React.useRef(false);
-  const filterSearchTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const historyStorageKey = 'shadcn-system-filter-history:' + auth.user?.id;
   const [filterHistory, setFilterHistory] = React.useState<Record<string, string[]>>({});
   const [searchExpanded, setSearchExpanded] = React.useState(false);
   const [selected, setSelected] = React.useState<number[]>([]);
@@ -403,34 +491,42 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
   const [editing, setEditing] = React.useState<SystemRecord>();
   const [values, setValues] = React.useState<Record<string, unknown>>({});
   const [initialEditorValues, setInitialEditorValues] = React.useState<Record<string, unknown>>({});
+  const [formError, setFormError] = React.useState('');
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
   const [saving, setSaving] = React.useState(false);
   const [bindings, setBindings] = React.useState<ActionResourceBinding[] | undefined>();
   const [permissionProblem, setPermissionProblem] = React.useState('');
-  const hasAllPermissions = auth.user?.permission.permission_scope === '*';
-  const editorOperation = editing ? 'update' : 'create';
   const canAssign =
-    hasAllPermissions ||
-    !!auth.user?.permission.permission_scopes?.includes(`${resource}:${editorOperation}`);
+    ['role', 'user', 'user-group'].includes(resource) &&
+    hasManagementControl(auth.user, resource, editing ? 'edit' : 'create');
   const editorFields = config.fields.filter(
     (field) =>
+      !(editing && resource === 'user' && field.key === 'password') &&
       (canAssign || !isAssignmentField(resource, field.key)) &&
-      (!editing || hasAllPermissions || !isExistingCredentialField(resource, field.key))
+      (!editing || canAssign || !isExistingCredentialField(resource, field.key))
   );
   const canManageRecord = (record: SystemRecord, user: UserInfo | null = auth.user) => {
     if (resource !== 'action') return true;
-    if (!record.config || typeof record.config !== 'object' || Array.isArray(record.config)) return false;
+    if (!record.config || typeof record.config !== 'object' || Array.isArray(record.config))
+      return false;
     const definition = record.config as Partial<ActionConfig>;
-    return canManageDefinition(String(record.word ?? ''), definition.builtin,
+    return canManageDefinition(
+      String(record.word ?? ''),
+      definition.builtin,
       user?.permission.permission_scope === '*',
-      !!user?.permission.entries.some((entry) => entry.menu_path === '/system/developer' &&
-        entry.btns.includes('admin:btn:system:developer:publish')),
-      definition.permission_scope);
+      !!user?.permission.entries.some(
+        (entry) =>
+          entry.menu_path === '/system/developer' &&
+          entry.btns.includes('admin:btn:system:developer:publish')
+      ),
+      definition.permission_scope
+    );
   };
-  const canDeleteRecord = (record: SystemRecord, control: 'delete' | 'delete-selected' = 'delete', user: UserInfo | null = auth.user) =>
-    hasManagementControl(user, resource, control) && canManageRecord(record, user) &&
-    canDeleteAssignedRecord(resource, record, user?.permission.permission_scope === '*' ||
-      !!user?.permission.permission_scopes?.includes(`${resource}:delete`));
+  const canDeleteRecord = (
+    record: SystemRecord,
+    control: 'delete' | 'delete-selected' = 'delete',
+    user: UserInfo | null = auth.user
+  ) => hasManagementControl(user, resource, control) && canManageRecord(record, user);
   const [reviewUser, setReviewUser] = React.useState<SystemRecord>();
   const [reviewDecision, setReviewDecision] = React.useState<'approve' | 'reject'>('approve');
   const [reviewReason, setReviewReason] = React.useState('');
@@ -441,29 +537,37 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
   const [lockUntil, setLockUntil] = React.useState('');
   const [lockSaving, setLockSaving] = React.useState(false);
   const [density, setDensity] = React.useState<Density>('default');
-  const [visibleColumns, setVisibleColumns] = React.useState(
-    () => new Set(resource === 'user' ? ['username', 'role', 'status', 'login_count', 'last_logged_in_at', 'metadata'] : config.columns.map((column) => column.key))
-  );
+  const [visibleColumns, setVisibleColumns] = React.useState(() => new Set(initialColumns));
   const [showSelection, setShowSelection] = React.useState(true);
   const [bordered, setBordered] = React.useState(true);
-  const [striped, setStriped] = React.useState(false);
+  const [striped, setStriped] = React.useState(true);
   const [sticky, setSticky] = React.useState(true);
   const [fullscreen, setFullscreen] = React.useState(false);
-  const tableContainer = React.useRef<HTMLDivElement>(null);
+  const requestedFullscreen = React.useRef(false);
   const canOpenPage = hasManagementPage(auth.user, resource);
-  const can = React.useCallback((operation: string) => operation === 'read'
-    ? hasManagementPage(auth.user, resource)
-    : hasManagementControl(auth.user, resource, operation === 'update' ? 'edit' : operation),
-  [auth.user, resource]);
+  const can = React.useCallback(
+    (operation: string) =>
+      operation === 'read'
+        ? hasManagementPage(auth.user, resource)
+        : hasManagementControl(auth.user, resource, operation === 'update' ? 'edit' : operation),
+    [auth.user, resource]
+  );
   function canNow(operation: string) {
-    return operation === 'read' ? hasManagementPage(latestUser.current, resource)
-      : hasManagementControl(latestUser.current, resource, operation === 'update' ? 'edit' : operation);
+    return operation === 'read'
+      ? hasManagementPage(latestUser.current, resource)
+      : hasManagementControl(
+          latestUser.current,
+          resource,
+          operation === 'update' ? 'edit' : operation
+        );
   }
-  function openDetail(record: AdminRecord) {
-    if (!loading && canNow('view-detail')) setDetailRecord(record);
+  function openDetail(record: AdminRecord, field?: 'button' | 'menu') {
+    if (!canNow('view-detail')) return;
+    setDetailFocus(field);
+    setDetailRecord(record);
   }
   function refreshRecords() {
-    if (!canNow('refresh')) return;
+    if (!canNow(view === 'cards' ? 'read' : 'refresh')) return;
     setSummaryRevision((value) => value + 1);
     void load();
   }
@@ -473,46 +577,31 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
       visibleColumns.has(column.key) &&
       (view !== 'matrix' || ['name', 'resource', 'menu', 'button'].includes(column.key))
   );
-  const listFields = systemListFields(resource, view, [...visibleColumns],
-    can('delete') || can('delete-selected'),
-    !!hasAllPermissions || !!auth.user?.permission.permission_scopes?.includes(`${resource}:delete`));
+  const listFields = systemListFields(
+    resource,
+    view,
+    [...visibleColumns].filter((key) => key !== 'email' || publicOptions?.email_enabled)
+  );
   const listGeneration = React.useRef(0);
   const cellPadding = density === 'compact' ? 'p-1.5' : density === 'loose' ? 'p-4' : 'p-3';
 
   React.useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- browser-only persisted filter history
-    setFilterHistory(loadHistory());
-    const applyRouteFilters = () => {
-      const query = new URLSearchParams(window.location.search);
-      const next = Object.fromEntries(
-        [
-          ...config.filters,
-          ...[
-            'created_from',
-            'created_to',
-            'last_logged_in_from',
-            'last_logged_in_to',
-            'has_permissions',
-            'has_members',
-            'group_exact',
-            'groups_all',
-            'groups_exact'
-          ].map((key) => ({ key }))
-        ]
-          .map((field) => [field.key, query.get(field.key) ?? ''])
-          .filter(([, value]) => value !== '')
-      );
-      if (Object.keys(next).length > 0) {
-        filterDraftRef.current = next;
-        setFilterDraft(next);
-        setActiveFilters(next);
-        setPage(1);
-      }
-    };
-    applyRouteFilters();
-    window.addEventListener('popstate', applyRouteFilters);
-    return () => window.removeEventListener('popstate', applyRouteFilters);
-  }, [config.filters]);
+    setFilterHistory(loadHistory(historyStorageKey));
+  }, [historyStorageKey]);
+
+  React.useEffect(() => {
+    if (lastRouteFilterDraft.current === routeFilterDraft) return;
+    lastRouteFilterDraft.current = routeFilterDraft;
+    if (!Object.keys(routeFilterDraft).length) return;
+    cancelFilterSearch();
+    filtersDirtyRef.current = false;
+    filterDraftRef.current = routeFilterDraft;
+    // oxlint-disable-next-line react/set-state-in-effect -- Apply the filters from client navigation.
+    setFilterDraft(routeFilterDraft);
+    setActiveFilters(normalizeFilterDraft(resource, routeFilterDraft));
+    setPage(1);
+  }, [cancelFilterSearch, filterDraftRef, lastRouteFilterDraft, resource, routeFilterDraft]);
 
   const load = React.useCallback(async () => {
     const run = ++listGeneration.current;
@@ -522,6 +611,9 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
     }
     setLoading(true);
     setLoadError(false);
+    const owner = auth.user;
+    const useSnapshot =
+      owner && page === 1 && listFields === defaultProjection && !Object.keys(activeFilters).length;
     try {
       const result = await listRecords(resource, {
         p: page,
@@ -530,32 +622,59 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
         ...activeFilters
       });
       if (run !== listGeneration.current) return;
-      setRecords(result.items.map((record) => resource === 'user-group'
-        ? { ...record, users: record.member_preview ?? [] }
-        : resource === 'user' ? { ...record, role: record.role_summary ?? record.role } : record));
+      const entries = result.items.map((record) =>
+        resource === 'user-group'
+          ? { ...record, users: record.member_preview ?? [] }
+          : resource === 'user'
+            ? { ...record, role: record.role_summary ?? record.role }
+            : record
+      );
+      if (useSnapshot) {
+        const snapshots = recentLists.get(owner) ?? new Map<ResourceKind, ListSnapshot>();
+        snapshots.set(resource, {
+          projection: listFields,
+          size,
+          records: entries,
+          total: result.t
+        });
+        recentLists.set(owner, snapshots);
+      }
+      setRecords(entries);
       setTotal(result.t);
       setSelected([]);
-    } catch (error) {
+    } catch {
       if (run !== listGeneration.current) return;
+      if (useSnapshot) recentLists.get(owner)?.delete(resource);
       setLoadError(true);
       setRecords([]);
       setTotal(0);
-      if (!isBadGatewayError(error))
-        toast.error(error instanceof Error ? error.message : pick('Failed to load', '加载失败'));
     } finally {
       if (run === listGeneration.current) setLoading(false);
     }
-  }, [activeFilters, can, canOpenPage, page, pick, resource, size, listFields]);
+  }, [
+    activeFilters,
+    auth.user,
+    can,
+    canOpenPage,
+    defaultProjection,
+    page,
+    resource,
+    size,
+    listFields
+  ]);
+  const latestLoad = React.useRef(load);
+  React.useLayoutEffect(() => {
+    latestLoad.current = load;
+  }, [load]);
 
   React.useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- synchronize remote records with query state
     void load();
+    return () => {
+      // A request for the previous query or account must not replace the current records.
+      listGeneration.current += 1;
+    };
   }, [load]);
-
-  function cancelFilterSearch() {
-    if (filterSearchTimer.current) clearTimeout(filterSearchTimer.current);
-    filterSearchTimer.current = null;
-  }
 
   function updateFilterDraft(key: string, value: string) {
     const next = { ...filterDraftRef.current, [key]: value };
@@ -569,9 +688,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
     if (!canNow('query')) return;
     cancelFilterSearch();
     filtersDirtyRef.current = false;
-    const normalized = Object.fromEntries(
-      Object.entries(filterDraftRef.current).filter(([, value]) => value !== '')
-    );
+    const normalized = normalizeFilterDraft(resource, filterDraftRef.current);
     const nextHistory = { ...filterHistory };
     for (const [key, value] of Object.entries(normalized)) {
       const historyKey = `${resource}:${key}`;
@@ -581,7 +698,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
       ].slice(0, 10);
     }
     setFilterHistory(nextHistory);
-    localStorage.setItem('shadcn-system-filter-history', JSON.stringify(nextHistory));
+    localStorage.setItem(historyStorageKey, JSON.stringify(nextHistory));
     setPage(1);
     setActiveFilters(normalized);
   }
@@ -595,12 +712,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
     }, 500);
   }
 
-  React.useEffect(
-    () => () => {
-      if (filterSearchTimer.current) clearTimeout(filterSearchTimer.current);
-    },
-    []
-  );
+  React.useEffect(() => cancelFilterSearch, [cancelFilterSearch]);
 
   function resetSearch() {
     if (!canNow('reset-query')) return;
@@ -619,7 +731,12 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
     if (record) {
       try {
         const full = await getAdminRecord(resource, record.id, 'edit');
-        if (run !== editorGeneration.current || !canNow('update') || !canManageRecord(full as SystemRecord, latestUser.current)) return;
+        if (
+          run !== editorGeneration.current ||
+          !canNow('update') ||
+          !canManageRecord(full as SystemRecord, latestUser.current)
+        )
+          return;
         record = full as SystemRecord;
       } catch (error) {
         toast.error(
@@ -632,12 +749,14 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
     setBindings(undefined);
     setPermissionProblem('');
     setDetailRecord(undefined);
+    setDetailFocus(undefined);
     setMemberAdded([]);
     setMemberRemoved([]);
     const next = initialValues(resource, record);
     setEditing(record);
     setValues(next);
     setInitialEditorValues(next);
+    setFormError('');
     setFieldErrors({});
     setOpen(true);
   }
@@ -649,6 +768,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
       (editing && !canManageRecord(editing, latestUser.current))
     )
       return;
+    setFormError('');
     const errors: Record<string, string> = {};
     for (const field of resource === 'action' ? [] : editorFields) {
       const required = Boolean(field.required || (!editing && field.key === 'password'));
@@ -674,7 +794,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
     }
     if (
       resource === 'user' &&
-      (!editing || hasAllPermissions) &&
+      (!editing || canAssign) &&
       !isValidUsername(String(values.username ?? ''))
     ) {
       errors.username = pick('Username is required', '请输入用户名');
@@ -700,7 +820,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
       errors.action_codes = pick('Permission catalog is not ready', '权限目录尚未就绪');
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
-      requestAnimationFrame(() => document.getElementById(Object.keys(errors)[0])?.focus());
+      (event.currentTarget as HTMLFormElement).querySelector<HTMLElement>('#'+CSS.escape(Object.keys(errors)[0]!))?.focus();
       return;
     }
     setFieldErrors({});
@@ -727,21 +847,25 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
       }
       if (resource === 'user-group' && editing) {
         delete payload.user_ids;
-        Object.assign(payload, authorizedGroupMemberDelta(latestUser.current, memberAdded, memberRemoved));
+        Object.assign(
+          payload,
+          authorizedGroupMemberDelta(latestUser.current, memberAdded, memberRemoved)
+        );
       }
-      payload = authorizedEditorPayload(
-        resource,
-        payload,
-        !!canAssign,
-        !!hasAllPermissions,
-        !!editing
-      );
+      payload = authorizedEditorPayload(resource, payload, !!canAssign, !!canAssign, !!editing);
       if (editing && Object.keys(payload).length === 0) {
         toast.info(pick('No changes to save', '没有需要保存的修改'));
+        returnToDetails.current = true;
+        finishClosingEditor();
         return;
       }
-      if (editing) await updateRecord(resource, editing.id, payload);
-      else await createRecord(resource, payload);
+      if (editing) {
+        const updated = await updateRecord(resource, editing.id, payload);
+        if (can('view-detail')) setDetailRecord({ ...editing, ...updated });
+      } else {
+        const created = await createRecord(resource, payload);
+        if (created?.id && can('view-detail')) setDetailRecord(created);
+      }
       toast.success(
         editing
           ? pick('Updated successfully', '修改成功')
@@ -751,54 +875,108 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
       setSummaryRevision((value) => value + 1);
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : pick('Save failed', '保存失败'));
+      const reason = (error as { data?: { error_code?: string } }).data?.error_code;
+      if (reason === 'ACTION_PERMISSION_CONFLICT') {
+        setFieldErrors((old) => ({
+          ...old,
+          word: pick(
+            'An action with these permissions already exists',
+            '已有权限定义使用相同的授权内容'
+          )
+        }));
+        return;
+      }
+      if (
+        reason === 'ROLE_CONFLICT' ||
+        reason === 'USER_GROUP_CONFLICT' ||
+        reason === 'ACTION_CONFLICT'
+      ) {
+        setFieldErrors((old) => ({
+          ...old,
+          word: pick('Identifier already exists', '标识已存在')
+        }));
+        return;
+      }
+      if (
+        resource === 'dictionary' &&
+        (error as { data?: { error_code?: string } }).data?.error_code === 'DICTIONARY_CONFLICT'
+      ) {
+        setFieldErrors((old) => ({
+          ...old,
+          key: pick('Dictionary key already exists', '字典键已存在')
+        }));
+        return;
+      }
+      setFormError(error instanceof Error ? error.message : pick('Save failed', '保存失败'));
     } finally {
       setSaving(false);
     }
   }
 
-  async function remove(ids: number[], control: 'delete' | 'delete-selected' = 'delete') {
-    if (
-      loading || !ids.length || !canNow(control) ||
-      ids.some((id) => !records.some((record) => record.id === id && canDeleteRecord(record, control, latestUser.current)))
-    )
-      return;
-    if (
-      !confirm(
-        pick(`Delete ${ids.length} selected record(s)?`, `确认删除选中的 ${ids.length} 条记录？`)
+  const [deletion, setDeletion] = React.useState<{
+    ids: number[];
+    control: 'delete' | 'delete-selected';
+  }>();
+  const [deleting, setDeleting] = React.useState(false);
+  function canRemove(ids: number[], control: 'delete' | 'delete-selected') {
+    return (
+      ids.length > 0 &&
+      canNow(control) &&
+      ids.every((id) =>
+        records.some(
+          (record) => record.id === id && canDeleteRecord(record, control, latestUser.current)
+        )
       )
-    )
+    );
+  }
+  function remove(ids: number[], control: 'delete' | 'delete-selected' = 'delete') {
+    if (canRemove(ids, control)) setDeletion({ ids: [...ids], control });
+  }
+  async function confirmDelete(ids: number[], control: 'delete' | 'delete-selected' = 'delete') {
+    if (deleting) return;
+    setDeletion(undefined);
+    if (!canRemove(ids, control)) {
+      toast.error(pick('The selected records or permissions changed. Refresh and try again.', '所选记录或权限已变化，请刷新后重试。'));
       return;
-    if (!canNow(control) || ids.some((id) => !records.some((record) => record.id === id && canDeleteRecord(record, control, latestUser.current)))) return;
+    }
+    const generation = listGeneration.current;
+    setDeleting(true);
     try {
       await deleteRecords(resource, ids);
       toast.success(pick('Deleted successfully', '删除成功'));
       setSummaryRevision((value) => value + 1);
-      await load();
+      if (generation === listGeneration.current && page > 1 && records.length === ids.length)
+        setPage(page - 1);
+      else await latestLoad.current();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : pick('Delete failed', '删除失败'));
+    } finally {
+      setDeleting(false);
     }
   }
 
-  async function updateUserAction(record: SystemRecord, action: 'unlock' | 'unlock-password') {
-    if (resource !== 'user' || !canNow(action)) return;
-    const metadata = { ...(record.metadata as Record<string, unknown>) };
-    const payload: Record<string, unknown> = { metadata };
-    if (action === 'unlock') {
-      delete metadata.lock_expired_at;
-      payload.status = 1;
-    }
-    if (action === 'unlock-password') delete metadata.password_change_failures;
+  const unlocking = React.useRef(new Set<number>());
+  const [resetTarget, setResetTarget] = React.useState<{
+    record: SystemRecord;
+    kind: 'reset-password' | 'reset-totp';
+  }>();
+  const [resetValue, setResetValue] = React.useState('');
+  const [resetConfirm, setResetConfirm] = React.useState('');
+  const [resetBusy, setResetBusy] = React.useState(false);
+  async function updateUserAction(record: SystemRecord) {
+    if (resource !== 'user' || !canNow('unlock') || unlocking.current.has(record.id)) return;
+    unlocking.current.add(record.id);
     try {
-      await updateRecord('user', record.id, payload);
-      toast.success(pick('Updated successfully', '修改成功'));
-      setSummaryRevision((value) => value + 1);
+      await unlockAccount(record.id);
+      toast.success(text('system.messages.unlocked'));
+      setSummaryRevision((v) => v + 1);
       await load();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : pick('Update failed', '修改失败'));
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      unlocking.current.delete(record.id);
     }
   }
-
   function openReview(record: SystemRecord) {
     if (resource !== 'user' || !canNow('approve')) return;
     setReviewUser(record);
@@ -812,14 +990,11 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
       toast.error(pick('Please enter a rejection reason', '请输入驳回原因'));
       return;
     }
-    const metadata = { ...(reviewUser.metadata as Record<string, unknown>) };
-    if (reviewDecision === 'approve') delete metadata.reject_register_reason;
-    else metadata.reject_register_reason = reviewReason.trim();
     setReviewSaving(true);
     try {
       await updateRecord('user', reviewUser.id, {
-        metadata,
-        status: reviewDecision === 'approve' ? 1 : 0
+        review_decision: reviewDecision,
+        ...(reviewDecision === 'reject' ? { reject_reason: reviewReason.trim() } : {})
       });
       toast.success(
         reviewDecision === 'approve'
@@ -852,13 +1027,9 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
       toast.error(pick('Please select a future lock expiration time', '请选择未来的锁定截止时间'));
       return;
     }
-    const metadata = {
-      ...(lockUser.metadata as Record<string, unknown>),
-      lock_expired_at: expiration
-    };
     setLockSaving(true);
     try {
-      await updateRecord('user', lockUser.id, { metadata, status: 2 });
+      await lockAccount(lockUser.id, expiration);
       toast.success(pick('User locked successfully', '用户锁定成功'));
       setLockUser(undefined);
       setSummaryRevision((value) => value + 1);
@@ -872,17 +1043,30 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
 
   async function toggleFullscreen() {
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await tableContainer.current?.requestFullscreen();
+      if (fullscreen) {
+        await document.exitFullscreen();
+      } else {
+        requestedFullscreen.current = true;
+        await document.documentElement.requestFullscreen();
+      }
     } catch {
+      requestedFullscreen.current = false;
       toast.error(pick('Fullscreen is not available', '无法进入全屏'));
     }
   }
 
   React.useEffect(() => {
-    const handler = () => setFullscreen(Boolean(document.fullscreenElement));
+    const handler = () => {
+      const active = requestedFullscreen.current && document.fullscreenElement === document.documentElement;
+      if (!active) requestedFullscreen.current = false;
+      setFullscreen(active);
+    };
     document.addEventListener('fullscreenchange', handler);
-    return () => document.removeEventListener('fullscreenchange', handler);
+    return () => {
+      document.removeEventListener('fullscreenchange', handler);
+      if (requestedFullscreen.current && document.fullscreenElement === document.documentElement)
+        void document.exitFullscreen().catch(() => {});
+    };
   }, []);
 
   return (
@@ -905,15 +1089,15 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
           </Button>
         </div>
       }
-      pageTitle={localize(config.title, locale)}
     >
       <div
-        ref={tableContainer}
+        data-resource={resource}
         className={cn(
-          'min-w-0 max-w-full space-y-4 bg-background',
-          fullscreen ? 'h-screen overflow-auto p-5' : ''
+          'system-management-page min-w-0 max-w-full space-y-4 bg-background',
+          fullscreen ? 'fixed inset-0 z-40 overflow-auto p-5' : ''
         )}
       >
+        <h1 className='sr-only'>{localize(config.title, locale)}</h1>
         <ManagementOverview
           resource={resource}
           allowed={canOpenPage && can('read')}
@@ -923,474 +1107,748 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
           onFilter={can('query') ? applyInsight : undefined}
           onGroup={can('view-detail') ? (id) => openDetail({ id }) : undefined}
         />
-        <ActiveFilters filters={activeFilters} onChange={can('query') ? applyInsight : undefined} />
-        <form
-          className='gap-4 rounded-lg border bg-card p-3 2xl:flex 2xl:items-start 2xl:justify-between'
-          onSubmit={runSearch}
-          onFocusCapture={cancelFilterSearch}
-          onBlurCapture={scheduleFilterSearch}
-        >
-          <div className='grid min-w-0 flex-1 grid-cols-1 items-start gap-2 md:grid-cols-2 lg:grid-cols-3'>
-            {visibleFilterFields.map((field) => (
-              <div className='min-h-[60px] min-w-0 space-y-1' key={field.key}>
-                <Label htmlFor={`filter-${field.key}`} className='text-xs'>
-                  {localize(field.label, locale)}
-                </Label>
-                {field.type === 'multi-status' ? (
-                  <MultiStatusFilter
-                    value={filterDraft[field.key] ?? ''}
-                    onChange={(value) => updateFilterDraft(field.key, value)}
-                  />
-                ) : field.type === 'status' ||
-                  field.type === 'category' ||
-                  field.type === 'boolean' ? (
-                  <StyledSelect
-                    id={`filter-${field.key}`}
-                    value={filterDraft[field.key] ?? ''}
-                    onChange={(value) => updateFilterDraft(field.key, value)}
-                    options={[
-                      { value: '', label: pick('All', '全部') },
-                      ...(field.type === 'status'
-                        ? [
-                            { value: '0', label: pick('Pending', '待审核') },
-                            { value: '1', label: pick('Active', '正常') },
-                            { value: '2', label: pick('Locked', '已锁定') }
-                          ]
-                        : []),
-                      ...(field.type === 'category'
-                        ? [
-                            { value: '0', label: pick('Permission', '权限') },
-                            { value: '1', label: 'JWT' }
-                          ]
-                        : []),
-                      ...(field.type === 'boolean'
-                        ? [
-                            { value: 'true', label: pick('Enabled', '已启用') },
-                            {
-                              value: 'false',
-                              label: pick('Disabled', '已停用')
-                            }
-                          ]
-                        : [])
-                    ]}
-                  />
-                ) : (
-                  <FilterTextInput
-                    resource={resource}
-                    canQuery={can('query')}
-                    field={{ ...field, label: localize(field.label, locale) }}
-                    value={filterDraft[field.key] ?? ''}
-                    history={filterHistory[`${resource}:${field.key}`] ?? []}
-                    onChange={(value) => updateFilterDraft(field.key, value)}
-                    onRemoveHistory={(item) => {
-                      const historyKey = `${resource}:${field.key}`;
-                      const next = {
-                        ...filterHistory,
-                        [historyKey]: (filterHistory[historyKey] ?? []).filter(
-                          (value) => value !== item
-                        )
-                      };
-                      setFilterHistory(next);
-                      localStorage.setItem('shadcn-system-filter-history', JSON.stringify(next));
-                    }}
-                  />
-                )}
-              </div>
-            ))}
-          </div>
-          <div className='mt-3 flex shrink-0 items-center justify-end gap-2 2xl:mt-0 2xl:pt-5'>
-            {can('reset-query') && (
-              <Button type='button' variant='outline' onClick={resetSearch}>
-                {pick('Reset', '重置')}
-              </Button>
-            )}
-            {can('query') && (
-              <Button type='submit' variant='secondary'>
-                <IconSearch />
-                {pick('Search', '查询')}
-              </Button>
-            )}
-            {config.filters.length > 3 && (
-              <Button
-                type='button'
-                variant='ghost'
-                onClick={() => setSearchExpanded((value) => !value)}
-              >
-                {searchExpanded ? pick('Less', '收起') : pick('More', '展开')}
-                {searchExpanded ? <IconChevronUp /> : <IconChevronDown />}
-              </Button>
-            )}
-          </div>
-        </form>
-
-        {resource === 'action' && (
-          <PermissionGroupNav
-            selected={activeFilters.group_exact ?? ''}
-            selectable={can('query')}
-            onSelect={(group) => applyInsight({ group_exact: group || undefined })}
-            revision={summaryRevision}
+        <section className='rounded-lg border bg-card p-4'>
+          <ActiveFilters
+            filters={activeFilters}
+            onChange={can('query') ? applyInsight : undefined}
           />
-        )}
-        <div className='min-w-0 max-w-full space-y-3 bg-background'>
-          <div className='flex flex-wrap items-center gap-2'>
-            <div role='group' aria-label={text('system-insights.cards')} className='flex gap-1'>
-              {(resource === 'action'
-                ? (['matrix', 'table'] as const)
-                : (['cards', 'table'] as const)
-              ).map((mode) => (
-                <Button
-                  key={mode}
-                  size='sm'
-                  variant={view === mode ? 'default' : 'outline'}
-                  onClick={() => setView(mode)}
+          <form
+            data-testid='management-search'
+            className='flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between'
+            onSubmit={runSearch}
+            onFocusCapture={cancelFilterSearch}
+            onBlurCapture={scheduleFilterSearch}
+          >
+            <div className='flex min-w-0 flex-1 flex-wrap items-start gap-x-4 gap-y-3'>
+              {visibleFilterFields.map((field) => (
+                <div
+                  data-testid={'system-filter-' + field.key}
+                  className='flex w-full min-w-0 items-center gap-2 sm:w-auto'
+                  key={field.key}
                 >
-                  {text(`system-insights.${mode}`)}
-                </Button>
-              ))}
-            </div>
-            {can('create') && (
-              <Button onClick={() => openEditor()}>
-                <IconPlus />
-                {pick('Create', '新建')}
-              </Button>
-            )}
-            {selected.length > 0 && can('delete-selected') && (
-              <Button variant='destructive' onClick={() => void remove(selected, 'delete-selected')}>
-                <IconTrash />
-                {pick('Delete selected', '批量删除')} ({selected.length})
-              </Button>
-            )}
-            <span className='ml-auto text-sm text-muted-foreground'>
-              {pick(`${total} records`, `共 ${total} 条记录`)}
-            </span>
-            <ResultToolbar
-              loading={loading}
-              canRefresh={can('refresh')}
-              refresh={refreshRecords}
-              density={density}
-              setDensity={setDensity}
-              fullscreen={fullscreen}
-              toggleFullscreen={() => void toggleFullscreen()}
-              bordered={bordered}
-              setBordered={setBordered}
-              striped={striped}
-              setStriped={setStriped}
-              sticky={sticky}
-              setSticky={setSticky}
-            >
-              <div className='flex items-center gap-2 border-b pb-2'>
-                <Checkbox
-                  aria-label={pick('Select all columns', '全选列')}
-                  checked={showSelection && visibleColumns.size === config.columns.length}
-                  indeterminate={
-                    (showSelection || visibleColumns.size > 0) &&
-                    !(showSelection && visibleColumns.size === config.columns.length)
-                  }
-                  onCheckedChange={(checked) => {
-                    const enabled = checked === true;
-                    setShowSelection(enabled);
-                    setVisibleColumns(
-                      enabled ? new Set(config.columns.map((column) => column.key)) : new Set()
-                    );
-                    if (!enabled) setSelected([]);
-                  }}
-                />
-                {pick('Select all', '全选')}
-              </div>
-              <div className='flex items-center gap-2'>
-                <Checkbox
-                  aria-label={pick('Selection column', '选择列')}
-                  checked={showSelection}
-                  onCheckedChange={(checked) => {
-                    setShowSelection(checked === true);
-                    if (!checked) setSelected([]);
-                  }}
-                />
-                {pick('Selection', '选择列')}
-              </div>
-              {config.columns.map((column) => (
-                <div className='flex items-center gap-2' key={column.key}>
-                  <Checkbox
-                    aria-label={localize(column.label, locale)}
-                    checked={visibleColumns.has(column.key)}
-                    onCheckedChange={() =>
-                      setVisibleColumns((old) => {
-                        const next = new Set(old);
-                        if (next.has(column.key)) next.delete(column.key);
-                        else next.add(column.key);
-                        return next;
-                      })
-                    }
-                  />
-                  {localize(column.label, locale)}
+                  <Label htmlFor={`filter-${field.key}`} className='shrink-0'>
+                    {localize(field.label, locale)}
+                    {locale === 'zh-CN' ? '：' : ':'}
+                  </Label>
+                  <div
+                    className={cn(
+                      'min-w-0 flex-1',
+                      field.type === 'multi-status'
+                        ? 'sm:w-[280px]'
+                        : field.type === 'status' ||
+                            field.type === 'category' ||
+                            field.type === 'boolean'
+                          ? 'sm:w-40'
+                          : 'sm:w-52'
+                    )}
+                  >
+                    {field.type === 'multi-status' ? (
+                      <MultiStatusFilter
+                        id={`filter-${field.key}`}
+                        value={filterDraft[field.key] ?? ''}
+                        onChange={(value) => updateFilterDraft(field.key, value)}
+                      />
+                    ) : field.type === 'status' ||
+                      field.type === 'category' ||
+                      field.type === 'boolean' ? (
+                      <StyledSelect
+                        id={`filter-${field.key}`}
+                        ariaLabel={localize(field.label, locale)}
+                        value={filterDraft[field.key] ?? ''}
+                        onChange={(value) => applyInsight({ [field.key]: value || undefined })}
+                        options={[
+                          { value: '', label: pick('All', '全部') },
+                          ...(field.type === 'status'
+                            ? [
+                                { value: '0', label: pick('Pending', '待审核') },
+                                { value: '1', label: pick('Active', '正常') },
+                                { value: '2', label: pick('Locked', '已锁定') }
+                              ]
+                            : []),
+                          ...(field.type === 'category'
+                            ? [
+                                { value: '0', label: pick('Permission', '权限') },
+                                { value: '1', label: 'JWT' }
+                              ]
+                            : []),
+                          ...(field.type === 'boolean'
+                            ? [
+                                { value: 'true', label: pick('Enabled', '已启用') },
+                                {
+                                  value: 'false',
+                                  label: pick('Disabled', '已停用')
+                                }
+                              ]
+                            : [])
+                        ]}
+                      />
+                    ) : (
+                      <FilterTextInput
+                        resource={resource}
+                        canQuery={can('query')}
+                        field={{ ...field, label: localize(field.label, locale) }}
+                        value={filterDraft[field.key] ?? ''}
+                        onCommit={() => {
+                          if (filtersDirtyRef.current) runSearch();
+                        }}
+                        history={filterHistory[`${resource}:${field.key}`] ?? []}
+                        onChange={(value) => updateFilterDraft(field.key, value)}
+                        onRemoveHistory={(item) => {
+                          const historyKey = `${resource}:${field.key}`;
+                          const next = {
+                            ...filterHistory,
+                            [historyKey]: (filterHistory[historyKey] ?? []).filter(
+                              (value) => value !== item
+                            )
+                          };
+                          setFilterHistory(next);
+                          localStorage.setItem(historyStorageKey, JSON.stringify(next));
+                        }}
+                      />
+                    )}
+                  </div>
                 </div>
               ))}
-            </ResultToolbar>
-          </div>
-
-          {loadError && (
-            <div
-              role='alert'
-              className='mb-4 flex items-center gap-3 rounded-lg border border-amber-500/40 p-3'
-            >
-              <span>{text('system-insights.loadError')}</span>
-              {can('refresh') && <Button variant='outline' onClick={refreshRecords}>
-                {text('system-insights.retry')}
-              </Button>}
             </div>
-          )}
-          {view === 'cards' ? (
-            <ResourceCards
-              resource={resource}
-              records={records}
-              loading={loading}
-              selected={selected}
-              onSelect={(id) => {
-                const record = records.find((record) => record.id === id);
-                if (record && canDeleteRecord(record, 'delete-selected', latestUser.current))
-                  setSelected((old) => old.includes(id) ? old.filter((value) => value !== id) : [...old, id]);
-              }}
-              canSelect={(record) => canDeleteRecord(record as SystemRecord, 'delete-selected')}
-              onDetail={can('view-detail') ? openDetail : undefined}
-              canEdit={(record) => resource !== 'action' || canManageRecord(record as SystemRecord)}
-              canDelete={(record) => canDeleteRecord(record as SystemRecord)}
-              onEdit={can('update') ? (record) => openEditor(record as SystemRecord) : undefined}
-              onDelete={can('delete') ? (id) => void remove([id]) : undefined}
-              renderValue={(key, value, record) =>
-                displayValue(key, value, record as SystemRecord, locale, timezone)
-              }
-            />
-          ) : (
-            <div
-              data-testid='management-table'
-              className={cn(
-                'w-full max-w-full overflow-auto rounded-lg bg-card',
-                bordered ? 'border' : ''
+            <div className='flex shrink-0 flex-wrap items-center justify-end gap-2'>
+              {can('reset-query') && (
+                <Button type='button' variant='outline' onClick={resetSearch}>
+                  {pick('Reset', '重置')}
+                </Button>
               )}
+              {can('query') && (
+                <Button type='submit' aria-busy={loading}>
+                  {pick('Search', '查询')}
+                </Button>
+              )}
+              {config.filters.length > 3 && (
+                <Button
+                  type='button'
+                  variant='link'
+                  aria-expanded={searchExpanded}
+                  onClick={() => setSearchExpanded((value) => !value)}
+                >
+                  {searchExpanded ? pick('Less', '收起') : pick('More', '展开')}
+                  {searchExpanded ? <Icons.chevronUp /> : <Icons.chevronDown />}
+                </Button>
+              )}
+            </div>
+          </form>
+        </section>
+
+        <div
+          className={cn(
+            'grid min-w-0 items-start gap-4',
+            resource === 'action' &&
+              'min-[701px]:grid-cols-[160px_minmax(0,1fr)] min-[1001px]:grid-cols-[190px_minmax(0,1fr)]'
+          )}
+        >
+          {resource === 'action' && (
+            <PermissionGroupNav
+              selected={selectedGroupNames(activeFilters.groups_exact)}
+              selectable={can('query')}
+              onSelect={(groups) =>
+                applyInsight({
+                  group: undefined,
+                  group_exact: undefined,
+                  groups_exact: groups.length ? JSON.stringify(groups) : undefined
+                })
+              }
+              revision={summaryRevision}
+            />
+          )}
+          <div className='min-w-0 max-w-full space-y-4 rounded-lg border bg-card p-4'>
+            {resource !== 'user' && (
+              <div data-testid='management-result-caption' className='flex justify-end'>
+                <div
+                  role='group'
+                  aria-label={pick('Result view', '结果视图')}
+                  className='inline-flex gap-1 rounded-lg bg-muted p-1'
+                >
+                  {(resource === 'action'
+                    ? (['matrix', 'table'] as const)
+                    : (['cards', 'table'] as const)
+                  ).map((mode) => (
+                    <Button
+                      key={mode}
+                      data-testid={'management-view-' + mode}
+                      size='sm'
+                      variant={view === mode ? 'outline' : 'ghost'}
+                      aria-pressed={view === mode}
+                      onClick={() => setView(mode)}
+                    >
+                      {mode === 'matrix' ? (
+                        <TableRowsIcon matrix />
+                      ) : mode === 'cards' ? (
+                        <Icons.grid />
+                      ) : (
+                        <Icons.list />
+                      )}
+                      {text(`system-insights.${mode}`)}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div
+              data-testid='management-toolbar'
+              className='flex flex-wrap items-center justify-between gap-3'
             >
-              <table className='w-full min-w-max text-sm'>
-                <thead className={cn(sticky ? 'sticky top-0 z-10' : '', 'bg-muted/90')}>
-                  <tr>
-                    {showSelection && (
-                      <th className={cn(cellPadding, 'text-left')}>
+              <div className='flex flex-wrap items-center gap-2'>
+                {can('create') && (
+                  <Button onClick={() => openEditor()}>
+                    <Icons.add />
+                    {pick('Create', '新建')}
+                  </Button>
+                )}
+                {selected.length > 0 &&
+                  can('delete-selected') &&
+                  (view === 'cards' || showSelection) && (
+                    <Button
+                      variant='destructive'
+                      disabled={loading}
+                      onClick={() => void remove(selected, 'delete-selected')}
+                    >
+                      {pick('Delete selected', '批量删除')}
+                    </Button>
+                  )}
+              </div>
+              <div className='ml-auto flex flex-wrap items-center gap-2'>
+                {view === 'cards' ? (
+                  <>
+                    {can('read') && <ResultRefresh loading={loading} refresh={refreshRecords} />}
+                    <ResultFullscreen
+                      fullscreen={fullscreen}
+                      toggleFullscreen={() => void toggleFullscreen()}
+                    />
+                  </>
+                ) : (
+                  <ResultToolbar
+                    loading={loading}
+                    canRefresh={can('refresh')}
+                    refresh={refreshRecords}
+                    density={density}
+                    setDensity={setDensity}
+                    fullscreen={fullscreen}
+                    toggleFullscreen={() => void toggleFullscreen()}
+                    bordered={bordered}
+                    setBordered={setBordered}
+                    striped={striped}
+                    setStriped={setStriped}
+                    sticky={sticky}
+                    setSticky={setSticky}
+                  >
+                    <div className='flex items-center gap-2 border-b pb-2'>
+                      <Checkbox
+                        aria-label={pick('Select all columns', '全选列')}
+                        checked={showSelection && visibleColumns.size === config.columns.length}
+                        indeterminate={
+                          (showSelection || visibleColumns.size > 0) &&
+                          !(showSelection && visibleColumns.size === config.columns.length)
+                        }
+                        onCheckedChange={(checked) => {
+                          const enabled = checked === true;
+                          setShowSelection(enabled);
+                          setVisibleColumns(
+                            enabled
+                              ? new Set(config.columns.map((column) => column.key))
+                              : new Set()
+                          );
+                          if (!enabled) setSelected([]);
+                        }}
+                      />
+                      {pick('Select all', '全选')}
+                    </div>
+                    <div className='flex items-center gap-2'>
+                      <Checkbox
+                        aria-label={pick('Selection column', '选择列')}
+                        checked={showSelection}
+                        onCheckedChange={(checked) => {
+                          setShowSelection(checked === true);
+                          if (!checked) setSelected([]);
+                        }}
+                      />
+                      {pick('Selection', '选择列')}
+                    </div>
+                    {config.columns.map((column) => (
+                      <div className='flex items-center gap-2' key={column.key}>
                         <Checkbox
-                          aria-label={pick('Select all', '全选')}
-                          checked={records.some((record) => canDeleteRecord(record, 'delete-selected')) && records.filter((record) => canDeleteRecord(record, 'delete-selected')).every((record) => selected.includes(record.id))}
-                          disabled={!records.some((record) => canDeleteRecord(record, 'delete-selected'))}
-                          onCheckedChange={(checked) =>
-                            setSelected(checked ? records.filter((record) => canDeleteRecord(record, 'delete-selected', latestUser.current)).map((record) => record.id) : [])
+                          aria-label={localize(column.label, locale)}
+                          checked={visibleColumns.has(column.key)}
+                          onCheckedChange={() =>
+                            setVisibleColumns((old) => {
+                              const next = new Set(old);
+                              if (next.has(column.key)) next.delete(column.key);
+                              else next.add(column.key);
+                              return next;
+                            })
                           }
                         />
-                      </th>
-                    )}
-                    {shownColumns.map((column) => (
-                      <th key={column.key} className={cn(cellPadding, 'text-left font-medium')}>
-                        {resource === 'action' && view === 'matrix' && ['menu', 'resource', 'button'].includes(column.key)
-                          ? text(({ menu: 'permission-display.relatedMenus', resource: 'action-editor.operation', button: 'action-editor.features' } as Record<string, string>)[column.key])
-                          : localize(column.label, locale)}
-                      </th>
+                        {localize(column.label, locale)}
+                      </div>
                     ))}
-                    <th className={cn('sticky right-0 bg-muted/95', cellPadding, 'text-right')}>
-                      {pick('Actions', '操作')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {loading ? (
+                  </ResultToolbar>
+                )}
+              </div>
+            </div>
+
+            {loadError && (
+              <div
+                role='alert'
+                className='mb-4 flex items-center gap-3 rounded-lg border border-amber-500/40 p-3'
+              >
+                <span>{text('system-insights.loadError')}</span>
+                {can('refresh') && (
+                  <Button variant='outline' onClick={refreshRecords}>
+                    {text('system-insights.retry')}
+                  </Button>
+                )}
+              </div>
+            )}
+            {loadError && view === 'cards' ? null : view === 'cards' ? (
+              <ResourceCards
+                resource={resource}
+                records={records}
+                loading={loading}
+                selected={selected}
+                onSelect={(id) => {
+                  const record = records.find((record) => record.id === id);
+                  if (record && canDeleteRecord(record, 'delete-selected', latestUser.current))
+                    setSelected((old) =>
+                      old.includes(id) ? old.filter((value) => value !== id) : [...old, id]
+                    );
+                }}
+                canSelect={(record) => canDeleteRecord(record as SystemRecord, 'delete-selected')}
+                onDetail={can('view-detail') ? openDetail : undefined}
+                canEdit={(record) =>
+                  resource !== 'action' || canManageRecord(record as SystemRecord)
+                }
+                canDelete={(record) => canDeleteRecord(record as SystemRecord)}
+                onEdit={can('update') ? (record) => openEditor(record as SystemRecord) : undefined}
+                onDelete={can('delete') ? (id) => void remove([id]) : undefined}
+                renderValue={(key, value, record) =>
+                  displayValue(key, value, record as SystemRecord, locale, timezone)
+                }
+              />
+            ) : (
+              <div
+                data-testid='management-table'
+                role='region'
+                aria-label={pick('Table results', '表格结果')}
+                aria-busy={loading}
+                // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The table scrolls horizontally; a keyboard user can focus the scroll container directly.
+                tabIndex={0}
+                className={cn(
+                  'h-[calc(clamp(360px,52vh,620px)+2.5rem)] w-full max-w-full overflow-auto overscroll-x-contain rounded-lg bg-card focus-visible:outline-2 focus-visible:outline-ring',
+                  bordered ? 'border' : ''
+                )}
+              >
+                <table className='w-full min-w-max text-sm'>
+                  <thead className={cn(sticky ? 'sticky top-0 z-10' : '', 'bg-muted/90')}>
                     <tr>
-                      <td
-                        className='p-8 text-center text-muted-foreground'
-                        colSpan={shownColumns.length + 2}
-                      >
-                        {pick('Loading…', '加载中…')}
-                      </td>
-                    </tr>
-                  ) : records.length === 0 ? (
-                    <tr>
-                      <td
-                        className='p-8 text-center text-muted-foreground'
-                        colSpan={shownColumns.length + 2}
-                      >
-                        {pick('No data', '暂无数据')}
-                      </td>
-                    </tr>
-                  ) : (
-                    records.map((record, rowIndex) => (
-                      <tr
-                        key={record.id}
-                        className={cn(
-                          bordered ? 'border-t' : '',
-                          striped && rowIndex % 2 === 1 ? 'bg-muted/35' : '',
-                          'hover:bg-muted/30'
-                        )}
-                      >
-                        {showSelection && (
-                          <td className={cellPadding}>
-                            <Checkbox
-                              aria-label={`Select ${record.id}`}
-                              checked={selected.includes(record.id)}
-                              disabled={!canDeleteRecord(record, 'delete-selected')}
-                              onCheckedChange={(checked) => {
-                                if (!canDeleteRecord(record, 'delete-selected', latestUser.current)) return;
-                                setSelected((old) =>
-                                  checked
-                                    ? [...new Set([...old, record.id])]
-                                    : old.filter((id) => id !== record.id)
-                                );
-                              }}
-                            />
-                          </td>
-                        )}
-                        {shownColumns.map((column) => (
-                          <td
-                            key={column.key}
-                            className={cn('max-w-80', cellPadding, 'align-top')}
-                            title={
-                              typeof record[column.key] === 'string'
-                                ? (record[column.key] as string)
-                                : undefined
+                      {showSelection && (
+                        <th className={cn(cellPadding, 'text-left')}>
+                          <Checkbox
+                            aria-label={pick('Select all', '全选')}
+                            checked={
+                              records.some((record) =>
+                                canDeleteRecord(record, 'delete-selected')
+                              ) &&
+                              records
+                                .filter((record) => canDeleteRecord(record, 'delete-selected'))
+                                .every((record) => selected.includes(record.id))
                             }
-                          >
-                            {resource === 'action' && view === 'matrix' && ['resource', 'menu', 'button'].includes(column.key) ? (
-                              <PermissionResultCell config={record.config as ActionConfig | undefined} field={column.key} matrix={view === 'matrix'} onDetail={can('view-detail') ? () => openDetail(record) : undefined} />
-                            ) : view === 'matrix' && column.key === 'name' ? (
-                              <>
-                                <strong>{String(record.name)}</strong>
-                                <div className='text-xs text-muted-foreground'>
-                                  {String(record.word)}
-                                </div>
-                              </>
-                            ) : (
-                              displayValue(column.key, record[column.key], record, locale, timezone)
-                            )}
-                          </td>
-                        ))}
+                            disabled={
+                              !records.some((record) => canDeleteRecord(record, 'delete-selected'))
+                            }
+                            onCheckedChange={(checked) =>
+                              setSelected(
+                                checked
+                                  ? records
+                                      .filter((record) =>
+                                        canDeleteRecord(
+                                          record,
+                                          'delete-selected',
+                                          latestUser.current
+                                        )
+                                      )
+                                      .map((record) => record.id)
+                                  : []
+                              )
+                            }
+                          />
+                        </th>
+                      )}
+                      {shownColumns.map((column) => (
+                        <th key={column.key} className={cn(cellPadding, 'text-left font-medium')}>
+                          {resource === 'action' &&
+                          view === 'matrix' &&
+                          ['menu', 'resource', 'button'].includes(column.key)
+                            ? text(
+                                (
+                                  {
+                                    menu: 'permission-display.relatedMenus',
+                                    resource: 'action-editor.operation',
+                                    button: 'action-editor.features'
+                                  } as Record<string, string>
+                                )[column.key]
+                              )
+                            : localize(column.label, locale)}
+                        </th>
+                      ))}
+                      <th className={cn('sticky right-0 bg-muted/95', cellPadding, 'text-right')}>
+                        {pick('Actions', '操作')}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {loading && !records.length ? (
+                      <tr>
                         <td
-                          className={cn(
-                            'sticky right-0 z-1 min-w-24 space-x-1 bg-card',
-                            cellPadding,
-                            'text-right shadow-[-8px_0_12px_-12px_rgba(0,0,0,0.45)]'
-                          )}
+                          className='p-8 text-center text-muted-foreground'
+                          colSpan={shownColumns.length + 2}
                         >
-                          {can('view-detail') && <Button size='sm' variant='ghost' onClick={() => openDetail(record)}>
-                            {text('system-insights.details')}
-                          </Button>}
-                          {resource === 'user' && can('approve') && Number(record.status) === 0 && (
-                            <Button
-                              title={pick('Review registration', '注册审核')}
-                              size='sm'
-                              variant='ghost'
-                              onClick={() => openReview(record)}
-                            >
-                              <IconUserCheck />
-                              {pick('Review', '审核')}
-                            </Button>
-                          )}
-                          {resource === 'user' && can('lock') && Number(record.status) === 1 && (
-                            <Button
-                              title={pick('Lock', '锁定')}
-                              size='icon-sm'
-                              variant='ghost'
-                              onClick={() => openLock(record, Date.now())}
-                            >
-                              <IconLock />
-                            </Button>
-                          )}
-                          {resource === 'user' && can('unlock') && Number(record.status) === 2 && (
-                            <Button
-                              size='sm'
-                              variant='ghost'
-                              onClick={() => void updateUserAction(record, 'unlock')}
-                            >
-                              {pick('Unlock', '解锁')}
-                            </Button>
-                          )}
-                          {resource === 'user' &&
-                            can('unlock-password') &&
-                            Number(
-                              (record.metadata as Record<string, unknown>)?.password_change_failures
-                            ) > 0 && (
-                              <Button
-                                size='sm'
-                                variant='ghost'
-                                onClick={() => void updateUserAction(record, 'unlock-password')}
-                              >
-                                {pick('Password unlock', '解锁改密')}
-                              </Button>
-                            )}
-                          {can('update') && (resource !== 'action' || canManageRecord(record)) && (
-                            <Button
-                              aria-label={pick('Edit', '编辑')}
-                              title={pick('Edit', '编辑')}
-                              size='icon-sm'
-                              variant='ghost'
-                              onClick={() => openEditor(record)}
-                            >
-                              <IconEdit />
-                            </Button>
-                          )}
-                          {can('delete') && canDeleteRecord(record) && (
-                            <Button
-                              aria-label={pick('Delete', '删除')}
-                              title={pick('Delete', '删除')}
-                              size='icon-sm'
-                              variant='ghost'
-                              className='text-destructive'
-                              onClick={() => void remove([record.id])}
-                            >
-                              <IconTrash />
-                            </Button>
-                          )}
+                          {pick('Loading…', '加载中…')}
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <div className='flex items-center justify-end gap-2'>
-            <StyledSelect
-              value={String(size)}
-              onChange={(value) => {
-                setSize(Number(value));
+                    ) : records.length === 0 && !loadError ? (
+                      <tr>
+                        <td
+                          className='p-8 text-center text-muted-foreground'
+                          colSpan={shownColumns.length + 2}
+                        >
+                          {pick('No data', '暂无数据')}
+                        </td>
+                      </tr>
+                    ) : (
+                      records.map((record, rowIndex) => (
+                        <tr
+                          data-row-key={record.id}
+                          key={record.id}
+                          className={cn(
+                            bordered ? 'border-t' : '',
+                            striped && rowIndex % 2 === 1 ? 'bg-muted/35' : '',
+                            'hover:bg-muted/30'
+                          )}
+                        >
+                          {showSelection && (
+                            <td className={cellPadding}>
+                              <Checkbox
+                                aria-label={`Select ${record.id}`}
+                                checked={selected.includes(record.id)}
+                                disabled={!canDeleteRecord(record, 'delete-selected')}
+                                onCheckedChange={(checked) => {
+                                  if (
+                                    !canDeleteRecord(record, 'delete-selected', latestUser.current)
+                                  )
+                                    return;
+                                  setSelected((old) =>
+                                    checked
+                                      ? [...new Set([...old, record.id])]
+                                      : old.filter((id) => id !== record.id)
+                                  );
+                                }}
+                              />
+                            </td>
+                          )}
+                          {shownColumns.map((column) => (
+                            <td
+                              key={column.key}
+                              className={cn('max-w-80', cellPadding, 'align-top')}
+                              title={
+                                typeof record[column.key] === 'string'
+                                  ? (record[column.key] as string)
+                                  : undefined
+                              }
+                            >
+                              {resource === 'action' &&
+                              view === 'matrix' &&
+                              ['resource', 'menu', 'button'].includes(column.key) ? (
+                                <PermissionResultCell
+                                  config={record.config as ActionConfig | undefined}
+                                  field={column.key}
+                                  matrix={view === 'matrix'}
+                                  onDetail={
+                                    can('view-detail')
+                                      ? () =>
+                                          openDetail(
+                                            record,
+                                            column.key === 'menu' || column.key === 'button'
+                                              ? column.key
+                                              : undefined
+                                          )
+                                      : undefined
+                                  }
+                                />
+                              ) : view === 'matrix' && column.key === 'name' ? (
+                                <>
+                                  <strong>{String(record.name)}</strong>
+                                  <div className='text-xs text-muted-foreground'>
+                                    {String(record.word)}
+                                  </div>
+                                </>
+                              ) : (
+                                displayValue(
+                                  column.key,
+                                  record[column.key],
+                                  record,
+                                  locale,
+                                  timezone
+                                )
+                              )}
+                            </td>
+                          ))}
+                          <td
+                            className={cn(
+                              'sticky right-0 z-1 min-w-24 space-x-1 bg-card whitespace-nowrap',
+                              cellPadding,
+                              'text-right shadow-[-8px_0_12px_-12px_rgba(0,0,0,0.45)]'
+                            )}
+                          >
+                            {can('view-detail') && (
+                              <Button size='sm' variant='link' onClick={() => openDetail(record)}>
+                                {text('system-insights.details')}
+                              </Button>
+                            )}
+                            {resource === 'user' &&
+                              can('approve') &&
+                              Number(record.status) === 0 && (
+                                <Button
+                                  title={pick('Review registration', '注册审核')}
+                                  size='sm'
+                                  variant='link'
+                                  onClick={() => openReview(record)}
+                                >
+                                  {pick('Review', '审核')}
+                                </Button>
+                              )}
+                            {can('update') &&
+                              (resource !== 'action' || canManageRecord(record)) && (
+                                <Button
+                                  size='sm'
+                                  variant='link'
+                                  onClick={() => openEditor(record)}
+                                >
+                                  {pick('Edit', '编辑')}
+                                </Button>
+                              )}
+                            {resource === 'user' && can('lock') && Number(record.status) === 1 && (
+                              <Button
+                                size='sm'
+                                variant='link'
+                                onClick={() => openLock(record, Date.now())}
+                              >
+                                {pick('Lock', '锁定')}
+                              </Button>
+                            )}
+                            {resource === 'user' &&
+                              can('unlock') &&
+                              Number(record.status) === 2 && (
+                                <RecordOperationConfirmation
+                                  label={text('system.user.unlock')}
+                                  title={text('system.confirm.unlock', { name: recordName(record) })}
+                                  onConfirm={() => void updateUserAction(record)}
+                                />
+                              )}
+                            {resource === 'user' &&
+                              (['reset-password', 'reset-totp'] as const).map(
+                                (kind) =>
+                                  can(kind) &&
+                                  (kind !== 'reset-totp' || publicOptions?.totp_enabled) && (
+                                    <Button
+                                      key={kind}
+                                      size='sm'
+                                      variant='link'
+                                      onClick={() => {
+                                        setResetTarget({ record, kind });
+                                        setResetValue('');
+                                        setResetConfirm('');
+                                      }}
+                                    >
+                                      {kind === 'reset-password'
+                                        ? pick('Reset password', '重置密码')
+                                        : pick('Reset authenticator', '重置验证器')}
+                                    </Button>
+                                  )
+                              )}
+                            {can('delete') && canDeleteRecord(record) && (
+                              <RecordOperationConfirmation
+                                danger
+                                label={text('system.common.delete')}
+                                title={text('system.confirm.delete', { name: recordName(record) })}
+                                onConfirm={() => void confirmDelete([record.id])}
+                              />
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <ResultPagination
+              page={page}
+              size={size}
+              total={total}
+              onPage={setPage}
+              onSize={(value) => {
+                setSize(value);
                 setPage(1);
               }}
-              ariaLabel={pick('Page size', '每页数量')}
-              className='w-24'
-              options={[10, 20, 50].map((item) => ({
-                value: String(item),
-                label: `${item} / ${pick('page', '页')}`
-              }))}
             />
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={page <= 1}
-              onClick={() => setPage((value) => value - 1)}
-            >
-              {pick('Previous', '上一页')}
-            </Button>
-            <span className='text-sm'>
-              {page} / {Math.max(1, Math.ceil(total / size))}
-            </span>
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={page * size >= total}
-              onClick={() => setPage((value) => value + 1)}
-            >
-              {pick('Next', '下一页')}
-            </Button>
           </div>
         </div>
       </div>
 
+      <Dialog
+        open={!!deletion}
+        onOpenChange={(open) => {
+          if (!open && !deleting) setDeletion(undefined);
+        }}
+      >
+        <DialogContent showCloseButton={false}>
+          <DialogTitle>
+            {deletion?.control === 'delete' && deletion.ids.length
+              ? text('system.confirm.delete', {
+                  name: recordName(records.find((record) => record.id === deletion.ids[0]) ?? { id: deletion.ids[0] })
+                })
+              : text('system.confirm.deleteSelected')}
+          </DialogTitle>
+          {deletion?.control === 'delete-selected' && (
+            <DialogDescription>
+              {text('system.confirm.deleteDescription', { count: deletion.ids.length })}
+            </DialogDescription>
+          )}
+          <DialogFooter>
+            <Button variant='outline' disabled={deleting} onClick={() => setDeletion(undefined)}>
+              {pick('Cancel', '取消')}
+            </Button>
+            <Button
+              variant='destructive'
+              disabled={deleting}
+              onClick={() => {
+                if (deletion) void confirmDelete(deletion.ids, deletion.control);
+              }}
+            >
+              {pick('OK', '确定')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={!!resetTarget}
+        onOpenChange={(open) => {
+          if (!open && !resetBusy) {
+            setResetTarget(undefined);
+            setResetValue('');
+            setResetConfirm('');
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {resetTarget?.kind === 'reset-password'
+                ? pick('Reset password', '重置密码')
+                : pick('Reset authenticator', '重置验证器')}
+            </DialogTitle>
+          </DialogHeader>
+          <p className='break-all'>{String(resetTarget?.record.username ?? '')}</p>
+          <form
+            className='grid gap-3'
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!resetTarget || resetBusy || !canNow(resetTarget.kind)) return;
+              if (
+                resetTarget.kind === 'reset-password' &&
+                (!resetValue.trim() || resetValue.trim() !== resetConfirm.trim())
+              ) {
+                toast.error(pick('Enter and confirm the new password', '请输入并确认新密码'));
+                return;
+              }
+              setResetBusy(true);
+              try {
+                if (resetTarget.kind === 'reset-password')
+                  await resetAccountPassword(resetTarget.record.id, resetValue);
+                else await resetAuthenticator(resetTarget.record.id);
+                setResetTarget(undefined);
+                setResetValue('');
+                setResetConfirm('');
+                await load();
+              } catch (err) {
+                toast.error((err as Error).message);
+              } finally {
+                setResetBusy(false);
+              }
+            }}
+          >
+            {resetTarget?.kind === 'reset-password' && (
+              <>
+                <Label htmlFor='admin-password'>{pick('New password', '新密码')}</Label>
+                <Input
+                  id='admin-password'
+                  type='password'
+                  required
+                  autoComplete='new-password'
+                  value={resetValue}
+                  onChange={(e) => setResetValue(e.target.value)}
+                />
+                <Label htmlFor='admin-confirm'>{pick('Confirm new password', '确认新密码')}</Label>
+                <Input
+                  id='admin-confirm'
+                  type='password'
+                  required
+                  autoComplete='new-password'
+                  value={resetConfirm}
+                  onChange={(e) => setResetConfirm(e.target.value)}
+                />
+              </>
+            )}
+            <DialogFooter>
+              <Button
+                type='button'
+                variant='outline'
+                disabled={resetBusy}
+                onClick={() => {
+                  setResetTarget(undefined);
+                  setResetValue('');
+                  setResetConfirm('');
+                }}
+              >
+                {pick('Cancel', '取消')}
+              </Button>
+              <Button type='submit' disabled={resetBusy}>
+                {resetTarget?.kind === 'reset-password'
+                  ? pick('Confirm reset', '确认重置')
+                  : pick('OK', '确定')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
       <RecordDetail
         resource={resource}
+        entity={entity}
         record={can('view-detail') ? detailRecord : undefined}
-        onClose={() => setDetailRecord(undefined)}
+        focusField={detailFocus}
+        resetAuthenticator={
+          resource === 'user' && publicOptions?.totp_enabled && can('reset-totp')
+            ? {
+                label: pick('Reset authenticator', '重置验证器'),
+                run: (record) =>
+                  setResetTarget({ kind: 'reset-totp', record: record as SystemRecord })
+              }
+            : undefined
+        }
+        onClose={() => {
+          setDetailFocus(undefined);
+          setDetailRecord(undefined);
+        }}
         onEdit={can('update') ? (record) => openEditor(record as SystemRecord) : undefined}
+        canEdit={
+          resource === 'action' ? (record) => canManageRecord(record as SystemRecord) : undefined
+        }
         renderValue={(key, value, record) =>
           displayValue(key, value, record as SystemRecord, locale, timezone)
         }
@@ -1399,29 +1857,81 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
         wide={['action', 'role', 'user', 'user-group'].includes(resource)}
         open={open}
         title={`${editing ? pick('Edit', '编辑') : pick('Create', '新增')} — ${localize(config.title, locale)}`}
-        onClose={closeEditor}
+        recordContext={{
+          entity,
+          id: editing?.id,
+          mode: editing ? 'edit' : 'create',
+          busy: saving,
+          actionWord: resource === 'action' && editing ? String(editing.word ?? '') : undefined,
+          width: ['action', 'role', 'user', 'user-group'].includes(resource)
+            ? 1000
+            : resource === 'dictionary'
+              ? 720
+              : 600
+        }}
+        onClose={() => closeEditor()}
         footer={
-          <DialogFooter>
-            <Button type='button' variant='outline' onClick={closeEditor}>
-              {pick('Cancel', '取消')}
+          <DialogFooter className='w-full sm:justify-between'>
+            <Button
+              type='button'
+              variant='outline'
+              disabled={saving}
+              onClick={() => closeEditor(true)}
+            >
+              {editing ? text('system-editor.cancelEdit') : pick('Cancel', '取消')}
             </Button>
-            {can(editing ? 'update' : 'create') && <Button type='submit' form='management-editor-form' disabled={saving}>
-              {saving ? pick('Saving…', '保存中…') : pick('Save', '保存')}
-            </Button>}
+            {open && editorHasChanges() && (
+              <span className='self-center text-xs text-muted-foreground sm:ms-auto'>
+                {text('system-editor.unsaved')}
+              </span>
+            )}
+            {can(editing ? 'update' : 'create') && (
+              <Button
+                data-testid='management-save'
+                type='submit'
+                form='management-editor-form'
+                disabled={saving}
+                aria-busy={saving}
+              >
+                {editing ? <Icons.check /> : <Icons.add />}
+                {saving
+                  ? pick('Saving…', '保存中…')
+                  : editing
+                    ? pick('Save', '保存')
+                    : pick(`Create ${entity}`, `新增${entity}`)}
+              </Button>
+            )}
           </DialogFooter>
         }
       >
-        <form id='management-editor-form' className='space-y-4' noValidate onSubmit={submit}>
+        <form
+          data-testid='management-editor'
+          id='management-editor-form'
+          className='space-y-4'
+          noValidate
+          onSubmit={submit}
+        >
           {resource === 'action' ? (
             <ActionEditor
+              key={editing?.id ?? 'create'}
+              editExisting={can('update') ? (id) => void openEditor({ id }) : undefined}
               values={values}
+              issue={fieldErrors.word}
               recordId={editing?.id}
               onChange={(changes) => setValues((old) => ({ ...old, ...changes }))}
               onValidity={setPermissionProblem}
             />
           ) : (
             editorFields.map((field) =>
-              field.type === 'action-select' ? (
+              field.type === 'action-select' &&
+              !auth.user?.permission.menus.includes('/system/action') ? (
+                <p className='text-sm text-muted-foreground' key={field.key}>
+                  {pick(
+                    'Assigning permissions requires read access to permission management.',
+                    '分配权限需要权限管理的读取权限。'
+                  )}
+                </p>
+              ) : field.type === 'action-select' ? (
                 <PermissionAssignment
                   key={field.key}
                   codes={Array.isArray(values.action_codes) ? values.action_codes.map(String) : []}
@@ -1447,7 +1957,11 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                   field={{ ...field, label: localize(field.label, locale) }}
                   value={values[field.key]}
                   seed={editing}
-                  associationAllowed={resource === 'user-group' && field.type === 'user-select' ? !!canAssign && can(editing ? 'update' : 'create') : undefined}
+                  associationAllowed={
+                    resource === 'user-group' && field.type === 'user-select'
+                      ? !!canAssign && can(editing ? 'update' : 'create')
+                      : undefined
+                  }
                   required={Boolean(field.required || (!editing && field.key === 'password'))}
                   error={fieldErrors[field.key]}
                   onChange={(value) => {
@@ -1462,9 +1976,9 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
               )
             )
           )}
-          {fieldErrors.word && (
-            <p role='alert' className='text-destructive'>
-              {fieldErrors.word}
+          {formError && (
+            <p role='alert' className='text-sm text-destructive'>
+              {formError}
             </p>
           )}
           {fieldErrors.action_codes && (
@@ -1486,7 +2000,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
               variant='destructive'
               onClick={() => {
                 setDiscardOpen(false);
-                setOpen(false);
+                finishClosingEditor();
               }}
             >
               {text('system-editor.discard')}
@@ -1548,7 +2062,11 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
             <Button type='button' variant='outline' onClick={() => setReviewUser(undefined)}>
               {pick('Cancel', '取消')}
             </Button>
-            <Button type='button' disabled={reviewSaving || !can('approve')} onClick={() => void submitReview()}>
+            <Button
+              type='button'
+              disabled={reviewSaving || !can('approve')}
+              onClick={() => void submitReview()}
+            >
               {reviewSaving ? pick('Saving…', '保存中…') : pick('Confirm', '确认')}
             </Button>
           </DialogFooter>
@@ -1591,6 +2109,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                 <Label htmlFor='lock-until'>{pick('Locked Until', '锁定截止时间')}</Label>
                 <Input
                   id='lock-until'
+                  step={1}
                   type='datetime-local'
                   value={lockUntil}
                   min={minimumLockTime}
@@ -1603,7 +2122,11 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
             <Button type='button' variant='outline' onClick={() => setLockUser(undefined)}>
               {pick('Cancel', '取消')}
             </Button>
-            <Button type='button' disabled={lockSaving || !can('lock')} onClick={() => void submitLock(Date.now())}>
+            <Button
+              type='button'
+              disabled={lockSaving || !can('lock')}
+              onClick={() => void submitLock(Date.now())}
+            >
               {lockSaving ? pick('Saving…', '保存中…') : pick('Lock', '锁定')}
             </Button>
           </DialogFooter>
@@ -1634,6 +2157,7 @@ function FilterTextInput({
   field,
   value,
   history,
+  onCommit,
   onChange,
   onRemoveHistory
 }: {
@@ -1642,6 +2166,7 @@ function FilterTextInput({
   field: FieldConfig;
   value: string;
   history: string[];
+  onCommit: () => void;
   onChange: (value: string) => void;
   onRemoveHistory: (value: string) => void;
 }) {
@@ -1689,100 +2214,223 @@ function FilterTextInput({
   const { pick } = useLocale();
   const backendOptions = [...new Set(backend)].slice(0, 6);
   const historyOptions = [...new Set(history)];
-  const query = value.split(',').at(-1)?.trim() ?? '';
+  const multiple = field.type === 'multi-text';
+  const tokens = multiple ? value.split(',') : [value];
+  const current = tokens.pop() ?? '';
+  const chips = tokens.filter(Boolean);
+  const query = current.trim();
+  function changeInput(text: string) {
+    if (!multiple) {
+      onChange(text);
+      return;
+    }
+    const parts = text.split(/[,，\n]/);
+    const tail = parts.pop() ?? '';
+    const normalize = (item: string) =>
+      field.key === 'code' ? item.trim().toUpperCase() : item.trim();
+    onChange([...new Set([...chips, ...parts.map(normalize)].filter(Boolean)), tail].join(','));
+  }
+
   const hasSuggestions = backendOptions.length > 0 || historyOptions.length > 0;
+  const listId = React.useId();
+  const [active, setActive] = React.useState(-1);
+  const shown = canQuery && open && hasSuggestions;
+  const items = [...backendOptions, ...historyOptions];
   return (
-    <Popover open={canQuery && open && hasSuggestions} onOpenChange={setOpen}>
-      <PopoverTrigger
-        nativeButton={false}
-        render={
-          <Input
-            id={`filter-${field.key}`}
-            value={value}
-            onFocus={() => setOpen(true)}
-            onChange={(event) => {
-              onChange(event.target.value);
-              setOpen(true);
-            }}
-            autoComplete='off'
-            placeholder={
-              field.type === 'multi-text'
-                ? pick(
-                    'Enter one or more values, separated by commas',
-                    '输入一个或多个值，使用逗号分隔'
-                  )
-                : pick(`Enter ${field.label}`, `请输入${field.label}`)
-            }
-          />
+    <div
+      className='relative'
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setOpen(false);
+          setActive(-1);
         }
-      />
-      <PopoverContent align='start' className='max-h-80 w-(--anchor-width) overflow-y-auto p-1'>
-        {backendOptions.length > 0 && (
-          <div>
-            <div className='px-2 py-1.5 text-xs font-medium text-muted-foreground'>
-              {pick('Backend results', '查询结果')}
-            </div>
-            {backendOptions.map((item) => (
+      }}
+    >
+      <div className='flex min-w-0 flex-wrap items-center gap-1'>
+        {multiple &&
+          chips.map((chip, index) => (
+            <span
+              key={chip}
+              className='inline-flex max-w-full items-center gap-1 rounded bg-muted px-2 py-1 text-xs'
+            >
+              <span data-filter-token='' className='max-w-48 truncate' title={chip}>
+                {chip}
+              </span>
               <button
                 type='button'
-                key={`backend-${item}`}
-                className='flex w-full items-center rounded-md px-2 py-2 text-left text-sm hover:bg-accent'
-                onClick={() => {
-                  onChange(item);
-                  setOpen(false);
-                }}
+                aria-label={pick('Remove ' + chip, '移除 ' + chip)}
+                onClick={() =>
+                  onChange([...chips.filter((_, i) => i !== index), current].join(','))
+                }
               >
-                <span className='truncate'>
-                  <HighlightMatch text={item} query={query} />
-                </span>
+                ×
               </button>
-            ))}
-          </div>
+            </span>
+          ))}
+        <Input
+          id={`filter-${field.key}`}
+          role='combobox'
+          aria-autocomplete='list'
+          aria-expanded={shown}
+          aria-controls={shown ? listId : undefined}
+          aria-activedescendant={
+            shown && active >= 0 && active < items.length
+              ? listId +
+                (active < backendOptions.length
+                  ? '-b' + active
+                  : '-h' + (active - backendOptions.length))
+              : undefined
+          }
+          value={current}
+          onFocus={() => setOpen(true)}
+          onChange={(event) => {
+            changeInput(event.target.value);
+            setActive(-1);
+            setOpen(true);
+          }}
+          onKeyDown={(event) => {
+            if (multiple && event.key === 'Backspace' && !current && chips.length) {
+              onChange([...chips.slice(0, -1), ''].join(','));
+              return;
+            }
+            if (
+              multiple &&
+              (event.key === 'Tab' || event.key === 'Enter') &&
+              current &&
+              !items[active]
+            )
+              changeInput(current + ',');
+            if (event.key === 'Tab') {
+              setOpen(false);
+              onCommit();
+              return;
+            }
+            if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && items.length) {
+              event.preventDefault();
+              setOpen(true);
+              setActive((i) =>
+                event.key === 'ArrowDown'
+                  ? (i + 1) % items.length
+                  : i <= 0
+                    ? items.length - 1
+                    : i - 1
+              );
+            } else if (event.key === 'Escape' && open) {
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(false);
+              setActive(-1);
+            } else if (event.key === 'Enter') {
+              if (shown && items[active]) onChange(items[active]);
+              setOpen(false);
+              setActive(-1);
+            }
+          }}
+          autoComplete='off'
+          placeholder={
+            field.type === 'multi-text'
+              ? pick(
+                  'Enter one or more values, separated by commas',
+                  '输入一个或多个值，使用逗号分隔'
+                )
+              : pick('Enter ' + field.label, '请输入' + field.label)
+          }
+        />
+        {multiple && !!value && (
+          <button
+            type='button'
+            className='text-xs text-muted-foreground'
+            aria-label={pick('Clear filter', '清空筛选')}
+            onClick={() => onChange('')}
+          >
+            {pick('Clear', '清空')}
+          </button>
         )}
-        {backendOptions.length > 0 && historyOptions.length > 0 && (
-          <div className='my-1 border-t' />
-        )}
-        {historyOptions.length > 0 && (
-          <div>
-            <div className='px-2 py-1.5 text-xs font-medium text-muted-foreground'>
-              {pick('History', '历史记录')}
-            </div>
-            {historyOptions.map((item) => (
-              <div key={`history-${item}`} className='flex items-center rounded-md hover:bg-accent'>
+      </div>
+      {shown && (
+        <div
+          role='listbox'
+          id={listId}
+          aria-label={field.label}
+          className='absolute z-40 mt-1 max-h-80 w-full overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md'
+        >
+          {backendOptions.length > 0 && (
+            <div>
+              <div className='px-2 py-1.5 text-xs font-medium text-muted-foreground'>
+                {pick('Backend results', '查询结果')}
+              </div>
+              {backendOptions.map((item) => (
                 <button
                   type='button'
-                  className='min-w-0 flex-1 px-2 py-2 text-left text-sm'
+                  key={`backend-${item}`}
+                  id={listId + '-b' + backendOptions.indexOf(item)}
+                  role='option'
+                  aria-selected={active === backendOptions.indexOf(item)}
+                  className='flex w-full items-center rounded-md px-2 py-2 text-left text-sm hover:bg-accent aria-selected:bg-accent'
                   onClick={() => {
                     onChange(item);
                     setOpen(false);
                   }}
                 >
-                  <span className='block truncate'>
+                  <span className='truncate'>
                     <HighlightMatch text={item} query={query} />
                   </span>
                 </button>
-                <button
-                  type='button'
-                  tabIndex={-1}
-                  aria-label={pick(`Remove ${item} from history`, `从历史记录中移除“${item}”`)}
-                  className='mr-1 shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
-                  onClick={() => onRemoveHistory(item)}
-                >
-                  <IconX className='size-3.5' />
-                </button>
+              ))}
+            </div>
+          )}
+          {backendOptions.length > 0 && historyOptions.length > 0 && (
+            <div className='my-1 border-t' />
+          )}
+          {historyOptions.length > 0 && (
+            <div>
+              <div className='px-2 py-1.5 text-xs font-medium text-muted-foreground'>
+                {pick('History', '历史记录')}
               </div>
-            ))}
-          </div>
-        )}
-      </PopoverContent>
-    </Popover>
+              {historyOptions.map((item) => (
+                <div
+                  key={`history-${item}`}
+                  className='flex items-center rounded-md hover:bg-accent'
+                >
+                  <button
+                    type='button'
+                    role='option'
+                    id={listId + '-h' + historyOptions.indexOf(item)}
+                    aria-selected={active === backendOptions.length + historyOptions.indexOf(item)}
+                    className='min-w-0 flex-1 px-2 py-2 text-left text-sm aria-selected:bg-accent'
+                    onClick={() => {
+                      onChange(item);
+                      setOpen(false);
+                    }}
+                  >
+                    <span className='block truncate'>
+                      <HighlightMatch text={item} query={query} />
+                    </span>
+                  </button>
+                  <button
+                    type='button'
+                    aria-label={pick(`Remove ${item} from history`, `从历史记录中移除“${item}”`)}
+                    className='mr-1 shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
+                    onClick={() => onRemoveHistory(item)}
+                  >
+                    <Icons.close className='size-3.5' />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
 function MultiStatusFilter({
+  id,
   value,
   onChange
 }: {
+  id: string;
   value: string;
   onChange: (value: string) => void;
 }) {
@@ -1798,6 +2446,7 @@ function MultiStatusFilter({
       <PopoverTrigger
         render={
           <Button
+            id={id}
             type='button'
             variant='outline'
             className='w-full justify-between font-normal'
@@ -1813,7 +2462,7 @@ function MultiStatusFilter({
                 .join(', ')
             : pick('All', '全部')}
         </span>
-        <IconChevronDown />
+        <Icons.chevronDown />
       </PopoverTrigger>
       <PopoverContent align='start'>
         {options.map((option) => (
@@ -1859,7 +2508,11 @@ function FieldEditor({
   const label = (
     <Label htmlFor={field.key}>
       {field.label}
-      {required && <span className='ml-1 text-destructive'>*</span>}
+      {required && (
+        <span aria-hidden='true' className='ml-1 text-destructive'>
+          *
+        </span>
+      )}
     </Label>
   );
   const errorMessage = error && (
@@ -1923,6 +2576,7 @@ function FieldEditor({
         {label}
         <AssociationEditor
           resource={field.type === 'action-select' ? 'action' : 'user'}
+          inline={field.type === 'user-select'}
           browseAllowed={associationAllowed}
           value={Array.isArray(value) ? (value as Array<string | number>) : []}
           seed={
@@ -2030,7 +2684,11 @@ function ActionGroupEditor({
     <div className='space-y-2'>
       <Label htmlFor={field.key}>
         {field.label}
-        {required && <span className='ml-1 text-destructive'>*</span>}
+        {required && (
+          <span aria-hidden='true' className='ml-1 text-destructive'>
+            *
+          </span>
+        )}
       </Label>
       <Popover open={open && options.length > 0} onOpenChange={setOpen}>
         <PopoverTrigger

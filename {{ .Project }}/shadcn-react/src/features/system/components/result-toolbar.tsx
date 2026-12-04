@@ -6,6 +6,70 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Icons } from '@/components/icons';
 import { useLocale } from '@/features/i18n/locale-context';
 export type Density = 'compact' | 'default' | 'loose';
+const toolButtonClass = 'h-6 w-8 [&_svg]:size-3.5';
+
+export function TableRowsIcon({ matrix = false }: { matrix?: boolean }) {
+  return (
+    <svg
+      aria-hidden='true'
+      viewBox='0 0 24 24'
+      fill='none'
+      stroke='currentColor'
+      strokeWidth='2'
+      strokeLinecap='round'
+      strokeLinejoin='round'
+    >
+      <rect x='3' y='3' width='18' height='18' rx='2' />
+      <path d='M3 9h18M3 15h18' />
+      {matrix && <path d='M15 3v18' />}
+    </svg>
+  );
+}
+
+export function ResultRefresh({ loading, refresh }: { loading: boolean; refresh: () => void }) {
+  const { pick } = useLocale();
+  const label = pick('Refresh', '刷新');
+  return (
+    <Button
+      aria-label={label}
+      title={label}
+      className={toolButtonClass}
+      size='icon-sm'
+      variant='outline'
+      onClick={refresh}
+      focusableWhenDisabled
+      aria-busy={loading}
+      disabled={loading}
+    >
+      <Icons.refresh className={loading ? 'motion-safe:animate-spin' : ''} />
+    </Button>
+  );
+}
+
+export function ResultFullscreen({
+  fullscreen,
+  toggleFullscreen
+}: {
+  fullscreen: boolean;
+  toggleFullscreen: () => void;
+}) {
+  const { pick } = useLocale();
+  const label = pick('Fullscreen', '全屏');
+  return (
+    <Button
+      aria-label={label}
+      aria-pressed={fullscreen}
+      title={fullscreen ? pick('Exit fullscreen', '退出全屏') : label}
+      className={toolButtonClass}
+      size='icon-sm'
+      variant='outline'
+      onClick={toggleFullscreen}
+    >
+      {fullscreen ? <Icons.minimize /> : <Icons.maximize />}
+    </Button>
+  );
+}
+
 export default function ResultToolbar({
   loading,
   canRefresh = true,
@@ -40,36 +104,28 @@ export default function ResultToolbar({
   const { pick } = useLocale();
   return (
     <>
-      {' '}
-      {canRefresh && <Button
-        aria-label={pick('Refresh', '刷新')}
-        title={pick('Refresh', '刷新')}
-        size='icon-sm'
-        variant='outline'
-        onClick={() => { if (canRefresh) refresh(); }}
-        disabled={loading}
-      >
-        <Icons.refresh className={loading ? 'animate-spin' : ''} />
-      </Button>}
+      {canRefresh && <ResultRefresh loading={loading} refresh={refresh} />}
       <Popover>
         <PopoverTrigger
           render={
             <Button
               aria-label={pick('Density', '表格密度')}
               title={pick('Density', '表格密度')}
+              className={toolButtonClass}
               size='icon-sm'
               variant='outline'
             />
           }
         >
-          <Icons.list />
+          <TableRowsIcon />
         </PopoverTrigger>
-        <PopoverContent align='end' className='w-36'>
+        <PopoverContent align='end' className='w-28 gap-0 p-2'>
           {(['compact', 'default', 'loose'] as Density[]).map((item) => (
             <Button
               key={item}
               variant={density === item ? 'secondary' : 'ghost'}
-              className='justify-start'
+              size='xs'
+              aria-pressed={density === item}
               onClick={() => setDensity(item)}
             >
               {item === 'compact'
@@ -81,21 +137,14 @@ export default function ResultToolbar({
           ))}
         </PopoverContent>
       </Popover>
-      <Button
-        aria-label={pick('Fullscreen', '全屏')}
-        title={pick('Fullscreen', '全屏')}
-        size='icon-sm'
-        variant='outline'
-        onClick={() => toggleFullscreen()}
-      >
-        {fullscreen ? <Icons.minimize /> : <Icons.maximize />}
-      </Button>
+      <ResultFullscreen fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} />
       <Popover>
         <PopoverTrigger
           render={
             <Button
-              aria-label={pick('Visible columns', '显示列')}
-              title={pick('Visible columns', '显示列')}
+              aria-label={pick('Columns', '列设置')}
+              title={pick('Columns', '列设置')}
+              className={toolButtonClass}
               size='icon-sm'
               variant='outline'
             />
@@ -103,7 +152,8 @@ export default function ResultToolbar({
         >
           <Icons.columns />
         </PopoverTrigger>
-        <PopoverContent align='end' className='w-64'>
+        <PopoverContent align='end' className='w-52'>
+          <div className='border-b pb-1.5 font-medium'>{pick('Visible columns', '显示列')}</div>
           {children}
         </PopoverContent>
       </Popover>
@@ -113,6 +163,7 @@ export default function ResultToolbar({
             <Button
               aria-label={pick('Table style', '表格样式')}
               title={pick('Table style', '表格样式')}
+              className={toolButtonClass}
               size='icon-sm'
               variant='outline'
             />
@@ -120,7 +171,8 @@ export default function ResultToolbar({
         >
           <Icons.tableSettings />
         </PopoverTrigger>
-        <PopoverContent align='end' className='w-52'>
+        <PopoverContent align='end' className='w-44 gap-2 p-2'>
+          <div className='font-medium'>{pick('Table style', '表格样式')}</div>
           <div className='flex items-center justify-between gap-3'>
             {pick('Bordered', '边框')}
             <Switch

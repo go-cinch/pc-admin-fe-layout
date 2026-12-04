@@ -1,9 +1,10 @@
-import { useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { resourceChildren } from '../components/resource-order';
 import SimpleSelect from '../SimpleSelect';
 import type { Catalog } from './catalog-model';
 import { resourceStep, type ResourceDestination } from './resource-movement';
+import { restoreTreeActionFocus } from './tree-focus';
 import { referencePosition, referenceStep, resourceDropTarget, resourceRowId, type ResourceDrop, type ResourceTreeRow } from './resource-drag';
 
 interface Props {
@@ -16,6 +17,11 @@ const arrowClass = 'grid size-7 shrink-0 place-items-center rounded-md border bo
 export default function ResourceTree({ catalog, scope, query, editable, selected, label, onSelect, onMove, onReferenceMove }: Props) {
   const { t } = useTranslation(); const d = (key: string) => String(t(`developer.${key}`));
   const source = useRef<ResourceTreeRow | null>(null);
+  const keyboardAction = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (keyboardAction.current) restoreTreeActionFocus(keyboardAction.current);
+    keyboardAction.current = null;
+  }, [catalog]);
   const [dragging, setDragging] = useState<string>();
   const [preview, setPreview] = useState<ResourceDrop | null>(null);
   const enabled = editable && !query.trim();
@@ -37,10 +43,11 @@ export default function ResourceTree({ catalog, scope, query, editable, selected
     if (row.kind === 'reference') onReferenceMove(row.parent, row.key, next.destination);
     else onMove(row.key, next.destination);
   }
-  function step(row: ResourceTreeRow, direction: -1 | 1) {
+  function step(row: ResourceTreeRow, direction: -1 | 1, button: HTMLButtonElement) {
     if (!enabled) return;
     const next = row.kind === 'reference' ? referenceStep(catalog, row.parent, row.key, direction) : resourceStep(catalog, row.key, direction);
     if (!next) return;
+    if (button.matches(':focus-visible')) keyboardAction.current = button;
     if (row.kind === 'reference') onReferenceMove(row.parent, row.key, next); else onMove(row.key, next);
   }
   const tree = (parent = '', seen = new Set<string>()): ReactNode => {
@@ -66,10 +73,10 @@ export default function ResourceTree({ catalog, scope, query, editable, selected
           <button type="button" aria-pressed={selected === item.key} aria-keyshortcuts={enabled ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
             className="min-w-0 flex-1 text-start text-sm font-medium break-words aria-pressed:text-brand-600 dark:aria-pressed:text-brand-300"
             title={reference ? `${d('goToOriginal')}: ${item.key}` : item.key}
-            onClick={() => onSelect(item.key)} onKeyDown={event => { if (event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) { event.preventDefault(); event.stopPropagation(); step(row, event.key === 'ArrowUp' ? -1 : 1); } }}>
+            onClick={() => onSelect(item.key)} onKeyDown={event => { if (event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) { event.preventDefault(); event.stopPropagation(); step(row, event.key === 'ArrowUp' ? -1 : 1, event.currentTarget); } }}>
             {reference ? '↗ ' : node.kind === 'directory' ? '▸ ' : '· '}{label(item.key)}
           </button>
-          {editable && <><button type="button" className={arrowClass} aria-label={reference ? d('referenceUp') : d('moveUp')} disabled={!enabled || !up} onClick={() => step(row, -1)}>↑</button><button type="button" className={arrowClass} aria-label={reference ? d('referenceDown') : d('moveDown')} disabled={!enabled || !down} onClick={() => step(row, 1)}>↓</button></>}
+          {editable && <><button type="button" className={arrowClass} aria-label={reference ? d('referenceUp') : d('moveUp')} disabled={!enabled || !up} onClick={event => step(row, -1, event.currentTarget)}>↑</button><button type="button" className={arrowClass} aria-label={reference ? d('referenceDown') : d('moveDown')} disabled={!enabled || !down} onClick={event => step(row, 1, event.currentTarget)}>↓</button></>}
           {!reference && node.kind === 'directory' && <span data-testid="resource-drop-inside" role="group" aria-label={`${d('dropIntoDirectory')} ${label(item.key)}`} title={`${d('dropIntoDirectory')} ${label(item.key)}`}
             className={`grid min-h-9 w-8 shrink-0 place-items-center rounded border border-dashed ${activeDrop === 'inside' ? 'border-brand-500 text-brand-600 dark:text-brand-300' : 'border-gray-300 text-gray-400 dark:border-gray-600'}`}
             onDragOver={event => over(event, row, true)} onDrop={event => drop(event, row, true)}>↳</span>}

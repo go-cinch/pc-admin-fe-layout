@@ -13,9 +13,9 @@ VBEN_TEMPLATE = LAYOUT / '{{ .Project }}' / 'vben-antd-vue3'
 TAIL_TEMPLATE = LAYOUT / '{{ .Project }}' / 'tail-react'
 ART_TEMPLATE = LAYOUT / '{{ .Project }}' / 'art-eleplus-vue3'
 SHADCN_TEMPLATE = LAYOUT / '{{ .Project }}' / 'shadcn-react'
-TDESIGN_TEMPLATE = LAYOUT / '{{ .Project }}' / 'tdesign-vue3-h5'
 SCAFFOLD = os.environ.get('SCAFFOLD', 'scaffold')
-DEFAULT_PRODUCTION_API_URL = 'https://entry.go-cinch.top/api/auth'
+DEFAULT_PRODUCTION_API_URL = '/api/auth'
+DEFAULT_DEV_AUTH_URL = 'http://127.0.0.1:8080'
 ARTIFACT_NAMES = {
     '.cache', '.git', '.next', '.nitro', '.output', '.pnpm-store', '.stylelintcache',
     '.turbo', '.vite', '.yarn', '__pycache__', 'coverage', 'dist', 'dist.zip',
@@ -45,7 +45,7 @@ def assert_artifacts_excluded(project):
         assert not path.name.endswith(('.log', '.local'))
 
 
-def assert_template_integrity(template, project):
+def assert_template_integrity(template, project, *, excluded=()):
     for source in template.rglob('*'):
         if not source.is_file():
             continue
@@ -55,6 +55,9 @@ def assert_template_integrity(template, project):
         if relative.name == '.DS_Store' or relative.name.endswith(('.log', '.local')):
             continue
         output = project / str(relative).replace('{{ (fromJSON .Computed.brand).slug }}', 'go-cinch')
+        if any(relative.is_relative_to(path) for path in excluded):
+            assert not output.exists(), relative
+            continue
         data = source.read_bytes()
         # Scaffold intentionally drops truly empty source files.
         if not data:
@@ -69,7 +72,8 @@ def assert_template_integrity(template, project):
 
 
 def validate_vben(project_root, production_api_url='/api/auth',
-                  production_auth_api_url='/api/auth', *, login_animation_duration_ms=2000):
+                  production_auth_api_url='/api/auth', *, login_animation_duration_ms=2000,
+                  http_port=3000, use_vben_login_illustration=False):
     project = project_root
     assert not (project / 'vben-antd-vue3').exists()
     assert not (project / 'vben').exists()
@@ -81,7 +85,22 @@ def validate_vben(project_root, production_api_url='/api/auth',
     assert not any((project / x).exists() for x in ['node_modules', '.git', 'docs', 'playground'])
     assert_artifacts_excluded(project)
     auth_layout = (project / 'apps/web-antd/src/layouts/auth.vue').read_text()
-    assert re.search(rf"Number\(\s*'{login_animation_duration_ms}',?\s*\)", auth_layout)
+    excluded = ()
+    if use_vben_login_illustration:
+        assert 'AuthJourney' not in auth_layout
+        assert 'illustration-full-bleed' not in auth_layout
+        assert '#illustration' not in auth_layout
+        assert 'loginAnimationDurationMs' not in auth_layout
+        assert '<AuthPageLayout' in auth_layout
+        excluded = (
+            'apps/web-antd/public/images/auth-journey',
+            'apps/web-antd/src/layouts/auth-journey.vue',
+            'apps/web-antd/src/layouts/auth-journey.test.ts',
+        )
+    else:
+        assert '<AuthJourney' in auth_layout
+        assert 'illustration-full-bleed' in auth_layout
+        assert re.search(rf"Number\(\s*'{login_animation_duration_ms}',?\s*\)", auth_layout)
     env = (project / 'apps/web-antd/.env').read_text()
     assert f'VITE_APP_NAMESPACE={project_root.name}\n' in env
     key = env.split('VITE_APP_STORE_SECURE_KEY=')[1].splitlines()[0]
@@ -100,6 +119,9 @@ def validate_vben(project_root, production_api_url='/api/auth',
         auth_api_url = production_auth_api_url if mode == 'production' else '/api/auth'
         assert f'VITE_GLOB_API_URL={api_url}\n' in content
         assert f'VITE_GLOB_AUTH_API_URL={auth_api_url}\n' in content
+        if mode == 'development':
+            assert f'VITE_PORT={http_port}\n' in content
+            assert f'AUTH_PROXY_TARGET={DEFAULT_DEV_AUTH_URL}\n' in content
     for path in project.rglob('*'):
         is_text = path.suffix in {'.env', '.md', '.ts', '.vue'} or '.env.' in path.name
         if path.is_file() and is_text:
@@ -118,7 +140,7 @@ def validate_vben(project_root, production_api_url='/api/auth',
     assert 'AUTH_PROXY_TARGET' in config and 'http://127.0.0.1' not in config
     assert 'preview-local.go-cinch.top' in config
     assert 'nitroMock: false' in config
-    assert_template_integrity(VBEN_TEMPLATE, project)
+    assert_template_integrity(VBEN_TEMPLATE, project, excluded=excluded)
     return key
 
 
@@ -143,6 +165,8 @@ def validate_tail(project, production_api_url=DEFAULT_PRODUCTION_API_URL,
     assert 'preview-local.go-cinch.top' in vite
     assert 'VITE_API_PROXY_URL' not in vite
     assert 'http://127.0.0.1' not in vite
+    assert 'env.VITE_PORT || "3000"' in vite
+    assert f'AUTH_PROXY_TARGET={DEFAULT_DEV_AUTH_URL}\n' in (project / '.env.development').read_text()
     production_env = (project / '.env.production').read_text()
     assert f'VITE_GLOB_API_URL={production_api_url}\n' in production_env
     assert f'VITE_GLOB_AUTH_API_URL={production_auth_api_url}\n' in production_env
@@ -171,6 +195,8 @@ def validate_art(project, production_api_url=DEFAULT_PRODUCTION_API_URL,
     assert 'preview-local.go-cinch.top' in vite
     assert 'VITE_API_PROXY_URL' not in vite
     assert 'http://127.0.0.1' not in vite
+    assert 'VITE_PORT = 3000\n' in (project / '.env').read_text()
+    assert f'AUTH_PROXY_TARGET = {DEFAULT_DEV_AUTH_URL}\n' in (project / '.env.development').read_text()
     production_env = (project / '.env.production').read_text()
     assert f'VITE_GLOB_API_URL={production_api_url}\n' in production_env
     assert f'VITE_GLOB_AUTH_API_URL={production_auth_api_url}\n' in production_env
@@ -197,6 +223,8 @@ def validate_shadcn(project, production_api_url=DEFAULT_PRODUCTION_API_URL,
     assert not (project / 'apps').exists()
     package = json.loads((project / 'package.json').read_text())
     assert package['name'] == project.name
+    assert package['scripts']['dev'] == 'next dev -p 3000'
+    assert package['scripts']['start'] == 'next start -p 3000'
     assert (project / 'bun.lock').is_file()
     assert not any((project / x).exists() for x in ['node_modules', '.git', '.next'])
     assert_artifacts_excluded(project)
@@ -205,66 +233,13 @@ def validate_shadcn(project, production_api_url=DEFAULT_PRODUCTION_API_URL,
     assert f'VITE_GLOB_AUTH_API_URL={production_auth_api_url}\n' in production_env
     config = (project / 'next.config.ts').read_text()
     assert 'AUTH_PROXY_TARGET' in config and 'VITE_GLOB_AUTH_API_URL' in config
+    assert DEFAULT_DEV_AUTH_URL in config
     assert "source: '/api/auth/:path*'" in config
     client = (project / 'src/features/auth/api.ts').read_text()
-    assert "const API_BASE = '/api/auth'" in client
+    assert "API_BASE = process.env.NEXT_PUBLIC_AUTH_API_URL || '/api/auth'" in client
     assert "'Accept-Language'" in client
     assert 'RSA-OAEP-256' in client and 'A256GCM' in client
     assert_template_integrity(SHADCN_TEMPLATE, project)
-
-
-def validate_tdesign(project, production_api_url=DEFAULT_PRODUCTION_API_URL,
-                     production_auth_api_url=DEFAULT_PRODUCTION_API_URL):
-    assert not (project / 'tdesign-vue3-h5').exists()
-    assert not (project / 'vben-antd-vue3').exists()
-    assert not (project / 'apps').exists()
-    assert (project / 'LICENSE_TDESIGN').is_file()
-    assert (project / 'pnpm-lock.yaml').is_file()
-    package = json.loads((project / 'package.json').read_text())
-    assert package['name'] == project.name
-    assert package['dependencies']['tdesign-mobile-vue'] == '1.16.2'
-    assert package['packageManager'] == 'pnpm@10.2.0'
-    production_env = (project / '.env.production').read_text()
-    assert f'VITE_GLOB_API_URL={production_api_url}\n' in production_env
-    assert f'VITE_GLOB_AUTH_API_URL={production_auth_api_url}\n' in production_env
-    client = (project / 'src/lib/api.ts').read_text()
-    assert 'RSA-OAEP-256' in client and 'A256GCM' in client
-    assert 'Accept-Language' in client and 'x-idempotent' in client
-    assert 'VITE_GLOB_AUTH_API_URL' in client and '/api/auth' in client
-    router = (project / 'src/router.ts').read_text()
-    assert '/auth/reset-password' in router and 'canMenu' in router
-    for name in ['AuthPage.vue', 'OverviewPage.vue', 'ManagementPage.vue', 'ProfilePage.vue']:
-        assert (project / 'src/pages' / name).is_file()
-    vite = (project / 'vite.config.ts').read_text()
-    assert 'AUTH_PROXY_TARGET' in vite and 'VITE_PORT' in vite and 'strictPort' in vite
-    assert 'preview-local.go-cinch.top' in vite
-    assert 'http://127.0.0.1' not in vite
-    assert_artifacts_excluded(project)
-    assert_template_integrity(TDESIGN_TEMPLATE, project)
-
-
-def validate_ant_h5(project, production_api_url=DEFAULT_PRODUCTION_API_URL,
-                        production_auth_api_url=DEFAULT_PRODUCTION_API_URL):
-    assert not any((project / x).exists() for x in ['ant-design-h5', 'tdesign-vue3-h5', 'vben-antd-vue3', 'apps'])
-    package = json.loads((project / 'package.json').read_text())
-    assert package['name'] == project.name
-    assert package['dependencies']['antd-mobile'] == '5.43.0'
-    assert 'react' in package['dependencies'] and 'vue' not in package['dependencies']
-    assert (project / 'pnpm-lock.yaml').is_file()
-    assert (project / 'LICENSE_ANT_DESIGN_MOBILE').is_file()
-    source = LAYOUT / '{{ .Project }}' / 'ant-design-h5'
-    for page in ['AuthPage', 'OverviewPage', 'ManagementPage', 'ProfilePage']:
-        assert (project / 'src/pages' / (page + '.tsx')).is_file()
-    client = (project / 'src/lib/api.ts').read_text()
-    for invariant in ['RSA-OAEP-256', 'A256GCM', 'Accept-Language', 'x-idempotent', 'VITE_GLOB_AUTH_API_URL', '/api/auth']:
-        assert invariant in client
-    assert 'antd-mobile' in (project / 'src/App.tsx').read_text()
-    assert '#785e6e' in (project / 'src/prototype-tokens.css').read_text()
-    env = (project / '.env.production').read_text()
-    assert f'VITE_GLOB_API_URL={production_api_url}\n' in env
-    assert f'VITE_GLOB_AUTH_API_URL={production_auth_api_url}\n' in env
-    assert_artifacts_excluded(project)
-    assert_template_integrity(source, project)
 
 
 with tempfile.TemporaryDirectory(prefix='pc-admin-layout-test-') as temp:
@@ -272,7 +247,7 @@ with tempfile.TemporaryDirectory(prefix='pc-admin-layout-test-') as temp:
     keys = []
     cases = {
         'default-ui': [],
-        'explicit-ui': ['ui=vben-antd-vue3'],
+        'explicit-ui': ['ui=vben-antd-vue3', 'use_vben_login_illustration=false'],
         'alias-ui': ['ui=vben'],
         'full-preset': ['--preset=full'],
         'vben-preset': ['--preset=vben'],
@@ -293,14 +268,28 @@ with tempfile.TemporaryDirectory(prefix='pc-admin-layout-test-') as temp:
     validate_vben(output / 'custom-production-urls', custom_api_url, custom_auth_api_url,
                   login_animation_duration_ms=500)
     print('PASS custom production API URLs', flush=True)
-    run(['make', 'full', 'PROJECT=make-ui', 'UI=vben', 'LOGIN_ANIMATION_DURATION_MS=0',
+    run(['make', 'full', 'PROJECT=make-ui', 'UI=vben', 'LOGIN_ANIMATION_DURATION_MS=0', 'HTTP_PORT=9190',
          f'OUTPUT_DIR={output}', f'SCAFFOLD={SCAFFOLD}'])
-    validate_vben(output / 'make-ui', login_animation_duration_ms=0)
+    validate_vben(output / 'make-ui', login_animation_duration_ms=0, http_port=9190)
+    run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}',
+         '--run-hooks=always', '--no-prompt', 'Project=native-vben', 'ui=vben',
+         'use_vben_login_illustration=true'])
+    validate_vben(output / 'native-vben', use_vben_login_illustration=True)
+    result = run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}', '--no-prompt',
+                  'Project=invalid-vben-illustration', 'use_vben_login_illustration=invalid'],
+                 success=False)
+    assert 'use_vben_login_illustration' in result.stdout + result.stderr
+    assert not (output / 'invalid-vben-illustration').exists()
     for invalid_ms in ['-1', '0.5', 'off', '2147483648']:
         result = run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}', '--no-prompt',
                       'Project=invalid-duration', f'login_animation_duration_ms={invalid_ms}'], success=False)
         assert 'login_animation_duration_ms' in result.stdout + result.stderr
         assert not (output / 'invalid-duration').exists()
+    for invalid_port in ['0', '65536']:
+        result = run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}', '--no-prompt',
+                      'Project=invalid-port', f'http_port={invalid_port}'], success=False)
+        assert 'http_port' in result.stdout + result.stderr
+        assert not (output / 'invalid-port').exists()
     run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}', '--run-hooks=always',
          '--no-prompt', 'Project=hooks-ui'])
     validate_vben(output / 'hooks-ui')
@@ -358,71 +347,35 @@ with tempfile.TemporaryDirectory(prefix='pc-admin-layout-test-') as temp:
          'ui=shadcn-react', f'VITE_GLOB_API_URL={custom_api_url}',
          f'VITE_GLOB_AUTH_API_URL={custom_auth_api_url}'])
     validate_shadcn(output / 'shadcn-production-urls', custom_api_url, custom_auth_api_url)
-    for name, options in {
-        'tdesign-explicit': ['ui=tdesign-vue3-h5'],
-        'tdesign-alias': ['ui=tdesign-h5'],
-        'tdesign-preset': ['--preset=tdesign-vue3-h5'],
-        'tdesign-alias-preset': ['--preset=tdesign-h5'],
-    }.items():
-        run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}',
-             '--run-hooks=always', '--no-prompt', f'Project={name}', *options])
-        validate_tdesign(output / name)
-        print(f'PASS {name}', flush=True)
-    run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}',
-         '--run-hooks=always', '--no-prompt', 'Project=tdesign-production-urls',
-         'ui=tdesign-vue3-h5', f'VITE_GLOB_API_URL={custom_api_url}',
-         f'VITE_GLOB_AUTH_API_URL={custom_auth_api_url}'])
-    validate_tdesign(output / 'tdesign-production-urls', custom_api_url, custom_auth_api_url)
     local_output = output / 'local-demos'
-    run(['make', 'local', 'DEMO=tdesign-vue3-h5', f'DEMOS_DIR={local_output}'])
-    local_h5 = local_output / 'tdesign-vue3-h5'
-    # The local environment is deliberately preserved; the source invariant checker
-    # excludes it, so remove only this test fixture while checking generated source.
-    local_env = local_h5 / '.env.development.local'
+    run(['make', 'local', 'DEMO=tail-react', f'DEMOS_DIR={local_output}'])
+    local_tail = local_output / 'tail-react'
+    local_env = local_tail / '.env.development.local'
     env_text = local_env.read_text()
-    assert 'VITE_PORT=' in env_text and 'AUTH_PROXY_TARGET=' in env_text
+    assert 'VITE_PORT=3000\n' in env_text and f'AUTH_PROXY_TARGET={DEFAULT_DEV_AUTH_URL}\n' in env_text
     local_env.unlink()
-    validate_tdesign(local_h5)
-    local_env.write_text('VITE_PORT=5999\nAUTH_PROXY_TARGET=http://127.0.0.1:8081\n')
-    run(['make', 'local', 'DEMO=tdesign-vue3-h5', f'DEMOS_DIR={local_output}'])
-    assert local_env.read_text() == 'VITE_PORT=5999\nAUTH_PROXY_TARGET=http://127.0.0.1:8081\n'
-    run(['make', 'local', 'DEMO=custom-h5', 'UI=tdesign-h5', f'DEMOS_DIR={local_output}'])
-    assert (local_output / 'custom-h5/src/main.ts').is_file()
-    print('PASS TDesign local selection, explicit override, environment preservation', flush=True)
-    for name, options in {
-        'ant-h5-explicit': ['ui=ant-design-h5'],
-        'ant-h5-alias': ['ui=antd-h5'],
-        'ant-h5-preset': ['--preset=ant-design-h5'],
-        'ant-h5-alias-preset': ['--preset=antd-h5'],
-    }.items():
-        run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}',
-             '--run-hooks=always', '--no-prompt', f'Project={name}', *options])
-        validate_ant_h5(output / name)
-        print(f'PASS {name}', flush=True)
-    run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}',
-         '--run-hooks=always', '--no-prompt', 'Project=ant-h5-production',
-         'ui=ant-design-h5', f'VITE_GLOB_API_URL={custom_api_url}',
-         f'VITE_GLOB_AUTH_API_URL={custom_auth_api_url}'])
-    validate_ant_h5(output / 'ant-h5-production', custom_api_url, custom_auth_api_url)
-    run(['make', 'local', 'DEMO=ant-design-h5', f'DEMOS_DIR={local_output}'])
-    generated_ant = local_output / 'ant-design-h5'
-    ant_env = generated_ant / '.env.development.local'
-    saved_ant_env = ant_env.read_text()
-    assert 'VITE_PORT=' in saved_ant_env and 'AUTH_PROXY_TARGET=' in saved_ant_env
-    ant_env.unlink()
-    validate_ant_h5(generated_ant)
-    ant_env.write_text(saved_ant_env)
-    run(['make', 'local', 'DEMO=ant-design-h5', f'DEMOS_DIR={local_output}'])
-    assert ant_env.read_text() == saved_ant_env
-    run(['make', 'local', 'DEMO=custom-ant-h5', 'UI=antd-h5', f'DEMOS_DIR={local_output}'])
-    assert (local_output / 'custom-ant-h5/src/main.tsx').is_file()
-    print('PASS Ant H5 local selection, overrides, environment preservation', flush=True)
+    validate_tail(local_tail)
+    local_env.write_text('VITE_PORT=5999\nAUTH_PROXY_TARGET=http://127.0.0.1:18080\n')
+    run(['make', 'local', 'DEMO=tail-react', f'DEMOS_DIR={local_output}'])
+    assert local_env.read_text() == 'VITE_PORT=5999\nAUTH_PROXY_TARGET=http://127.0.0.1:18080\n'
+    run(['make', 'local', 'DEMO=custom-tail', 'UI=tail', f'DEMOS_DIR={local_output}',
+         'HTTP_PORT=9190', 'AUTH_PROXY_TARGET=http://127.0.0.1:18080'])
+    custom_tail = local_output / 'custom-tail'
+    assert (custom_tail / 'src/App.tsx').is_file()
+    assert 'env.VITE_PORT || "9190"' in (custom_tail / 'vite.config.ts').read_text()
+    custom_env = (custom_tail / '.env.development.local').read_text()
+    assert 'VITE_PORT=9190\n' in custom_env and 'AUTH_PROXY_TARGET=http://127.0.0.1:18080\n' in custom_env
+    print('PASS local selection, explicit override, environment preservation', flush=True)
+
     for invalid in ['antd', 'element-plus', 'invalid']:
         name = f'invalid-{invalid}'
         run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}', '--run-hooks=always',
              '--no-prompt', f'Project={name}', f'ui={invalid}'], success=False)
         assert not (output / name).exists(), 'invalid selector wrote project files'
-    run(['make', 'full', 'UI=invalid', f'OUTPUT_DIR={output}'], success=False)
+    run(['make', 'full', 'UI=invalid', 'PROJECT=invalid-make-selection',
+         f'OUTPUT_DIR={output}'], success=False)
+    assert not (output / 'invalid-make-selection').exists()
+    print('PASS invalid UI selectors rejected', flush=True)
     # Use an isolated copy to simulate a future UI and locally installed artifacts.
     staged = output / 'staged-layout'
     shutil.copytree(LAYOUT, staged, symlinks=True, ignore=shutil.ignore_patterns(
@@ -432,7 +385,7 @@ with tempfile.TemporaryDirectory(prefix='pc-admin-layout-test-') as temp:
                      'apps/web-antd/node_modules/fake/index.js',
                      '.pnpm-store/cache.json', 'apps/web-antd/dist/index.html',
                      'apps/web-antd/.env.development.local',
-                     '.turbo/cache.json', 'install.log', 'dist.zip']:
+                     '.turbo/cache.json', '.vite/cache.json', 'install.log', 'dist.zip']:
         artifact = staged_ui / relative
         artifact.parent.mkdir(parents=True, exist_ok=True)
         artifact.write_text('[[scaffold invalid template scaffold]]')
@@ -446,15 +399,6 @@ with tempfile.TemporaryDirectory(prefix='pc-admin-layout-test-') as temp:
     run([SCAFFOLD, 'new', str(staged), f'--output-dir={output}',
          '--run-hooks=always', '--no-prompt', 'Project=isolated-ui'])
     validate_vben(output / 'isolated-ui')
-    h5_staged = staged / '{{ .Project }}' / 'tdesign-vue3-h5'
-    for relative in ['node_modules/fake/index.js', 'dist/index.html',
-                     '.env.development.local', '.vite/cache.json', 'install.log']:
-        artifact = h5_staged / relative
-        artifact.parent.mkdir(parents=True, exist_ok=True)
-        artifact.write_text('[[scaffold invalid template scaffold]]')
-    run([SCAFFOLD, 'new', str(staged), f'--output-dir={output}',
-         '--run-hooks=always', '--no-prompt', 'Project=isolated-h5', 'ui=tdesign-h5'])
-    validate_tdesign(output / 'isolated-h5')
     print('PASS Make entry, hooks, invalid selectors, asset integrity, workspace closure', flush=True)
     # Existing root files must not be overwritten while flattening the UI.
     conflict = output / 'conflict-ui'
@@ -465,29 +409,4 @@ with tempfile.TemporaryDirectory(prefix='pc-admin-layout-test-') as temp:
     assert (conflict / 'package.json').read_text() == 'existing project'
     assert not (conflict / 'apps').exists(), 'hook moved files before conflict check'
     assert 'destination already exists' in result.stdout + result.stderr, result.stdout + result.stderr
-    h5_conflict = output / 'conflict-h5'
-    h5_conflict.mkdir()
-    (h5_conflict / 'package.json').write_text('existing h5 project')
-    run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}',
-         '--run-hooks=always', '--no-prompt', '--overwrite',
-         'Project=conflict-h5', 'ui=tdesign-h5'], success=False)
-    assert (h5_conflict / 'package.json').read_text() == 'existing h5 project'
-    assert not (h5_conflict / 'src').exists()
     print('PASS UI selection, flat output, artifact exclusion, and collision protection', flush=True)
-
-    ant_staged = staged / '{{ .Project }}' / 'ant-design-h5'
-    for relative in ['node_modules/fake/index.js', 'dist/index.html', '.env.development.local', '.vite/cache.json']:
-        artifact = ant_staged / relative
-        artifact.parent.mkdir(parents=True, exist_ok=True)
-        artifact.write_text('[[scaffold invalid template scaffold]]')
-    run([SCAFFOLD, 'new', str(staged), f'--output-dir={output}', '--run-hooks=always',
-         '--no-prompt', 'Project=isolated-ant-h5', 'ui=antd-h5'])
-    validate_ant_h5(output / 'isolated-ant-h5')
-    conflict = output / 'conflict-ant-h5'
-    conflict.mkdir()
-    (conflict / 'package.json').write_text('existing ant h5 project')
-    run([SCAFFOLD, 'new', str(LAYOUT), f'--output-dir={output}', '--run-hooks=always',
-         '--no-prompt', '--overwrite', 'Project=conflict-ant-h5', 'ui=antd-h5'], success=False)
-    assert (conflict / 'package.json').read_text() == 'existing ant h5 project'
-    assert not (conflict / 'src').exists()
-    print('PASS Ant H5 artifacts and collision protection', flush=True)

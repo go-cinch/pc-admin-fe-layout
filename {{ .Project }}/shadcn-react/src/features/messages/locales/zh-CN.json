@@ -19,6 +19,7 @@
   "all": "全员",
   "targeted": "指定用户",
   "recipients": "收件人",
+  "viewRecipient": "查看用户 {username}",
   "expiry": "过期时间",
   "noExpiry": "永不过期",
   "published": "发布时间",
@@ -36,6 +37,7 @@
   "view": "查看",
   "refresh": "刷新",
   "empty": "暂无消息",
+  "focusUnavailable": "该消息已不可用，或不符合当前筛选条件。",
   "error": "加载失败，请重试",
   "retry": "重试",
   "cancel": "取消",
@@ -72,5 +74,10 @@
   "deleteSelected": "批量删除",
   "readSelectedConfirm": "将选中的消息标为已读？",
   "deleteSelectedConfirm": "删除选中的消息？仅从你的收件箱删除。",
-  "deleteSelectedGlobalConfirm": "为所有接收者删除选中的消息？"
+  "deleteSelectedGlobalConfirm": "为所有接收者删除选中的消息？",
+  "sendUnknown": "发送结果待确认。可以确认原消息的发送结果，也可以将修改后的内容作为新消息发送。",
+  "confirmSend": "确认发送结果",
+  "sendWithdrawn": "这条消息已发送，随后已被撤回。",
+  "sendAsNew": "作为新消息发送",
+  "invalidRecipients": "部分收件人已失效，请移除或更换后重新发送。"
 }

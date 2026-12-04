@@ -92,6 +92,7 @@ declare namespace Api {
       userId: number
       userName: string
       email: string
+      emailVerifiedAt?: number
       avatar?: string
     }
   }

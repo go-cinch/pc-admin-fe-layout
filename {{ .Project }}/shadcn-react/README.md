@@ -4,18 +4,15 @@ Next.js 16 + React 19 + Shadcn/Tailwind administration frontend for the Go Cinch
 
 ## Local development
 
-The auth backend is expected at `http://127.0.0.1:8081`. Next.js rewrites browser requests from `/api/auth/*` to that backend and removes the `/api/auth` prefix.
+The Auth upstream defaults to `http://127.0.0.1:8080`. Next.js rewrites browser requests from `/api/auth/*` to that backend and removes the `/api/auth` prefix.
 
 ```bash
 npm install
-npm run dev -- -p 5669
+npm run dev
 ```
 
-Open <http://localhost:5669>. Override the backend when necessary:
-
-```bash
-AUTH_PROXY_TARGET=http://127.0.0.1:8081 npm run dev -- -p 5669
-```
+Open `http://localhost:[[scaffold .Computed.http_port scaffold]]`. Override
+the backend with `AUTH_PROXY_TARGET` when necessary.
 
 See `env.example.txt` for the remaining optional variables.
 

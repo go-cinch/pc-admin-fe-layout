@@ -2,6 +2,7 @@
 import { useAuth } from "@/context/AuthContext";
 import { messagePermissions } from "@/utils/message-permissions";
 import MessageTypeIcon from "@/components/common/MessageTypeIcon";
+import { CloseLineIcon, RefreshCwIcon } from "@/icons";
 import { useRef, useState } from "react";
 import { useInboxFeed } from "./use-inbox-feed";
 import {
@@ -14,18 +15,19 @@ import {
   mutedClass,
 } from "@/pages/System/admin-ui";
 import { adminDate } from "@/utils/admin/model";
-export default function InboxFeed({ onClose }: { onClose?: () => void }) {
+interface FeedProps { onClose?: () => void; initialId?: number }
+export default function InboxFeed({ onClose, initialId }: FeedProps) {
   const auth = useAuth();
   const text = useAdminText();
-  return messagePermissions(auth).canRead ? <InboxFeedContent onClose={onClose} /> : <p>{text("msg.noPermission")}</p>;
+  return messagePermissions(auth).canRead ? <InboxFeedContent onClose={onClose} initialId={initialId} /> : <p>{text("msg.noPermission")}</p>;
 }
-function InboxFeedContent({ onClose }: { onClose?: () => void }) {
+function InboxFeedContent({ onClose, initialId }: FeedProps) {
   const { canControl } = messagePermissions(useAuth());
   const viewport = useRef<HTMLDivElement>(null);
   const user = useAdminIdentity(),
     text = useAdminText(),
     zone = useAdminTimezone(),
-    f = useInboxFeed(user?.id, viewport),
+    f = useInboxFeed(user?.id, viewport, initialId),
     [suggestOpen, setSuggestOpen] = useState(false),
     [confirmation, setConfirmation] = useState<
       { read: boolean; ids: number[]; bulk?: boolean } | undefined
@@ -52,26 +54,40 @@ function InboxFeedContent({ onClose }: { onClose?: () => void }) {
       data-testid="message-history"
       aria-label={text("msg.history")}
     >
-      <header className="shrink-0 border-b pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className={mutedClass}>{text("msg.feedCenter")}</p>
-            <h2 className="mt-2 text-xl font-semibold">{text("msg.inbox")}</h2>
-          </div>
-          {onClose && <AButton onClick={onClose}>{text("msg.close")}</AButton>}
+      <header className="shrink-0 border-b border-gray-200 dark:border-gray-800">
+        <div className="mb-3 flex items-center gap-2.5 text-xs text-gray-500 dark:text-gray-400">
+          <span>{text("msg.feedCenter")}</span>
+          <span aria-hidden="true">/</span>
+          <span>{text("msg.history")}</span>
+          {onClose && (
+            <button
+              aria-label={text("msg.close")}
+              className="ms-auto grid size-8 place-items-center rounded-md hover:bg-gray-100 dark:hover:bg-white/5"
+              onClick={onClose}
+              title={text("msg.close")}
+              type="button"
+            >
+              <CloseLineIcon aria-hidden="true" className="size-4" />
+            </button>
+          )}
         </div>
-        <div className="my-4 flex flex-wrap justify-between gap-3">
-          <span className={mutedClass} data-testid="inbox-unread">
-            {f.unread !== undefined
-              ? text("msg.count", { count: f.unread })
-              : "—"}
-          </span>
-          {canControl("read-all") && <AButton
-            disabled={f.busy || f.loading || !f.unread}
-            onClick={() => void f.readAll()}
-          >
-            {text("msg.readAll")}
-          </AButton>}
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <h2 className="text-2xl font-semibold">{text("msg.inbox")}</h2>
+          {f.unread !== undefined && (
+            <span className="rounded border border-brand-200 bg-brand-50 px-1.5 text-xs text-brand-600 dark:border-brand-500/25 dark:bg-brand-500/10 dark:text-brand-300" data-testid="inbox-unread">
+              {text("msg.count", { count: f.unread })}
+            </span>
+          )}
+          {canControl("read-all") && (
+            <button
+              className="ms-auto py-1 text-sm text-brand-600 disabled:opacity-50 dark:text-brand-300"
+              disabled={f.busy || f.loading}
+              onClick={() => void f.readAll()}
+              type="button"
+            >
+              {text("msg.readAll")}
+            </button>
+          )}
         </div>
         {canControl("query") && <form
           onSubmit={(event) => {
@@ -81,14 +97,16 @@ function InboxFeedContent({ onClose }: { onClose?: () => void }) {
           className="relative"
         >
           <input
+            role="combobox" aria-autocomplete="list" aria-controls="inbox-history-options" aria-expanded={suggestOpen && options.length > 0}
             aria-label={text("msg.searchMessages")}
             placeholder={text("msg.searchMessages")}
-            className="w-full rounded-lg border bg-transparent p-3 text-sm"
+            className="h-9.5 w-full rounded-md border border-gray-200 bg-transparent px-3 text-sm dark:border-gray-700"
             value={f.draft}
             onChange={(event) => {
               f.setDraft(event.target.value);
               setSuggestOpen(true);
             }}
+            onClick={()=>setSuggestOpen(true)}
             onFocus={() => {
               setSuggestOpen(true);
               f.cancelSearch();
@@ -107,7 +125,7 @@ function InboxFeedContent({ onClose }: { onClose?: () => void }) {
           {suggestOpen && (options.length > 0 || f.suggesting) && (
             <div
               className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border bg-white p-2 shadow-lg dark:bg-gray-900"
-              role="listbox"
+              role="listbox" id="inbox-history-options"
             >
               {f.suggesting && (
                 <div
@@ -118,7 +136,7 @@ function InboxFeedContent({ onClose }: { onClose?: () => void }) {
               {options.map((option) => (
                 <button
                   type="button"
-                  role="option"
+                  role="option" data-testid={option.history ? "search-history-option" : "search-backend-result"}
                   aria-selected={false}
                   key={option.value}
                   className="block w-full rounded p-2 text-start text-sm break-words hover:bg-gray-100 dark:bg-gray-800/50"
@@ -139,11 +157,11 @@ function InboxFeedContent({ onClose }: { onClose?: () => void }) {
             </div>
           )}
         </form>}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="mt-2 flex flex-wrap items-center gap-1">
           <div
             role="group"
             aria-label={text("msg.feedFilters")}
-            className="flex flex-1 flex-wrap gap-2"
+            className="flex flex-1 flex-wrap gap-5"
           >
             {["all", "unread", "read", "notice", "system"].map((value) => (
               <button
@@ -151,29 +169,35 @@ function InboxFeedContent({ onClose }: { onClose?: () => void }) {
                 key={value}
                 disabled={f.busy}
                 aria-pressed={f.filter === value}
-                className="border-b-2 border-transparent px-1 py-2 text-sm opacity-70 aria-pressed:border-brand-500 aria-pressed:text-brand-500 aria-pressed:opacity-100"
+                className="border-b-2 border-transparent py-3.5 text-sm opacity-70 aria-pressed:border-brand-500 aria-pressed:text-brand-500 aria-pressed:opacity-100"
                 onClick={() => f.setFilter(value)}
               >
                 {text(`msg.${value === "all" ? "feedAll" : value}`)}
               </button>
             ))}
           </div>
-          {canControl("refresh") && <AButton
+          {canControl("refresh") && <button
+            aria-label={text("msg.refresh")}
+            className="grid size-8 place-items-center rounded-md hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-white/5"
             disabled={f.busy || f.loading}
             onClick={() => void f.refresh()}
+            title={text("msg.refresh")}
+            type="button"
           >
-            {text("msg.refresh")}
-          </AButton>}
-          <AButton
+            <RefreshCwIcon aria-hidden="true" className="size-4" />
+          </button>}
+          <button
+            aria-pressed={f.selecting}
+            className="h-8 rounded-md px-2.5 text-sm hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-white/5"
             disabled={f.busy || f.loading}
-            active={f.selecting}
             onClick={() => {
               f.setSelecting(!f.selecting);
               f.setSelected([]);
             }}
+            type="button"
           >
             {text(f.selecting ? "msg.cancel" : "msg.select")}
-          </AButton>
+          </button>
         </div>
         {f.selecting && (
           <div className="mt-3 flex flex-wrap items-center gap-3 border-t pt-3">
@@ -254,7 +278,7 @@ function InboxFeedContent({ onClose }: { onClose?: () => void }) {
             {[1, 2, 3, 4].map((id) => (
               <div
                 key={id}
-                className="h-24 animate-pulse rounded bg-gray-100 dark:bg-gray-800"
+                className="h-24 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800"
               />
             ))}
           </div>
@@ -279,7 +303,7 @@ function InboxFeedContent({ onClose }: { onClose?: () => void }) {
                 </p>
               )}
               <article
-                data-testid="inbox-message"
+                data-testid="inbox-message" data-message-id={row.id}
                 aria-label={row.title}
                 className="flex items-start gap-3 border-b py-5"
               >

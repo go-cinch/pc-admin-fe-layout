@@ -1,4 +1,5 @@
 import { createPasswordCredential, request } from '@/features/auth/api';
+import { refreshCatalog } from '@/features/permissions/catalog-context';
 import { systemListFields } from './list-fields';
 import type { PageResult, ResourceKind, SystemRecord } from './types';
 
@@ -23,7 +24,7 @@ export async function createRecord(resource: ResourceKind, payload: Record<strin
       username: String(payload.username).trim()
     };
   }
-  return request<SystemRecord>(
+  const record = await request<SystemRecord>(
     `/${resource}${resource === 'user-group' ? '?f=actions,member_count,member_preview' : ''}`,
     {
       method: 'POST',
@@ -31,6 +32,10 @@ export async function createRecord(resource: ResourceKind, payload: Record<strin
       body: JSON.stringify(body)
     }
   );
+  const names = payload.names;
+  if (resource === 'action' && names && typeof names === 'object' && Object.keys(names).length)
+    await refreshCatalog();
+  return record;
 }
 
 export async function updateRecord(
@@ -38,21 +43,16 @@ export async function updateRecord(
   id: number,
   payload: Record<string, unknown>
 ) {
-  let body = payload;
-  if (resource === 'user') {
-    const { password, ...rest } = payload;
-    body =
-      typeof password === 'string' && password
-        ? { ...rest, ...(await createPasswordCredential(password)) }
-        : rest;
-  }
-  return request<SystemRecord>(
+  const record = await request<SystemRecord>(
     `/${resource}/${id}${resource === 'user-group' ? '?f=actions,member_count,member_preview' : ''}`,
     {
       method: 'PATCH',
-      body: JSON.stringify(body)
+      body: JSON.stringify(payload)
     }
   );
+  if (resource === 'action' && (payload.names !== undefined || payload.word !== undefined))
+    await refreshCatalog();
+  return record;
 }
 
 export const deleteRecords = (resource: ResourceKind, ids: number[]) =>
@@ -61,4 +61,14 @@ export const deleteRecords = (resource: ResourceKind, ids: number[]) =>
 export async function listActionGroups(keyword = '') {
   const query = keyword ? `?keyword=${encodeURIComponent(keyword)}` : '';
   return request<{ items: string[] }>(`/action/group${query}`);
+}
+
+
+export function lockAccount(id: number, lock_expired_at: number) {
+  return request('/user/'+id+'/lock',{method:'POST',body:JSON.stringify({lock_expired_at})});
+}
+export const unlockAccount = (id:number) => request('/user/'+id+'/unlock',{method:'POST'});
+export const resetAuthenticator = (id:number) => request('/totp/reset/'+id,{method:'POST'});
+export async function resetAccountPassword(id:number,password:string) {
+  return request('/user/'+id+'/reset-password',{method:'POST',body:JSON.stringify(await createPasswordCredential(password))});
 }

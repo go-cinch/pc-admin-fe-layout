@@ -24,8 +24,13 @@ questions:
     prompt:
       message: Admin UI?
       type: select
-      options: [vben-antd-vue3, tail-react, art-eleplus-vue3, shadcn-react, tdesign-vue3-h5, ant-design-h5]
+      options: [vben-antd-vue3, tail-react, art-eleplus-vue3, shadcn-react]
       default: vben-antd-vue3
+
+  - name: http_port
+    prompt:
+      message: Web frontend port?
+      default: "3000"
 
   - name: hide_ui_suffix
     when: '{{ or (eq .ui "vben-antd-vue3") (eq .ui "vben") }}'
@@ -33,8 +38,14 @@ questions:
       confirm: Omit the "by <UI>" suffix from the application title?
       default: false
 
-  - name: login_animation_duration_ms
+  - name: use_vben_login_illustration
     when: '{{ or (eq .ui "vben-antd-vue3") (eq .ui "vben") }}'
+    prompt:
+      confirm: Use the original Vben login illustration?
+      default: false
+
+  - name: login_animation_duration_ms
+    when: '{{ and (or (eq .ui "vben-antd-vue3") (eq .ui "vben")) (ne (toString .use_vben_login_illustration) "true") }}'
     prompt:
       message: Login animation duration in milliseconds (0 disables it)?
       default: "2000"
@@ -56,6 +67,21 @@ questions:
       message: Production auth API URL?
 
 computed:
+  http_port: >-
+    {{- $port := "3000" -}}
+    {{- if ne .Scaffold.http_port nil -}}
+    {{- $port = trim (toString .Scaffold.http_port) -}}
+    {{- end -}}
+    {{- if or (not (regexMatch "^[1-9][0-9]{0,4}$" $port)) (gt (toInt $port) 65535) -}}
+    {{ template "http_port must be an integer between 1 and 65535" . }}
+    {{- end -}}
+    {{ $port }}
+  use_vben_login_illustration: >-
+    {{- $useNative := toString (or .Scaffold.use_vben_login_illustration "false") -}}
+    {{- if not (or (eq $useNative "true") (eq $useNative "false")) -}}
+    {{ template "use_vben_login_illustration must be true or false" . }}
+    {{- end -}}
+    {{ $useNative }}
   login_animation_duration_ms: >-
     {{- $ms := "2000" -}}
     {{- if ne .Scaffold.login_animation_duration_ms nil -}}
@@ -78,7 +104,7 @@ computed:
   # JSON preserves string names such as "true"; Scaffold coerces scalar computed values.
   brand: '{{ $raw := trim (or .Scaffold.brand_name "go cinch") }}{{ if not (regexMatch "^[A-Za-z][A-Za-z0-9]*([ _-]+[A-Za-z0-9]+)*$" $raw) }}{{ template "brand_name must start with a letter and contain only English letters, digits, spaces, underscores or hyphens" . }}{{ end }}{{ $lower := toLower (regexReplaceAll "[ _-]+" $raw " ") }}{{ dict "title" (toTitleCase $lower) "admin_title" (printf "%s Admin" (toTitleCase $lower)) "lower" $lower "slug" (replace " " "-" $lower) | toJSON }}'
   # Native template errors reject invalid CLI values before writing any files.
-  ui_final: '{{ $ui := or .Scaffold.ui "vben-antd-vue3" }}{{ if or (eq $ui "vben-antd-vue3") (eq $ui "vben") }}vben-antd-vue3{{ else if or (eq $ui "tail-react") (eq $ui "tail") }}tail-react{{ else if or (eq $ui "art-eleplus-vue3") (eq $ui "art") }}art-eleplus-vue3{{ else if or (eq $ui "shadcn-react") (eq $ui "shadcn") }}shadcn-react{{ else if or (eq $ui "tdesign-vue3-h5") (eq $ui "tdesign-h5") }}tdesign-vue3-h5{{ else if or (eq $ui "ant-design-h5") (eq $ui "antd-h5") }}ant-design-h5{{ else }}{{ template "ui must be vben-antd-vue3 (alias vben), tail-react (alias tail), art-eleplus-vue3 (alias art), shadcn-react (alias shadcn), tdesign-vue3-h5 (alias tdesign-h5), or ant-design-h5 (alias antd-h5)" . }}{{ end }}'
+  ui_final: '{{ $ui := or .Scaffold.ui "vben-antd-vue3" }}{{ if or (eq $ui "vben-antd-vue3") (eq $ui "vben") }}vben-antd-vue3{{ else if or (eq $ui "tail-react") (eq $ui "tail") }}tail-react{{ else if or (eq $ui "art-eleplus-vue3") (eq $ui "art") }}art-eleplus-vue3{{ else if or (eq $ui "shadcn-react") (eq $ui "shadcn") }}shadcn-react{{ else }}{{ template "ui must be vben-antd-vue3 (alias vben), tail-react (alias tail), art-eleplus-vue3 (alias art), or shadcn-react (alias shadcn)" . }}{{ end }}'
 
 # Keep Vue {{ expressions }} and embedded template strings intact.
 # Only [[scaffold ... scaffold]] is interpreted as Scaffold syntax in file contents.
@@ -90,16 +116,16 @@ delimiters:
 features:
   - value: '{{ eq .Computed.ui_final "vben-antd-vue3" }}'
     globs: ['**/vben-antd-vue3/**']
+  - value: '{{ not .Computed.use_vben_login_illustration }}'
+    globs:
+      - '**/vben-antd-vue3/apps/web-antd/public/images/auth-journey/**'
+      - '**/vben-antd-vue3/apps/web-antd/src/layouts/auth-journey.*'
   - value: '{{ eq .Computed.ui_final "tail-react" }}'
     globs: ['**/tail-react/**']
   - value: '{{ eq .Computed.ui_final "art-eleplus-vue3" }}'
     globs: ['**/art-eleplus-vue3/**']
   - value: '{{ eq .Computed.ui_final "shadcn-react" }}'
     globs: ['**/shadcn-react/**']
-  - value: '{{ eq .Computed.ui_final "tdesign-vue3-h5" }}'
-    globs: ['**/tdesign-vue3-h5/**']
-  - value: '{{ eq .Computed.ui_final "ant-design-h5" }}'
-    globs: ['**/ant-design-h5/**']
   # Exclude installed dependencies and local artifacts even if they exist locally.
   - value: 'false'
     globs:
@@ -150,11 +176,3 @@ presets:
     ui: shadcn-react
   shadcn:
     ui: shadcn-react
-  tdesign-vue3-h5:
-    ui: tdesign-vue3-h5
-  tdesign-h5:
-    ui: tdesign-vue3-h5
-  ant-design-h5:
-    ui: ant-design-h5
-  antd-h5:
-    ui: ant-design-h5

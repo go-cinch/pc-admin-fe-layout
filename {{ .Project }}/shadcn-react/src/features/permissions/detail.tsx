@@ -1,17 +1,26 @@
 /* oxlint-disable react/set-state-in-effect -- Reset async catalog state when the controlled record changes. */
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useLocale } from '@/features/i18n/locale-context';
 import { type AdminRecord } from '@/features/admin/model';
 import { getPermissionCatalog, hydrateActions } from './service';
 import { actionSelection, normalizeSelection } from './permission-selection';
 import { expandEffectiveSelection } from './permission-sources';
+import { menuResourceKeys } from './resource-catalog';
+import { permissionResult } from './permission-result';
 import ResourceEditor from './resource-editor';
-import type { ActionResourceBinding, PermissionCatalog, UserPermissionSource } from './types';
+import type { ActionConfig, ActionResourceBinding, PermissionCatalog, UserPermissionSource } from './types';
 
-export default function PermissionDetail({ record }: { record: AdminRecord }) {
+export default function PermissionDetail({
+  record,
+  focusField
+}: {
+  record: AdminRecord;
+  focusField?: 'button' | 'menu';
+}) {
   const { pick } = useLocale();
+  const root = useRef<HTMLElement>(null);
   const [source, setSource] = useState('all');
   const [catalog, setCatalog] = useState<PermissionCatalog>();
   const [resolved, setResolved] = useState<Record<string, ActionResourceBinding[]>>({});
@@ -98,8 +107,42 @@ export default function PermissionDetail({ record }: { record: AdminRecord }) {
         visibleCodes.flatMap((code) => resolved[code] ?? [])
       )
     : [];
+  useEffect(() => {
+    const panel = root.current;
+    if (!panel || !focusField || loading || failed || !catalog) return;
+    const result = permissionResult(record.config as ActionConfig | undefined);
+    const owners = menuResourceKeys(catalog.resource_catalog);
+    const keys = new Set(
+      focusField === 'menu' ? result.menus.map((key) => owners.get(key)) : result.features
+    );
+    const attribute =
+      focusField === 'menu' ? 'data-permission-resource-key' : 'data-permission-feature-key';
+    const targets = Array.from(panel.querySelectorAll<HTMLElement>(`[${attribute}]`)).filter(
+      (target) => keys.delete(target.getAttribute(attribute) ?? '')
+    );
+    const clearHighlight = () => {
+      for (const target of targets) delete target.dataset.permissionHighlight;
+      delete panel.dataset.highlightedField;
+    };
+    for (const target of targets) target.dataset.permissionHighlight = focusField;
+    if (targets.length) panel.dataset.highlightedField = focusField;
+    (targets[0] ?? panel).scrollIntoView({
+      block: 'center',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    });
+    const timeout = window.setTimeout(clearHighlight, 2200);
+    return () => {
+      window.clearTimeout(timeout);
+      clearHighlight();
+    };
+  }, [catalog, failed, focusField, loading, record]);
   return (
-    <section className='space-y-4' data-testid='permission-detail' aria-busy={loading}>
+    <section
+      ref={root}
+      className='space-y-4 [&_[data-permission-highlight]]:rounded [&_[data-permission-highlight]]:bg-accent [&_[data-permission-highlight]]:ring-2 [&_[data-permission-highlight]]:ring-primary/60'
+      data-testid='permission-detail'
+      aria-busy={loading}
+    >
       <h3 className='font-semibold'>{pick('Permissions', '权限')}</h3>
       {sources && (
         <>
@@ -110,14 +153,15 @@ export default function PermissionDetail({ record }: { record: AdminRecord }) {
             aria-label={pick('Permission sources', '权限来源')}
           >
             {[
-              ['direct', pick('Direct', '直接')],
+              ['direct', pick('User', '用户')],
               ['role', pick('Role', '角色')],
-              ['group', pick('User groups', '用户组')],
-              ['all', pick('Merged', '合并来源')]
+              ['group', pick('User group', '用户组')],
+              ['all', pick('All', '全部')]
             ].map(([key, title]) => (
               <Button
                 key={key}
                 type='button'
+                aria-pressed={source === key}
                 variant={source === key ? 'default' : 'outline'}
                 onClick={() => setSource(key)}
               >

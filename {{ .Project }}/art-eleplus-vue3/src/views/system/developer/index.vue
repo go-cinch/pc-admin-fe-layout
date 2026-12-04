@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+  import { computed, nextTick, onActivated, onBeforeUnmount, ref, watch } from 'vue'
   import { onBeforeRouteLeave, useRoute } from 'vue-router'
   import { Page } from '@/components/catalog/element-adapter'
   import { IconifyIcon } from '@/components/catalog/element-adapter'
@@ -37,6 +37,14 @@
   const draft = useCatalogDraft()
   const { state, canEdit, canReadDeveloper, changes, pending, conflicts, problems } = draft
   const content = ref<HTMLElement>()
+  let activated = false
+  onActivated(() => {
+    if (activated && canReadDeveloper.value && !state.loading) {
+      if (state.ready) void draft.refresh()
+      else void draft.initialize()
+    }
+    activated = true
+  })
   async function refreshGroupCatalog() {
     if (
       !canEdit.value ||
@@ -118,7 +126,16 @@
       onOk: draft.discard
     })
   }
+  async function reportPublication(result: boolean) {
+    if (!result) return
+    message.success(t('submitSuccess'))
+    await useAuthStore().fetchUserInfo({ fresh: true })
+  }
+  async function recheckPublication() {
+    await reportPublication(await draft.checkPublication())
+  }
   async function submit() {
+    if (!canEdit.value) return
     if (state.draft?.ui.resourceEditor || state.draft?.ui.groupEditor) return
     if (!(await draft.refresh()) || !state.draft) return
     if (conflicts.value.length > 0 || errors.value.length > 0) {
@@ -131,10 +148,7 @@
       okText: t('submit'),
       cancelText: t('cancel'),
       async onOk() {
-        if (await draft.publish()) {
-          message.success(t('submitSuccess'))
-          await useAuthStore().fetchUserInfo({ fresh: true })
-        }
+        await reportPublication(await draft.publish())
       }
     })
   }
@@ -223,7 +237,7 @@
   }
 </script>
 <template>
-  <Page :title="t('title')" :description="t('subtitle')" content-class="developer-page">
+  <Page class="developer-page">
     <Result
       v-if="!canReadDeveloper"
       status="403"
@@ -234,6 +248,7 @@
       <div class="catalog-toolbar">
         <div class="catalog-draft-state">
           <span
+            v-if="state.draft || state.storageError"
             role="status"
             aria-live="polite"
             data-testid="draft-status"
@@ -301,7 +316,25 @@
         :message="t('restored')"
         @close="state.restored = false"
       />
-      <Alert v-if="state.error" type="error" show-icon :message="t(state.error)"
+      <Alert
+        v-if="state.publicationCheck"
+        type="warning"
+        show-icon
+        :message="
+          $t(
+            state.publicationCheck === 'checking'
+              ? 'mailTemplate.publicationChecking'
+              : 'mailTemplate.publicationUnknown'
+          )
+        "
+      >
+        <template v-if="state.publicationCheck === 'unknown'" #action>
+          <Button @click="recheckPublication">
+            {{ $t('mailTemplate.publicationRecheck') }}
+          </Button>
+        </template>
+      </Alert>
+      <Alert v-else-if="state.error" type="error" show-icon :message="t(state.error)"
         ><template #action
           ><Button
             :loading="state.loading"
@@ -424,7 +457,10 @@
               @rebase="draft.rebase"
               @export="draft.exportDraft"
             />
-            <Empty v-else :description="t('loadFailed')"
+            <Empty
+              v-else
+              v-show="!state.error && !state.publicationCheck"
+              :description="t('loadFailed')"
               ><Button @click="draft.refresh">{{ t('retry') }}</Button></Empty
             >
           </TabPane>

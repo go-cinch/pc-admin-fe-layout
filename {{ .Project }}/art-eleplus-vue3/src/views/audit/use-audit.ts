@@ -26,6 +26,8 @@ import { adminDate, auditRange } from '@/utils/admin/model'
 
 import { auditApi } from './api'
 import { $t } from '@/locales'
+export type AuditExactField = 'ip' | 'path' | 'user_id' | 'username'
+
 export function useAudit(kind: AuditKind) {
   const route = useRoute()
   function profileFilter() {
@@ -47,14 +49,15 @@ export function useAudit(kind: AuditKind) {
   }
   const formatDateTime = (value: number) => adminDate(value, zone.value)
   const { hasPage, hasButton } = usePermissions()
+  const canControl = (control: string) => hasButton(`admin:btn:audit:${kind}:${control}`)
   const canRead = computed(() => hasPage(`/audit/${kind}`))
-  const canExport = computed(() => hasButton(`admin:btn:audit:${kind}:export-report`))
+  const canExport = computed(() => canControl('export-report'))
   const days = ref(profileFilter() && route.query.days === '30' ? 30 : 1)
   const module = ref('')
   const q = ref('')
   const result = ref('')
   const sort = ref('newest')
-  const exact = ref<{ username?: string; ip?: string; path?: string }>(
+  const exact = ref<Partial<Record<AuditExactField, string>>>(
     profileFilter() ? { username: profileFilter() } : {}
   )
   const cell = ref<AuditHeatCell>()
@@ -67,8 +70,8 @@ export function useAudit(kind: AuditKind) {
   const rows = shallowRef<AuditEvent[]>([])
   const listFields = ref(
     kind === 'login'
-      ? 'id,occurred_at,username,status,ip,user_agent'
-      : 'id,occurred_at,module,method,path,username,status,duration_ms'
+      ? 'id,occurred_at,operation,username,status,ip,user_agent,outcome'
+      : 'id,occurred_at,module,method,path,operation,username,status,duration_ms'
   )
   const defaultPageSize = useDefaultPageSize()
   const size = ref(defaultPageSize.value)
@@ -145,6 +148,7 @@ export function useAudit(kind: AuditKind) {
     detailError.value = false
   }
   async function detail(id: number) {
+    if (!canControl('view-detail')) return
     const run = ++detailRun
     selectedID.value = id
     selected.value = rows.value.find((row) => row.id === id) ?? selected.value
@@ -327,17 +331,19 @@ export function useAudit(kind: AuditKind) {
     interval.value = undefined
     void applyFilters()
   }
-  function related(field: 'ip' | 'path' | 'username', value: string, toggle = false) {
+  function related(field: AuditExactField, value: string, toggle = false) {
     if (!value) return
     if (toggle && exact.value[field] === value) {
       delete exact.value[field]
     } else {
+      if (field === 'user_id') delete exact.value.username
+      if (field === 'username') delete exact.value.user_id
       exact.value = { ...exact.value, [field]: value }
       q.value = ''
     }
     void applyFilters()
   }
-  function removeExact(field: 'ip' | 'path' | 'username') {
+  function removeExact(field: AuditExactField) {
     delete exact.value[field]
     void applyFilters()
   }
@@ -475,6 +481,7 @@ export function useAudit(kind: AuditKind) {
   return {
     canRead,
     canExport,
+    canControl,
     timezone,
     days,
     q,

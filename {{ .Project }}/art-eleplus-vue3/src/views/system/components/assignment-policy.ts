@@ -39,17 +39,6 @@ export function authorizedEditorPayload(
   )
 }
 
-/** Omitted associations are unknown, never evidence that a row is safe to delete. */
-export function canDeleteAssignedRecord(
-  resource: string,
-  record: Record<string, unknown>,
-  canAssignPermissions: boolean
-) {
-  if (canAssignPermissions || !['role', 'user-group'].includes(resource)) return true
-  if (!Array.isArray(record.action_codes) || record.action_codes.length > 0) return false
-  return resource !== 'user-group' || record.member_count === 0
-}
-
 export function isHighRiskAction(
   _word: string,
   builtin?: string,

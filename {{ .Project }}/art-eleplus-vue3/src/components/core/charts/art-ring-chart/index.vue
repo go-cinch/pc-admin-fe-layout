@@ -75,6 +75,7 @@
               name: '数据占比',
               type: 'pie',
               radius: props.radius,
+              roseType: props.roseType,
               center: getCenterPosition(),
               avoidLabelOverlap: false,
               itemStyle: {

@@ -457,6 +457,7 @@ export const Tree: any = defineComponent({
   setup(_p, { attrs, slots: s }) {
     const a: any = normalize(attrs)
     const tree = ref<any>()
+    const collapsed = ref(new Set<string>())
     const allKeys = () => {
       const keys: string[] = []
       const walk = (nodes: any[]) =>
@@ -470,7 +471,8 @@ export const Tree: any = defineComponent({
     watch(
       () => a.expandedKeys,
       () => {
-        const expanded = new Set((a.expandedKeys as any[]) ?? [])
+        if (!Array.isArray(a.expandedKeys)) return
+        const expanded = new Set(a.expandedKeys)
         for (const key of allKeys()) {
           const node = tree.value?.getNode(key)
           if (node) node.expanded = expanded.has(key)
@@ -487,18 +489,24 @@ export const Tree: any = defineComponent({
           data: a.treeData,
           nodeKey: 'key',
           props: { label: 'title', children: 'children', disabled: 'disabled' },
-          defaultExpandedKeys: a.expandedKeys,
+          defaultExpandedKeys:
+            a.expandedKeys ??
+            (a.defaultExpandAll !== undefined && a.defaultExpandAll !== false
+              ? allKeys().filter((key) => !collapsed.value.has(key))
+              : undefined),
           currentNodeKey: (a.selectedKeys as any[])?.[0],
           highlightCurrent: true,
           expandOnClickNode: false,
           onNodeClick: (data: any) => a.onSelect?.([data.key], { node: data, selected: true }),
           onNodeExpand: (data: any) => {
+            collapsed.value.delete(String(data.key))
             events(a, 'expandedKeys', [
               ...new Set([...((a.expandedKeys as any[]) ?? []), data.key])
             ])
             a.onExpand?.([...new Set([...((a.expandedKeys as any[]) ?? []), data.key])])
           },
           onNodeCollapse: (data: any) => {
+            collapsed.value.add(String(data.key))
             const keys = ((a.expandedKeys as any[]) ?? []).filter((k) => k !== data.key)
             events(a, 'expandedKeys', keys)
             a.onExpand?.(keys)

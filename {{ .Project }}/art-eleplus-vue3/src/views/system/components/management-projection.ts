@@ -49,11 +49,5 @@ export function managementListFields(options: ProjectionOptions) {
                   ? ['member_count', 'member_preview']
                   : [column.key]
             )
-  const deletionFields =
-    !options.canAssignPermissions &&
-    ['role', 'user-group'].includes(resource) &&
-    (options.canDelete || options.canDeleteSelected)
-      ? ['action_codes', ...(resource === 'user-group' ? ['member_count'] : [])]
-      : []
-  return [...new Set([...base[resource], ...columns, ...deletionFields])].join(',')
+  return [...new Set([...base[resource], ...columns])].join(',')
 }

@@ -1,5 +1,9 @@
 <template>
-  <div class="page-content !border-0 !bg-transparent min-h-screen flex-cc">
+  <component
+    :is="embedded ? 'section' : 'main'"
+    class="page-content !border-0 !bg-transparent flex-cc"
+    :class="{ 'min-h-screen': !embedded }"
+  >
     <div class="flex-cc max-md:!block max-md:text-center">
       <ThemeSvg :src="data.imgUrl" size="100%" class="!w-100" />
       <div class="ml-15 w-75 max-md:mx-auto max-md:mt-10 max-md:w-full max-md:text-center">
@@ -9,7 +13,7 @@
         }}</ElButton>
       </div>
     </div>
-  </div>
+  </component>
 </template>
 
 <script setup lang="ts">
@@ -33,6 +37,7 @@
   withDefaults(
     defineProps<{
       data: ExceptionData
+      embedded?: boolean
     }>(),
     {}
   )

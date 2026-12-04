@@ -5,7 +5,7 @@
 <template>
   <span role="img" :aria-label="$t(`msg.${type}`)" class="message-type-icon"
     ><ArtSvgIcon
-      :icon="type === 'notice' ? 'ri:notification-3-line' : 'ri:information-line'"
+      :icon="type === 'notice' ? 'lucide:megaphone' : 'lucide:bell'"
       aria-hidden="true"
   /></span>
 </template>

@@ -2,6 +2,8 @@
   import ResultToolbar from './ResultToolbar.vue'
   import ActiveFilters from './ActiveFilters.vue'
   import ManagementOverview from './ManagementOverview.vue'
+  import ManagementSwitch from './ManagementSwitch.vue'
+  import ManagementDrawer from './ManagementDrawer.vue'
   import ResourceCards from './ResourceCards.vue'
   import RecordDetail from './RecordDetail.vue'
   import AssociationEditor from './AssociationEditor.vue'
@@ -16,7 +18,7 @@
     canRemoveManagementRecord
   } from './management-access'
   import { catalogGroupWords, catalogGroupOrder } from '@/locales/catalog'
-  import { refreshI18nCatalog } from '@/locales'
+  import { $te } from '@/locales'
   import { getAdminSummary } from '@/utils/admin/service'
   import ActionEditor from './action-editor.vue'
   import PermissionAssignment from './permission-assignment.vue'
@@ -26,10 +28,22 @@
   import { catalogLabel } from '@/locales'
   import RuleListEditor from './RuleListEditor.vue'
   import { getAdminRecord, associationOptions } from '@/utils/admin/service'
-  import { adminDate, changedFields, type AdminQuery, type AdminRecord } from '@/utils/admin/model'
+  import {
+    adminDate,
+    changedFields,
+    recordName,
+    type AdminQuery,
+    type AdminRecord
+  } from '@/utils/admin/model'
   import { useDefaultPageSize, useAdminTimezone } from '@/utils/admin/preferences'
-  import type { FormInstance } from 'element-plus'
-  import { ElMessageBox } from 'element-plus'
+  import type { FormInstance, TableInstance } from 'element-plus'
+  import { ElMessageBox, localeContextKey, useLocale } from 'element-plus'
+  import { parseDateTime } from '@/utils/msg-date-time'
+  import MultiValueFilter from './MultiValueFilter.vue'
+  import { desktopOptions } from '@/store/art-preferences'
+  import { resetManagedPassword, resetManagedTotp, setManagedLock } from '@/api/system-service'
+  import { publicOptions } from '@/api/onboarding'
+  import { useUserStore } from '@/store/modules/user'
   import type { ResourceKind, SystemRecord, UserRecord } from '@/api/system-service'
 
   import {
@@ -91,21 +105,103 @@
     text: string
   }
   interface Config {
-    title: string
     fields: Field[]
     columns: Column[]
     filters: Filter[]
   }
 
+  const lockTarget = ref<Pick<UserRecord, 'id' | 'username'>>()
+  const lockMode = ref<'until' | 'permanent'>('until'),
+    lockDate = ref(''),
+    lockError = ref(''),
+    lockBusy = ref(false)
+  const reviewTarget = ref<Pick<UserRecord, 'id' | 'username'>>()
+  const reviewDecision = ref<'approve' | 'reject'>('approve'),
+    reason = ref(''),
+    reviewError = ref(''),
+    reviewBusy = ref(false)
+  const editorMaximized = ref(false)
+  const resetTarget = ref<Pick<UserRecord, 'id' | 'username'>>()
+  const newPassword = ref(''),
+    confirmation = ref(''),
+    resetAttempted = ref(false),
+    resetBusy = ref(false)
+  const resetPasswordError = computed(() =>
+    resetAttempted.value && !isValidUserPassword(newPassword.value)
+      ? $t('auth.passwordRequired')
+      : ''
+  )
+  const resetConfirmationError = computed(() => {
+    if (!resetAttempted.value) return ''
+    if (!isValidUserPassword(confirmation.value)) {
+      return $t('pc.system.validation.passwordConfirmation')
+    }
+    return confirmation.value.trim() === newPassword.value.trim() ? '' : $t('auth.passwordMismatch')
+  })
+  const store = useUserStore()
+  function closePasswordReset() {
+    resetTarget.value = undefined
+    newPassword.value = ''
+    confirmation.value = ''
+    resetAttempted.value = false
+  }
+  function openPasswordReset(user: Pick<UserRecord, 'id' | 'username'>) {
+    if (resetBusy.value || !canControl('reset-password')) return
+    closePasswordReset()
+    resetTarget.value = user
+  }
+  async function afterCredentialReset(id: number) {
+    if (id === store.info.userId) await store.logOut()
+    else {
+      summaryRevision.value++
+      await load()
+    }
+  }
+  async function submitReset() {
+    const row = resetTarget.value
+    if (!row || !canControl('reset-password') || resetBusy.value) return
+    resetAttempted.value = true
+    if (resetPasswordError.value || resetConfirmationError.value) return
+    resetBusy.value = true
+    try {
+      await resetManagedPassword(row.id, newPassword.value)
+      closePasswordReset()
+      ElMessage.success($t('pc.system.messages.passwordReset'))
+      await afterCredentialReset(row.id)
+    } finally {
+      resetBusy.value = false
+    }
+  }
+  async function resetFactor(user: Pick<UserRecord, 'id' | 'username'>) {
+    if (!publicOptions.value?.totp_enabled || !canControl('reset-totp')) return
+    try {
+      await ElMessageBox.confirm(
+        $t('gate.resetFactorWarning', { name: user.username }),
+        $t('gate.resetFactor')
+      )
+    } catch {
+      return
+    }
+    if (!canControl('reset-totp')) return
+    await resetManagedTotp(user.id)
+    await afterCredentialReset(user.id)
+  }
   const props = defineProps<{ resource: ResourceKind }>()
   const permissions = usePermissions()
   const editorProblem = ref('')
-  const canAssign = computed(() =>
-    permissions.canManagePermission(props.resource, dialog.record ? 'update' : 'create')
+  const fieldErrors = reactive<Record<string, string>>({})
+  function clearFieldErrors() {
+    for (const key of Object.keys(fieldErrors)) delete fieldErrors[key]
+  }
+  const canAssign = computed(
+    () =>
+      ['user', 'role', 'user-group'].includes(props.resource) &&
+      canControl(dialog.record ? 'edit' : 'create')
   )
   const editorFields = computed(() =>
     config.value.fields.filter(
       (field) =>
+        (!dialog.record || props.resource !== 'user' || field.key !== 'password') &&
         (canAssign.value || !['actions', 'role', 'users'].includes(field.type)) &&
         (!dialog.record ||
           props.resource !== 'user' ||
@@ -115,6 +211,22 @@
   )
   const editorGroups = ref<string[]>([])
   const groupDialogOpen = ref(false)
+  const editingGroup = ref<string>()
+  const entity = computed(() =>
+    $t(`pc.system.${props.resource === 'user-group' ? 'userGroup' : props.resource}.entity`)
+  )
+  const drawerSize = computed(() => {
+    const width = props.resource === 'dictionary' ? 720 : props.resource === 'whitelist' ? 600 : 1000
+    return `min(${width}px, 100vw)`
+  })
+  const editingPermissionWord = computed(() =>
+    props.resource === 'action' && dialog.record ? String(form.word ?? '') : undefined
+  )
+  const editorTitle = computed(() =>
+    editingPermissionWord.value === undefined
+      ? $t(`managementTitles.${dialog.record ? 'edit' : 'create'}.${props.resource}`)
+      : $t('action-editor.editTitle', { name: recordName(dialog.record as unknown as AdminRecord) })
+  )
   const permissionGroupCounts = ref<Array<{ name: string; count: number }>>([])
   const groupsLoading = ref(false)
   const permissionGroups = computed(() => {
@@ -140,6 +252,15 @@
     }
   }
   const canControl = (control: string) => hasManagementControl(props.resource, control, access)
+  function buttonLabel(control: string, fallback: string) {
+    const key = `buttons.admin:btn:system:${props.resource}:${control}`
+    return $t($te(key) ? key : fallback)
+  }
+  const canResetAuthenticator = computed(
+    () => props.resource === 'user' && publicOptions.value?.totp_enabled && canControl('reset-totp')
+  )
+  const canAddGroupMembers = computed(() => canControl('add-members'))
+  const canRemoveGroupMembers = computed(() => canControl('remove-members'))
   const canDetail = computed(() => canControl('view-detail'))
   const canRemoveRecord = (record: AdminRecord, control: 'delete' | 'delete-selected' = 'delete') =>
     canRemoveManagementRecord(props.resource, record, control, access)
@@ -149,7 +270,6 @@
     if (props.resource !== 'action' || !allowed('read')) return
     groupsLoading.value = true
     try {
-      await refreshI18nCatalog()
       permissionGroupCounts.value = (await getAdminSummary('action')).groups.map((group) => ({
         name: group.name,
         count: group.count
@@ -159,18 +279,42 @@
     }
   }
   function createPermissionGroup() {
-    if (canControl('create-group') && permissions.canManagePermission('action', 'update'))
-      groupDialogOpen.value = true
+    if (!canControl('create-group')) return
+    editingGroup.value = undefined
+    groupDialogOpen.value = true
+  }
+  function editPermissionGroup(word: string) {
+    if (!canControl('edit-group')) return
+    editingGroup.value = word
+    groupDialogOpen.value = true
+  }
+  function setExactGroups(groups: string[]) {
+    if (groups.length) filters.groups_exact = JSON.stringify(groups)
+    else delete filters.groups_exact
   }
   function selectPermissionGroup(word?: string) {
     if (!canControl('query')) return
-    if (word === undefined) delete filters.groups_exact
-    else filters.groups_exact = word
+    delete filters.group
+    delete filters.group_exact
+    if (word === undefined) setExactGroups([])
+    else
+      setExactGroups(
+        selectedExactGroups.value.includes(word)
+          ? selectedExactGroups.value.filter((group) => group !== word)
+          : [...selectedExactGroups.value, word]
+      )
     search()
+  }
+  async function permissionGroupSaved(word: string) {
+    const original = editingGroup.value
+    if (original !== undefined && original !== word) {
+      setExactGroups(selectedExactGroups.value.map((group) => (group === original ? word : group)))
+    }
+    summaryRevision.value++
+    await load()
   }
   async function removePermissionGroup(word: string) {
     if (
-      !permissions.canManagePermission('action', 'update') ||
       !canControl('delete-group') ||
       permissionGroups.value.find((group) => group.name === word)?.count !== 0
     )
@@ -188,10 +332,10 @@
     } catch {
       return
     }
-    if (!canControl('delete-group') || !permissions.canManagePermission('action', 'update')) return
+    if (!canControl('delete-group')) return
     await deletePermissionGroup(word)
-    if (filters.groups_exact === word) delete filters.groups_exact
-    await refreshPermissionGroups()
+    setExactGroups(selectedExactGroups.value.filter((group) => group !== word))
+    summaryRevision.value++
     await load()
   }
   function manageable(record?: any) {
@@ -199,19 +343,52 @@
   }
 
   const timezone = useAdminTimezone()
+  const { locale: elementLocale, t: elementText } = useLocale()
+  provide(
+    localeContextKey,
+    computed(() => {
+      const locale = elementLocale.value
+      const drawer = locale.el.drawer
+      return {
+        ...locale,
+        el: {
+          ...locale.el,
+          drawer: { ...(typeof drawer === 'object' ? drawer : {}), close: $t('pc.system-cards.close') }
+        }
+      }
+    })
+  )
   const view = ref<'cards' | 'matrix' | 'table'>(
     props.resource === 'user' ? 'table' : props.resource === 'action' ? 'matrix' : 'cards'
   )
+  const viewOptions = computed(() => [
+    props.resource === 'action'
+      ? { value: 'matrix', icon: 'lucide:table-properties', label: $t('pc.system-insights.matrix') }
+      : { value: 'cards', icon: 'lucide:layout-grid', label: $t('pc.system-insights.cards') },
+    { value: 'table', icon: 'lucide:list', label: $t('pc.system-insights.table') }
+  ])
   const summaryRevision = ref(0)
   const detailRecord = ref<AdminRecord>()
+  const detailFocusField = ref<'button' | 'menu'>()
   const memberAdded = ref<number[]>([]),
     memberRemoved = ref<number[]>([])
-  let initialForm: Record<string, unknown> = {}
+  const initialForm = shallowRef<Record<string, unknown>>({})
+  const editorDirty = computed(
+    () =>
+      JSON.stringify(form) !== JSON.stringify(initialForm.value) ||
+      memberAdded.value.length > 0 ||
+      memberRemoved.value.length > 0
+  )
   const loadError = ref(false)
   let listRun = 0
   const loading = ref(false)
   const saving = ref(false)
+  const editorLoading = ref(false)
+  const editorPreparing = computed(
+    () => editorLoading.value || editorProblem.value === 'action-editor.catalogLoading'
+  )
   const rows = ref<SystemRecord[]>([])
+  const resultsTable = ref<TableInstance>()
   const selected = ref<SystemRecord[]>([])
   const defaultPageSize = useDefaultPageSize()
   const page = reactive({ current: 1, size: defaultPageSize.value, total: 0 })
@@ -221,18 +398,39 @@
     void load()
   })
   const filters = reactive<Record<string, unknown>>({})
+  const selectedExactGroups = computed<string[]>(() => {
+    const raw = filters.groups_exact
+    if (typeof raw !== 'string') return []
+    try {
+      const groups: unknown = JSON.parse(raw)
+      return Array.isArray(groups) ? groups.filter((group) => typeof group === 'string') : [raw]
+    } catch {
+      return [raw]
+    }
+  })
+  const multiFields = new Set([
+    'code',
+    'word',
+    'group',
+    'resource',
+    'menu',
+    'button',
+    'action_code'
+  ])
   const dialog = reactive({ open: false, record: null as SystemRecord | null })
   const form = reactive<Record<string, any>>({})
   const formRef = ref<FormInstance>()
   const relation = reactive({ actions: [] as any[], roles: [] as any[], users: [] as any[] })
   const visibleColumns = ref<string[]>([])
+  const selectionColumnKey = 'rowSelection'
   const tableSize = ref<'small' | 'default' | 'large'>('default')
   const tableBordered = ref(true)
   const tableStriped = ref(true)
+  const tableSticky = ref(true)
   const fullscreen = ref(false)
   const searchExpanded = ref(false)
   const tableWrap = ref<HTMLElement>()
-  const filterHistoryStorageKey = 'art-system-filter-history'
+  const filterHistoryStorageKey = `art-system-filter-history:${store.info.userId}`
   const filterHistory = reactive<Record<string, string[]>>(loadFilterHistory())
   const filterSuggestionQueries = reactive<Record<string, string>>({})
   const suggestionTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -246,7 +444,6 @@
   ]
   const configs: Record<ResourceKind, Config> = {
     action: {
-      title: 'system.action.title',
       fields: [],
       columns: [
         { key: 'id', label: 'system.fields.id', width: 80 },
@@ -270,7 +467,6 @@
       ]
     },
     role: {
-      title: 'system.role.title',
       fields: [
         { key: 'name', label: 'system.fields.name', type: 'input', required: true },
         { key: 'word', label: 'system.fields.word', type: 'input', required: true },
@@ -299,7 +495,6 @@
       ]
     },
     user: {
-      title: 'system.user.title',
       fields: [
         { key: 'username', label: 'system.fields.username', type: 'input', required: true },
         { key: 'password', label: 'system.fields.password', type: 'password' },
@@ -309,6 +504,7 @@
       columns: [
         { key: 'id', label: 'system.fields.id', width: 80 },
         { key: 'username', label: 'system.fields.username', width: 180 },
+        { key: 'email', label: 'gate.address', width: 280 },
         { key: 'code', label: 'system.fields.userCode', width: 140 },
         { key: 'role', label: 'system.fields.role', width: 140, format: 'role' },
         { key: 'status', label: 'system.fields.status', width: 110, format: 'status' },
@@ -325,7 +521,6 @@
       ]
     },
     'user-group': {
-      title: 'system.userGroup.title',
       fields: [
         { key: 'name', label: 'system.fields.name', type: 'input', required: true },
         { key: 'word', label: 'system.fields.word', type: 'input', required: true },
@@ -351,7 +546,6 @@
       ]
     },
     dictionary: {
-      title: 'system.dictionary.title',
       fields: [
         { key: 'key', label: 'system.fields.dictionaryKey', type: 'input', required: true },
         { key: 'name', label: 'system.fields.name', type: 'input', required: true },
@@ -375,7 +569,6 @@
       ]
     },
     whitelist: {
-      title: 'system.whitelist.title',
       fields: [
         { key: 'category', label: 'system.fields.category', type: 'category', required: true },
         { key: 'resource', label: 'system.fields.resourceRules', type: 'textarea', required: true }
@@ -402,23 +595,40 @@
   const visibleFilters = computed(() =>
     searchExpanded.value ? config.value.filters : config.value.filters.slice(0, 3)
   )
+  const matrixColumns = ['name', 'menu', 'resource', 'button']
+  const matrixColumnWidths: Record<string, number> = {
+    name: 180,
+    menu: 150,
+    resource: 140,
+    button: 240
+  }
+  const matrixColumnLabels: Record<string, string> = {
+    menu: 'permission-display.relatedMenus',
+    resource: 'action-editor.operation',
+    button: 'action-editor.features'
+  }
+  const displayColumns = computed(() => {
+    if (view.value !== 'matrix')
+      return config.value.columns.filter(
+        (column) => column.key !== 'email' || publicOptions.value?.email_enabled
+      )
+    return matrixColumns.flatMap((key) => {
+      const column = config.value.columns.find((item) => item.key === key)
+      return column ? [{ ...column, label: matrixColumnLabels[key] ?? column.label }] : []
+    })
+  })
+  const showSelectionColumn = computed(() => visibleColumns.value.includes(selectionColumnKey))
+  const columnOptions = computed(() => [
+    { key: selectionColumnKey, title: $t('pc.system.common.selection') },
+    ...displayColumns.value.map((column) => ({ key: column.key, title: $t(column.label) }))
+  ])
   const adaptiveFormats = new Set<Column['format']>(['actions', 'json', 'rules', 'tags', 'users'])
   const columns = computed(() =>
-    config.value.columns
+    displayColumns.value
       .filter((item) => visibleColumns.value.includes(item.key))
       .map((item) => ({
         ...item,
-        label:
-          props.resource === 'action' && view.value === 'matrix'
-            ? ((
-                {
-                  menu: 'permission-display.relatedMenus',
-                  resource: 'action-editor.operation',
-                  button: 'action-editor.features'
-                } as Record<string, string>
-              )[item.key] ?? item.label)
-            : item.label,
-        width: adaptiveColumnWidth(item),
+        width: view.value === 'matrix' ? matrixColumnWidths[item.key] : adaptiveColumnWidth(item),
         minWidth: undefined
       }))
   )
@@ -431,7 +641,7 @@
     managementListFields({
       resource: props.resource,
       view: view.value,
-      columns: config.value.columns,
+      columns: displayColumns.value,
       visible: visibleColumns.value,
       canAssignPermissions: permissions.canAssignPermissions.value,
       canDelete: allowed('delete'),
@@ -484,17 +694,18 @@
     }
     search()
   }
-  function openDetail(record: AdminRecord) {
+  function openDetail(record: AdminRecord, field?: string) {
     if (!canDetail.value || loading.value) return
+    detailFocusField.value = field === 'button' || field === 'menu' ? field : undefined
     detailRecord.value = record
   }
-  async function openGroupDetail(id: number) {
+  function openGroupDetail(id: number) {
     if (!canDetail.value) return
-    const record = await getAdminRecord('user-group', id)
-    openDetail(record)
+    detailFocusField.value = undefined
+    detailRecord.value = { id }
   }
   function refreshFromToolbar() {
-    if (!canControl('refresh') || !allowed('read')) return
+    if (!allowed('read') || (view.value !== 'cards' && !canControl('refresh'))) return
     summaryRevision.value++
     void load()
   }
@@ -512,6 +723,12 @@
         : [...selected.value, row]
     )
   }
+  watch(showSelectionColumn, (visible) => {
+    if (!visible && view.value !== 'cards') {
+      resultsTable.value?.clearSelection()
+      selected.value = []
+    }
+  })
   watch(canDetail, (value) => {
     if (!value) detailRecord.value = undefined
   })
@@ -526,11 +743,7 @@
 
   async function beforeCloseEditor(done: () => void) {
     if (saving.value) return
-    const dirty =
-      JSON.stringify(form) !== JSON.stringify(initialForm) ||
-      memberAdded.value.length ||
-      memberRemoved.value.length
-    if (dirty) {
+    if (editorDirty.value) {
       try {
         await ElMessageBox.confirm(
           $t('pc.system-editor.unsaved'),
@@ -546,6 +759,14 @@
       }
     }
     done()
+  }
+
+  function cancelEditor() {
+    const record = dialog.record
+    void beforeCloseEditor(() => {
+      dialog.open = false
+      if (record) openDetail(record as unknown as AdminRecord)
+    })
   }
 
   function loadFilterHistory() {
@@ -641,7 +862,7 @@
   }
 
   function handleFilterFocus() {
-    clearTimeout(autoSearchTimer)
+    if (!filtersDirty) clearTimeout(autoSearchTimer)
   }
 
   function scheduleFilterSearch() {
@@ -664,12 +885,16 @@
     const key = filterHistoryKey(field.key)
     const normalizedQuery = query.trim().toLowerCase()
     filterSuggestionQueries[key] = query.trim()
-    const history = (filterHistory[key] || []).filter(
-      (item) => !normalizedQuery || item.toLowerCase().includes(normalizedQuery)
-    )
+    const history: FilterSuggestion[] = [...new Set(filterHistory[key] || [])]
+      .filter((item) => !normalizedQuery || item.toLowerCase().includes(normalizedQuery))
+      .map((value, index) => ({ groupStart: index === 0, value, source: 'history' }))
     clearTimeout(suggestionTimers.get(key))
     const requestId = (suggestionRequestIds.get(key) || 0) + 1
     suggestionRequestIds.set(key, requestId)
+    if (!normalizedQuery) {
+      callback(history)
+      return
+    }
     suggestionTimers.set(
       key,
       setTimeout(async () => {
@@ -690,30 +915,16 @@
             )
             .map(String)
           const uniqueBackend = [...new Set(backend)]
-          const uniqueHistory = [...new Set(history)].filter(
-            (value) => !uniqueBackend.includes(value)
-          )
           callback([
             ...uniqueBackend.map((value, index) => ({
               groupStart: index === 0,
               source: 'backend' as const,
               value
             })),
-            ...uniqueHistory.map((value, index) => ({
-              groupStart: index === 0,
-              source: 'history' as const,
-              value
-            }))
+            ...history
           ])
         } catch {
-          if (suggestionRequestIds.get(key) === requestId)
-            callback(
-              history.map((value, index) => ({
-                groupStart: index === 0,
-                value,
-                source: 'history'
-              }))
-            )
+          if (suggestionRequestIds.get(key) === requestId) callback(history)
         }
       }, 250)
     )
@@ -724,52 +935,73 @@
     const result = await associationOptions('role', { q: query, p: 1, s: 20 })
     relation.roles = result.items
   }
-  async function openEditor(record?: SystemRecord) {
-    if (!allowed(record ? 'update' : 'create')) return
-    detailRecord.value = undefined
-    memberAdded.value = []
-    memberRemoved.value = []
-    dialog.record = record || null
-    Object.keys(form).forEach((key) => delete form[key])
-    if (record) {
-      const full = await getAdminRecord(props.resource, record.id)
-      if (!manageable(full)) return
-      dialog.record = full as unknown as SystemRecord
-      record = full as unknown as SystemRecord
-      Object.assign(form, structuredClone(toRaw(full)))
-    }
-    editorProblem.value = ''
-    if (props.resource === 'action') {
-      form.names = (record as any)?.names ?? {}
-      form.word = (record as any)?.word ?? ''
-      form.group = (record as any)?.group ?? ''
-      form.config = (record as any)?.config ?? { bindings: [], ui: [], endpoints: [] }
-      try {
-        editorGroups.value = await (await import('@/api/system-service')).actionGroups()
-      } catch {
-        editorGroups.value = []
+  async function openEditor(target?: SystemRecord | number) {
+    const id = typeof target === 'number' ? target : target?.id
+    const operation = id === undefined ? 'create' : 'update'
+    if (editorLoading.value || saving.value || !allowed(operation)) return
+    const currentSession = store.captureSession()
+    const replacingDraft = dialog.open
+    editorLoading.value = true
+    try {
+      const full = id === undefined ? undefined : await getAdminRecord(props.resource, id)
+      const groups =
+        props.resource === 'action'
+          ? await (await import('@/api/system-service')).actionGroups().catch(() => [])
+          : []
+      if (
+        !currentSession() ||
+        (replacingDraft && !dialog.open) ||
+        !allowed(operation) ||
+        !manageable(full)
+      )
+        return
+
+      const record = full as unknown as SystemRecord | undefined
+      editorMaximized.value = false
+      clearFieldErrors()
+      detailRecord.value = undefined
+      memberAdded.value = []
+      memberRemoved.value = []
+      dialog.record = record ?? null
+      Object.keys(form).forEach((key) => delete form[key])
+      if (full) Object.assign(form, structuredClone(toRaw(full)))
+      editorProblem.value = ''
+      if (props.resource === 'action') {
+        form.names = (record as any)?.names ?? {}
+        form.word = (record as any)?.word ?? ''
+        form.group = (record as any)?.group ?? ''
+        form.config = (record as any)?.config ?? { bindings: [], ui: [], endpoints: [] }
+        editorGroups.value = groups
       }
+      if (props.resource === 'dictionary')
+        form.value = JSON.stringify(record ? (record as any).value : [], null, 2)
+      if (props.resource === 'dictionary' && !record) form.enabled = true
+      if (props.resource === 'whitelist' && !record) form.category = 0
+      if (props.resource === 'user') form.password = ''
+      if (props.resource === 'user-group' && record) form.user_ids = []
+      for (const field of config.value.fields) {
+        if (['actions', 'users'].includes(field.type) && !Array.isArray(form[field.key]))
+          form[field.key] = []
+      }
+      relation.roles = (record as any)?.role ? [(record as any).role] : []
+      initialForm.value = structuredClone(toRaw(form))
+      dialog.open = true
+      await nextTick()
+      formRef.value?.clearValidate()
+    } catch {
+      // The request client displays the failure. Preserve the current drawer.
+    } finally {
+      editorLoading.value = false
     }
-    if (props.resource === 'dictionary')
-      form.value = JSON.stringify(record ? (record as any).value : [], null, 2)
-    if (props.resource === 'dictionary' && !record) form.enabled = true
-    if (props.resource === 'whitelist' && !record) form.category = 0
-    if (props.resource === 'user') form.password = ''
-    if (props.resource === 'user-group' && record) form.user_ids = []
-    for (const field of config.value.fields) {
-      if (['actions', 'users'].includes(field.type) && !Array.isArray(form[field.key]))
-        form[field.key] = []
-    }
-    relation.roles = (record as any)?.role ? [(record as any).role] : []
-    initialForm = structuredClone(toRaw(form))
-    if (!allowed(record ? 'update' : 'create') || !manageable(record)) return
-    dialog.open = true
-    await nextTick()
-    formRef.value?.clearValidate()
   }
 
   async function save() {
-    if (saving.value || !allowed(dialog.record ? 'update' : 'create') || !manageable(dialog.record))
+    if (
+      saving.value ||
+      editorLoading.value ||
+      !allowed(dialog.record ? 'update' : 'create') ||
+      !manageable(dialog.record)
+    )
       return
     if (editorProblem.value) return
     if (!(await formRef.value?.validate().catch(() => false))) return
@@ -808,21 +1040,27 @@
     if (dialog.record) {
       const original: Record<string, unknown> = {}
       for (const field of config.value.fields) {
-        if (initialForm[field.key] !== undefined)
+        if (initialForm.value[field.key] !== undefined)
           original[field.key] =
             field.type === 'json'
-              ? JSON.parse(String(initialForm[field.key]))
-              : initialForm[field.key]
+              ? JSON.parse(String(initialForm.value[field.key]))
+              : initialForm.value[field.key]
       }
       if (props.resource === 'action')
-        for (const key of ['names', 'word', 'group', 'config']) original[key] = initialForm[key]
+        for (const key of ['names', 'word', 'group', 'config']) original[key] = initialForm.value[key]
+      if (props.resource === 'user' && canAssign.value) {
+        original.role_id = Number(original.role_id ?? 0)
+        payload.role_id = Number(form.role_id ?? 0)
+      }
       const delta = changedFields(payload, original)
       Object.keys(payload).forEach((key) => delete payload[key])
       Object.assign(payload, delta)
       if (props.resource === 'user-group') {
         delete payload.user_ids
-        if (memberAdded.value.length) payload.add_user_ids = memberAdded.value
-        if (memberRemoved.value.length) payload.remove_user_ids = memberRemoved.value
+        if (canAddGroupMembers.value && memberAdded.value.length)
+          payload.add_user_ids = memberAdded.value
+        if (canRemoveGroupMembers.value && memberRemoved.value.length)
+          payload.remove_user_ids = memberRemoved.value
       }
       if (!Object.keys(payload).length) {
         ElMessage.info($t('system.messages.noChanges'))
@@ -838,16 +1076,26 @@
     )
     Object.keys(payload).forEach((key) => delete payload[key])
     Object.assign(payload, authorized)
+    clearFieldErrors()
     saving.value = true
     try {
-      if (dialog.record) await updateResource(props.resource, (dialog.record as any).id, payload)
-      else await createResource(props.resource, payload)
+      const saved = dialog.record
+        ? await updateResource(props.resource, dialog.record.id, payload)
+        : await createResource(props.resource, payload)
       ElMessage.success(
         dialog.record ? $t('system.messages.updated') : $t('system.messages.created')
       )
       dialog.open = false
       summaryRevision.value++
       await load()
+      if (canDetail.value && saved?.id) openDetail(saved as unknown as AdminRecord)
+    } catch (cause: any) {
+      const data = cause.response?.data
+      if (data && /CONFLICT|DUPLICATE|EXISTS/.test(data.error_code || '')) {
+        const key =
+          props.resource === 'user' ? 'username' : props.resource === 'dictionary' ? 'key' : 'word'
+        fieldErrors[key] = data.msg || $t('system.messages.required')
+      }
     } finally {
       saving.value = false
     }
@@ -871,7 +1119,7 @@
         ['actions', 'users'].includes(field.type)
           ? {}
           : { whitespace: true }),
-        message: $t('system.messages.required'),
+        message: $t('gate.requiredField', { field: $t(field.label) }),
         trigger: 'blur'
       })
     }
@@ -931,79 +1179,106 @@
     await deleteResources(props.resource, ids)
     ElMessage.success($t('system.messages.deleted'))
     if (rows.value.length === ids.length && page.current > 1) page.current--
+    summaryRevision.value++
     await load()
   }
   async function confirmRemove(ids: number[], control: 'delete' | 'delete-selected' = 'delete') {
     if (loading.value || !removableIds(ids, control)) return
+    const currentSession = store.captureSession()
+    const batch = control === 'delete-selected'
+    const item =
+      !batch && ids.length === 1 ? rows.value.find((row) => row.id === ids[0]) : undefined
+    const description = item
+      ? $t('system.confirm.deleteRecord', { name: recordName(item as unknown as AdminRecord) })
+      : $t('system.confirm.deleteDescription', { count: ids.length })
+    const title = $t(batch ? 'pc.system.confirm.deleteSelected' : 'system.common.confirm')
     try {
-      await ElMessageBox.confirm(
-        $t('system.confirm.deleteDescription').replace('{count}', String(ids.length)),
-        $t('system.common.confirm'),
-        {
-          type: 'warning',
-          confirmButtonText: $t('system.common.confirm'),
-          cancelButtonText: $t('system.common.cancel')
-        }
-      )
+      await ElMessageBox.confirm(description, title, {
+        type: 'warning',
+        confirmButtonText: batch ? elementText('el.messagebox.confirm') : $t('system.common.confirm'),
+        cancelButtonText: $t('system.common.cancel')
+      })
     } catch {
       return
     }
-    await remove(ids, control)
+    if (currentSession()) await remove(ids, control)
   }
 
-  async function approve(user: UserRecord, approved: boolean) {
+  function approve(user: Pick<UserRecord, 'id' | 'username'>) {
     if (props.resource !== 'user' || !canControl('approve')) return
-    const metadata = { ...(user.metadata || {}) }
-    if (approved) delete metadata.reject_register_reason
-    else {
-      const result = await ElMessageBox.prompt(
-        $t('system.messages.rejectionRequired'),
-        $t('system.user.reject'),
-        { inputValidator: (value: string) => Boolean(value?.trim()) }
-      )
-      if (!canControl('approve')) return
-      metadata.reject_register_reason = result.value.trim()
-    }
-    await updateResource('user', user.id, { metadata, status: approved ? 1 : 0 })
-    ElMessage.success(approved ? $t('system.messages.approved') : $t('system.messages.rejected'))
-    await load()
+    reviewTarget.value = user
+    reviewDecision.value = 'approve'
+    reason.value = ''
+    reviewError.value = ''
   }
-
-  async function lock(user: UserRecord) {
-    if (props.resource !== 'user' || !canControl('lock')) return
-    const result = await ElMessageBox.prompt($t('system.user.lockTip'), $t('system.user.lock'), {
-      inputPlaceholder: '24',
-      inputValue: '24',
-      inputPattern: /^\d+$/,
-      inputErrorMessage: $t('system.messages.futureLock')
-    })
-    if (!canControl('lock')) return
-    const hours = Number(result.value)
-    const metadata = {
-      ...(user.metadata || {}),
-      lock_expired_at: hours === 0 ? 0 : Date.now() + hours * 3600000
+  async function submitReview() {
+    const user = reviewTarget.value,
+      decision = reviewDecision.value
+    if (!user || !canControl('approve') || reviewBusy.value) return
+    if (decision === 'reject' && !reason.value.trim()) {
+      reviewError.value = $t('pc.system.validation.rejectionRequired')
+      return
     }
-    await updateResource('user', user.id, { metadata, status: 2 })
-    ElMessage.success($t('system.messages.locked'))
-    await load()
+    reviewBusy.value = true
+    try {
+      await updateResource(
+        'user',
+        user.id,
+        decision === 'approve'
+          ? { review_decision: 'approve' }
+          : { review_decision: 'reject', reject_reason: reason.value.trim() }
+      )
+      reviewTarget.value = undefined
+      ElMessage.success(
+        $t(decision === 'approve' ? 'system.messages.approved' : 'system.messages.rejected')
+      )
+      summaryRevision.value++
+      await load()
+    } finally {
+      reviewBusy.value = false
+    }
+  }
+  function lock(user: Pick<UserRecord, 'id' | 'username'>) {
+    if (props.resource !== 'user' || !canControl('lock')) return
+    lockTarget.value = user
+    lockMode.value = 'until'
+    lockDate.value = formatDate(Math.floor((Date.now() + 86_400_000) / 60_000) * 60_000)
+    lockError.value = ''
+  }
+  async function submitLock() {
+    const user = lockTarget.value
+    if (!user || !canControl('lock') || lockBusy.value) return
+    const until = lockMode.value === 'permanent' ? 0 : parseDateTime(lockDate.value, timezone.value)
+    if (lockMode.value === 'until' && (!until || until <= Date.now())) {
+      lockError.value = $t('pc.system.validation.futureLock')
+      return
+    }
+    lockBusy.value = true
+    try {
+      await setManagedLock(user.id, until!)
+      lockTarget.value = undefined
+      ElMessage.success($t('system.messages.locked'))
+      await afterCredentialReset(user.id)
+    } finally {
+      lockBusy.value = false
+    }
   }
 
   async function unlock(user: UserRecord) {
     if (props.resource !== 'user' || !canControl('unlock')) return
-    const metadata = { ...(user.metadata || {}) }
-    delete metadata.lock_expired_at
-    await updateResource('user', user.id, { metadata, status: 1 })
+    await setManagedLock(user.id)
     ElMessage.success($t('system.messages.unlocked'))
+    summaryRevision.value++
     await load()
   }
 
-  async function unlockPassword(user: UserRecord) {
-    if (props.resource !== 'user' || !canControl('unlock-password')) return
-    const metadata = { ...(user.metadata || {}) }
-    delete metadata.password_change_failures
-    await updateResource('user', user.id, { metadata })
-    ElMessage.success($t('system.messages.passwordUnlocked'))
-    await load()
+  function disablePastLockDate(date: Date) {
+    const day = [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, '0'),
+      String(date.getDate()).padStart(2, '0')
+    ].join('-')
+    return day < formatDate(Date.now()).slice(0, 10)
   }
 
   function formatDate(value: unknown) {
@@ -1027,6 +1302,25 @@
     for (const character of value) width += (character.codePointAt(0) || 0) > 255 ? 14 : 8
     return Math.min(maxWidth, Math.max(48, width + 22))
   }
+  const operationColumnWidth = computed(() => {
+    const labels = [
+      canDetail.value && buttonLabel('view-detail', 'pc.system-insights.details'),
+      allowed('update') && buttonLabel('edit', 'system.common.edit'),
+      allowed('delete') && buttonLabel('delete', 'system.common.delete'),
+      canResetAuthenticator.value && buttonLabel('reset-totp', 'gate.resetFactor')
+    ]
+    if (props.resource === 'user') {
+      const statusLabels = ['approve', 'lock', 'unlock']
+        .filter(canControl)
+        .map((control) => buttonLabel(control, `system.user.${control}`))
+      labels.push(statusLabels.sort((a, b) => b.length - a.length)[0])
+      if (canControl('reset-password')) labels.push(buttonLabel('reset-password', 'gate.resetAccount'))
+    }
+    return Math.max(
+      estimatedTextWidth($t('system.common.operations'), 400),
+      labels.reduce((width, label) => width + (label ? estimatedTextWidth(label, 400) : 0), 24)
+    )
+  })
   function adaptiveColumnWidth(column: Column) {
     const maxWidth = column.format === 'json' ? 360 : adaptiveFormats.has(column.format) ? 560 : 280
     let width = Math.min(column.width || column.minWidth || 120, maxWidth)
@@ -1078,10 +1372,11 @@
   watch(
     () => props.resource,
     () => {
-      visibleColumns.value =
+      const defaultColumns =
         props.resource === 'user'
-          ? ['username', 'role', 'status', 'login_count', 'last_logged_in_at', 'metadata']
+          ? ['username', 'email', 'role', 'status', 'login_count', 'last_logged_in_at', 'metadata']
           : config.value.columns.map((item) => item.key)
+      visibleColumns.value = [selectionColumnKey, ...defaultColumns]
       resetFilters()
     },
     { immediate: true }
@@ -1095,6 +1390,14 @@
   })
 
   onMounted(() => document.addEventListener('fullscreenchange', syncFullscreenState))
+  let activated = false
+  onActivated(() => {
+    if (activated && allowed('read')) {
+      summaryRevision.value++
+      void load()
+    }
+    activated = true
+  })
 </script>
 
 <template>
@@ -1105,6 +1408,7 @@
     :class="{ 'fullscreen-card': fullscreen }"
   >
     <ManagementOverview
+      v-if="allowed('read') && resource !== 'dictionary'"
       :resource="resource"
       :allowed="allowed('read')"
       :can-query="canControl('query')"
@@ -1115,203 +1419,290 @@
       @filter="applyInsight"
       @group="openGroupDetail"
     />
-    <ActiveFilters
-      :filters="filters as AdminQuery"
-      :editable="canControl('query')"
-      @change="applyInsight"
-    />
-    <ElCard shadow="never" class="mb-4">
-      <template #header
-        ><div class="flex-cb"
-          ><strong>{{ $t(config.title) }}</strong></div
-        ></template
+    <ElResult
+      v-if="!allowed('read')"
+      icon="warning"
+      :title="$t('pc.system-insights.noAccess')"
+      :sub-title="$t('pc.system-insights.noAccessHint')"
+    >
+      <template #extra>
+        <ElButton v-if="allowed('create')" type="primary" @click="openEditor()">
+          <ArtSvgIcon icon="lucide:plus" class="mr-1" />
+          {{ buttonLabel('create', 'pc.system.common.create') }}
+        </ElButton>
+      </template>
+    </ElResult>
+    <ElCard v-else shadow="never" class="mb-4 management-section">
+      <ActiveFilters
+        :filters="filters as AdminQuery"
+        :editable="canControl('query')"
+        @change="applyInsight"
+      />
+      <ElForm
+        data-testid="management-search"
+        class="management-search"
+        inline
+        @submit.prevent="search"
       >
-      <ElForm inline @submit.prevent="search">
-        <ElFormItem v-for="field in visibleFilters" :key="field.key" :label="$t(field.label)">
-          <ElSelect
-            :disabled="!canControl('query')"
-            v-if="field.type === 'status'"
-            v-model="filters[field.key] as any"
-            clearable
-            multiple
-            collapse-tags
-            style="width: 200px"
-            @focus="handleFilterFocus"
-            @blur="scheduleFilterSearch"
-            @change="markFilterChanged(true)"
+        <div class="management-search-fields">
+          <ElFormItem
+            v-for="field in visibleFilters"
+            :key="field.key"
+            :data-testid="`system-filter-${field.key}`"
+            :label="$t(field.label)"
           >
-            <ElOption
-              v-for="value in [0, 1, 2]"
-              :key="value"
-              :value="value"
-              :label="statusLabel(value)"
+            <ElSelect
+              :aria-label="$t(field.label)"
+              :disabled="!canControl('query')"
+              v-if="field.type === 'status'"
+              v-model="filters[field.key] as any"
+              clearable
+              multiple
+              collapse-tags
+              :placeholder="$t('pc.system.common.select', { field: $t(field.label) })"
+              style="width: 200px"
+              @focus="handleFilterFocus"
+              @blur="scheduleFilterSearch"
+              @change="markFilterChanged(true)"
+            >
+              <ElOption
+                v-for="value in [0, 1, 2]"
+                :key="value"
+                :value="value"
+                :label="statusLabel(value)"
+              />
+            </ElSelect>
+            <ElSelect
+              :aria-label="$t(field.label)"
+              :disabled="!canControl('query')"
+              v-else-if="field.type === 'category'"
+              v-model="filters[field.key] as any"
+              clearable
+              :placeholder="$t('pc.system.common.select', { field: $t(field.label) })"
+              style="width: 160px"
+              @focus="handleFilterFocus"
+              @blur="scheduleFilterSearch"
+              @change="markFilterChanged(true)"
+            >
+              <ElOption :value="0" :label="$t('system.category.permission')" /><ElOption
+                :value="1"
+                :label="$t('system.category.jwt')"
+              />
+            </ElSelect>
+            <ElSelect
+              :aria-label="$t(field.label)"
+              :disabled="!canControl('query')"
+              v-else-if="field.type === 'enabled'"
+              :placeholder="$t(field.label)"
+              v-model="filters[field.key] as any"
+              clearable
+              style="width: 160px"
+              @focus="handleFilterFocus"
+              @blur="scheduleFilterSearch"
+              @change="markFilterChanged(true)"
+            >
+              <ElOption :value="true" :label="$t('system.enabled.yes')" /><ElOption
+                :value="false"
+                :label="$t('system.enabled.no')"
+              />
+            </ElSelect>
+            <MultiValueFilter
+              v-else-if="multiFields.has(field.key)"
+              :value="String(filters[field.key] ?? '')"
+              :label="$t(field.label)"
+              :placeholder="$t('pc.system.common.enter', { field: $t(field.label) })"
+              :uppercase="field.key === 'code' || field.key === 'action_code'"
+              :disabled="!canControl('query')"
+              :suggest="(q, accept) => fetchFilterSuggestions(field, q, accept)"
+              @remove-history="(value) => removeFilterHistory(field.key, value)"
+              @focus="handleFilterFocus"
+              @blur="scheduleFilterSearch"
+              @change="
+                (value) => {
+                  filters[field.key] = value
+                  if (field.key === 'group' && value) {
+                    delete filters.group_exact
+                    delete filters.groups_exact
+                  }
+                  markFilterChanged(true)
+                }
+              "
             />
-          </ElSelect>
-          <ElSelect
-            :disabled="!canControl('query')"
-            v-else-if="field.type === 'category'"
-            v-model="filters[field.key] as any"
-            clearable
-            style="width: 180px"
-            @focus="handleFilterFocus"
-            @blur="scheduleFilterSearch"
-            @change="markFilterChanged(true)"
-          >
-            <ElOption :value="0" :label="$t('system.category.permission')" /><ElOption
-              :value="1"
-              :label="$t('system.category.jwt')"
-            />
-          </ElSelect>
-          <ElSelect
-            :disabled="!canControl('query')"
-            v-else-if="field.type === 'enabled'"
-            v-model="filters[field.key] as any"
-            clearable
-            style="width: 180px"
-            @focus="handleFilterFocus"
-            @blur="scheduleFilterSearch"
-            @change="markFilterChanged(true)"
-          >
-            <ElOption :value="true" :label="$t('system.common.yes')" /><ElOption
-              :value="false"
-              :label="$t('system.common.no')"
-            />
-          </ElSelect>
-          <ElAutocomplete
-            :disabled="!canControl('query')"
-            v-else
-            v-model="filters[field.key] as string"
-            clearable
-            popper-class="system-filter-autocomplete"
-            :fetch-suggestions="
-              (query: string, callback: any) => fetchFilterSuggestions(field, query, callback)
-            "
-            :trigger-on-focus="true"
-            @input="markFilterChanged()"
-            @focus="handleFilterFocus"
-            @blur="scheduleFilterSearch"
-            @select="markFilterChanged(true)"
-            @keyup.enter="search"
-          >
-            <template #default="{ item }">
-              <div v-if="item.groupStart" class="filter-suggestion-group">
-                {{ $t(`system.suggestions.${item.source}`) }}
-              </div>
-              <div class="filter-suggestion-row">
-                <span class="filter-suggestion-value">
-                  <span
-                    v-for="(segment, index) in suggestionSegments(item.value, field.key)"
-                    :key="index"
-                    :class="{ 'filter-suggestion-match': segment.matched }"
-                    >{{ segment.text }}</span
+            <ElAutocomplete
+              :aria-label="$t(field.label)"
+              :disabled="!canControl('query')"
+              v-else
+              v-model="filters[field.key] as string"
+              clearable
+              :placeholder="$t('pc.system.common.enter', { field: $t(field.label) })"
+              popper-class="system-filter-autocomplete"
+              :fetch-suggestions="
+                (query: string, callback: any) => fetchFilterSuggestions(field, query, callback)
+              "
+              :trigger-on-focus="true"
+              @input="markFilterChanged()"
+              @focus="handleFilterFocus"
+              @blur="scheduleFilterSearch"
+              @select="markFilterChanged(true)"
+              @keyup.enter="search"
+            >
+              <template #default="{ item }">
+                <div v-if="item.groupStart" class="filter-suggestion-group">
+                  {{ $t(`system.suggestions.${item.source}`) }}
+                </div>
+                <div class="filter-suggestion-row">
+                  <span class="filter-suggestion-value">
+                    <span
+                      v-for="(segment, index) in suggestionSegments(item.value, field.key)"
+                      :key="index"
+                      :class="{ 'filter-suggestion-match': segment.matched }"
+                      >{{ segment.text }}</span
+                    >
+                  </span>
+                  <button
+                    v-if="item.source === 'history'"
+                    class="filter-history-remove"
+                    type="button"
+                    :aria-label="$t('pc.system.suggestions.removeHistory', { value: item.value })"
+                    @mousedown.prevent.stop
+                    @click.prevent.stop="removeFilterHistory(field.key, item.value)"
                   >
-                </span>
-                <button
-                  v-if="item.source === 'history'"
-                  class="filter-history-remove"
-                  type="button"
-                  :aria-label="$t('system.suggestions.removeHistory')"
-                  @mousedown.prevent.stop
-                  @click.prevent.stop="removeFilterHistory(field.key, item.value)"
-                >
-                  <ArtSvgIcon icon="ri:close-line" />
-                </button>
-              </div>
-            </template>
-          </ElAutocomplete>
-        </ElFormItem>
-        <ElFormItem
-          ><ElButton v-if="canControl('query')" type="primary" @click="search">{{
-            $t('system.common.search')
-          }}</ElButton
-          ><ElButton v-if="canControl('reset-query')" @click="reset">{{
-            $t('system.common.reset')
-          }}</ElButton
-          ><ElButton
-            v-if="config.filters.length > 3"
-            text
+                    <ArtSvgIcon icon="lucide:x" />
+                  </button>
+                </div>
+              </template>
+            </ElAutocomplete>
+          </ElFormItem>
+        </div>
+        <div class="management-search-actions">
+          <ElButton v-if="canControl('reset-query')" @click="reset">
+            {{ buttonLabel('reset-query', 'system.common.reset') }}
+          </ElButton>
+          <ElButton
+            v-if="canControl('query')"
             type="primary"
+            native-type="submit"
+            :aria-busy="loading"
+            :loading="loading"
+          >
+            {{ buttonLabel('query', 'pc.system.common.search') }}
+          </ElButton>
+          <ElButton
+            v-if="allowed('read') && config.filters.length > 3"
+            link
+            type="primary"
+            :aria-expanded="searchExpanded"
             @click="searchExpanded = !searchExpanded"
-            >{{ $t(searchExpanded ? 'system.common.less' : 'system.common.more') }}
+          >
+            {{ $t(searchExpanded ? 'system.common.less' : 'system.common.more') }}
             <ArtSvgIcon
-              :icon="searchExpanded ? 'ri:arrow-up-s-line' : 'ri:arrow-down-s-line'"
-            /> </ElButton
-        ></ElFormItem>
+              class="ml-1"
+              :icon="searchExpanded ? 'lucide:chevron-up' : 'lucide:chevron-down'"
+            />
+          </ElButton>
+        </div>
       </ElForm>
     </ElCard>
 
-    <ActionGroupNav
-      v-if="resource === 'action'"
-      :groups="permissionGroups"
-      :selected="filters.groups_exact ? [String(filters.groups_exact)] : []"
-      :total="permissionGroups.reduce((n, g) => n + g.count, 0)"
-      :editable="permissions.canManagePermission('action', 'update')"
-      :show-create="canControl('create-group')"
-      :show-delete="canControl('delete-group')"
-      :allow-reorder="canControl('reorder-groups')"
-      :loading="groupsLoading"
-      :query-enabled="canControl('query')"
-      @select="selectPermissionGroup"
-      @create="createPermissionGroup"
-      @remove="removePermissionGroup"
-    />
     <ActionGroupDialog
       v-model:open="groupDialogOpen"
+      :original-word="editingGroup"
       scope="admin"
       :existing-words="permissionGroups.map((group) => group.name)"
-      @saved="refreshPermissionGroups"
+      @saved="permissionGroupSaved"
     />
-    <div class="table-container">
-      <ElCard shadow="never">
+    <div
+      v-if="allowed('read')"
+      class="management-results"
+      :class="{ 'with-group-nav': resource === 'action' }"
+    >
+      <ActionGroupNav
+        v-if="resource === 'action'"
+        :groups="permissionGroups"
+        :selected="selectedExactGroups"
+        :total="permissionGroups.reduce((n, g) => n + g.count, 0)"
+        editable
+        :show-edit="canControl('edit-group')"
+        :show-create="canControl('create-group')"
+        :show-delete="canControl('delete-group')"
+        :allow-reorder="canControl('reorder-groups')"
+        :loading="groupsLoading"
+        :query-enabled="canControl('query')"
+        @select="selectPermissionGroup"
+        @create="createPermissionGroup"
+        @edit="editPermissionGroup"
+        @remove="removePermissionGroup"
+      />
+      <ElCard shadow="never" class="management-section">
+        <div v-if="resource !== 'user'" class="result-caption" data-testid="management-result-caption">
+          <ElSegmented
+            v-model="view"
+            :options="viewOptions"
+            :aria-label="$t('pc.system-insights.resultView')"
+            class="management-view-switch"
+            data-testid="management-view-switch"
+          >
+            <template #default="{ item }">
+              <span :data-testid="`management-view-${item.value}`" class="management-view-label">
+                <ArtSvgIcon :icon="item.icon" aria-hidden="true" />
+                {{ item.label }}
+              </span>
+            </template>
+          </ElSegmented>
+        </div>
         <div class="toolbar">
-          <div
-            ><ElButton v-if="allowed('create')" type="primary" @click="openEditor()"
-              ><ArtSvgIcon icon="ri:add-line" class="mr-1" />{{
-                $t('system.common.create')
-              }}</ElButton
-            >
+          <div class="toolbar-actions">
+            <ElButton v-if="allowed('create')" type="primary" @click="openEditor()">
+              <ArtSvgIcon icon="lucide:plus" class="mr-1" />
+              {{ buttonLabel('create', 'pc.system.common.create') }}
+            </ElButton>
             <ElButton
-              v-if="canControl('delete-selected') && selected.length"
+              v-if="
+                canControl('delete-selected') &&
+                selected.length &&
+                (view === 'cards' || showSelectionColumn)
+              "
               type="danger"
               plain
+              :disabled="loading"
               @click="
                 confirmRemove(
-                  selected.map((item: any) => item.id),
+                  selected.map((item) => item.id),
                   'delete-selected'
                 )
               "
-              >{{ $t('system.common.deleteSelected') }}</ElButton
-            ></div
-          >
-          <ElRadioGroup v-model="view" size="small"
-            ><ElRadioButton :value="resource === 'action' ? 'matrix' : 'cards'">{{
-              $t(`pc.system-insights.${resource === 'action' ? 'matrix' : 'cards'}`)
-            }}</ElRadioButton
-            ><ElRadioButton value="table">{{
-              $t('pc.system-insights.table')
-            }}</ElRadioButton></ElRadioGroup
-          >
+            >
+              {{ buttonLabel('delete-selected', 'pc.system.common.deleteSelected') }}
+            </ElButton>
+          </div>
           <ResultToolbar
             v-model:size="tableSize"
             v-model:visible="visibleColumns"
             v-model:bordered="tableBordered"
             v-model:striped="tableStriped"
+            v-model:sticky="tableSticky"
             :fullscreen="fullscreen"
-            :columns="config.columns.map((c) => ({ key: c.key, title: $t(c.label) }))"
-            :can-refresh="canControl('refresh')"
+            :columns="columnOptions"
+            :can-refresh="view === 'cards' || canControl('refresh')"
+            :refresh-label="view === 'cards'
+              ? $t('system.common.refresh')
+              : buttonLabel('refresh', 'system.common.refresh')"
+            :loading="loading"
+            :table-controls="view !== 'cards'"
             @refresh="refreshFromToolbar"
             @fullscreen="toggleFullscreen"
           />
         </div>
         <ElAlert
           v-if="loadError"
+          data-testid="management-load-error"
           :title="$t('pc.system-insights.loadError')"
           type="error"
           :closable="false"
           ><ElButton @click="load">{{ $t('pc.system-insights.retry') }}</ElButton></ElAlert
         >
         <ResourceCards
-          v-if="view === 'cards'"
+          v-else-if="view === 'cards'"
           :resource="resource"
           :records="rows as unknown as AdminRecord[]"
           :loading="loading"
@@ -1319,16 +1710,31 @@
           :can-edit="allowed('update')"
           :can-delete="allowed('delete')"
           :can-detail="canDetail"
-          :can-select="canControl('delete-selected')"
           :can-edit-record="manageable"
           :can-delete-record="canRemoveRecord"
           :can-select-record="canSelectRecord"
           @select="toggleSelection"
+          @select-all="(checked) => selectRows(checked ? rows : [])"
           @detail="openDetail"
           @edit="(record) => openEditor(record as unknown as SystemRecord)"
           @delete="confirmRemove([$event])"
-        />
+          ><template v-if="resource === 'user'" #actions="{ record }">
+            <ElButton
+              v-if="canControl('reset-password')"
+              size="small"
+              @click="openPasswordReset({ id: record.id, username: String(record.username) })"
+              >{{ $t('gate.resetAccount') }}</ElButton
+            >
+            <ElButton
+              v-if="canResetAuthenticator"
+              size="small"
+              @click="resetFactor({ id: record.id, username: String(record.username) })"
+              >{{ $t('gate.resetFactor') }}</ElButton
+            >
+          </template></ResourceCards
+        >
         <ElTable
+          ref="resultsTable"
           data-testid="management-table"
           v-else
           v-loading="loading"
@@ -1337,21 +1743,20 @@
           :stripe="tableStriped"
           :size="tableSize"
           style="width: 100%"
-          :height="fullscreen ? 'calc(100vh - 170px)' : 'calc(100vh - 345px)'"
+          :max-height="
+            tableSticky ? (fullscreen ? 'calc(100vh - 170px)' : 'calc(100vh - 345px)') : undefined
+          "
           @selection-change="selectRows"
         >
           <ElTableColumn
-            v-if="canControl('delete-selected')"
+            v-if="showSelectionColumn"
             type="selection"
             width="48"
             fixed="left"
             :selectable="canSelectRecord"
           />
           <ElTableColumn
-            v-for="column in columns.filter(
-              (column) =>
-                view !== 'matrix' || ['name', 'resource', 'menu', 'button'].includes(column.key)
-            )"
+            v-for="column in columns"
             :key="column.key"
             :prop="column.key"
             :label="$t(column.label)"
@@ -1365,7 +1770,7 @@
                 :config="row.config"
                 :field="column.key"
                 :can-detail="canDetail"
-                @detail="openDetail(row)"
+                @detail="openDetail(row, column.key)"
               />
               <span v-else-if="view === 'matrix' && ['menu', 'button'].includes(column.key)"
                 ><ElTag v-if="String(row[column.key] ?? '').trim()" type="success"
@@ -1446,101 +1851,299 @@
               <span v-else>{{ cell(row, column) ?? '-' }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="$t('system.common.operations')" fixed="right" min-width="300">
+          <ElTableColumn
+            :label="$t('system.common.operations')"
+            :width="operationColumnWidth"
+            fixed="right"
+          >
             <template #default="{ row }"
-              ><div class="row-actions">
-                <ElButton v-if="canDetail" link type="primary" @click="openDetail(row)">{{
-                  $t('pc.system-insights.details')
+              ><div class="row-actions" :data-record-id="row.id">
+                <ElButton v-if="canDetail" link type="primary" size="small" @click="openDetail(row)">{{
+                  buttonLabel('view-detail', 'pc.system-insights.details')
                 }}</ElButton>
                 <ElButton
                   v-if="props.resource === 'user' && row.status === 0 && canControl('approve')"
                   link
-                  type="success"
-                  @click="approve(row, true)"
-                  >{{ $t('system.user.approve') }}</ElButton
-                >
-                <ElButton
-                  v-if="props.resource === 'user' && row.status === 0 && canControl('approve')"
-                  link
-                  type="warning"
-                  @click="approve(row, false)"
-                  >{{ $t('system.user.reject') }}</ElButton
+                  type="primary"
+                  size="small"
+                  @click="approve(row)"
+                  >{{ buttonLabel('approve', 'system.user.approve') }}</ElButton
                 >
                 <ElButton
                   v-if="allowed('update') && manageable(row)"
                   link
                   type="primary"
+                  size="small"
                   @click="openEditor(row)"
-                  >{{ $t('system.common.edit') }}</ElButton
+                  >{{ buttonLabel('edit', 'system.common.edit') }}</ElButton
                 >
                 <ElButton
                   v-if="props.resource === 'user' && row.status === 1 && canControl('lock')"
                   link
-                  type="warning"
+                  type="primary"
+                  size="small"
                   @click="lock(row)"
-                  >{{ $t('system.user.lock') }}</ElButton
+                  >{{ buttonLabel('lock', 'system.user.lock') }}</ElButton
                 >
-                <ElButton
+                <ElPopconfirm
                   v-if="props.resource === 'user' && row.status === 2 && canControl('unlock')"
+                  role="dialog"
+                  placement="top"
+                  hide-icon
+                  :hide-after="0"
+                  :width="240"
+                  :title="$t('pc.system.confirm.unlock', { name: row.username })"
+                  :confirm-button-text="elementText('el.messagebox.confirm')"
+                  :cancel-button-text="$t('system.common.cancel')"
+                  cancel-button-type="default"
+                  @confirm="unlock(row)"
+                >
+                  <template #reference>
+                    <ElButton link type="primary" size="small">
+                      {{ buttonLabel('unlock', 'system.user.unlock') }}
+                    </ElButton>
+                  </template>
+                </ElPopconfirm>
+                <ElButton
+                  v-if="resource === 'user' && canControl('reset-password')"
                   link
-                  @click="unlock(row)"
-                  >{{ $t('system.user.unlock') }}</ElButton
+                  type="primary"
+                  size="small"
+                  @click="openPasswordReset(row)"
+                  >{{ buttonLabel('reset-password', 'gate.resetAccount') }}</ElButton
                 >
                 <ElButton
-                  v-if="
-                    props.resource === 'user' &&
-                    Number(row.metadata?.password_change_failures) > 0 &&
-                    canControl('unlock-password')
-                  "
+                  v-if="canResetAuthenticator"
                   link
-                  @click="unlockPassword(row)"
-                  >{{ $t('system.user.unlockPassword') }}</ElButton
+                  type="primary"
+                  size="small"
+                  @click="resetFactor(row)"
+                  >{{ buttonLabel('reset-totp', 'gate.resetFactor') }}</ElButton
                 >
-                <ElButton
+                <ElPopconfirm
                   v-if="canRemoveRecord(row)"
-                  link
-                  type="danger"
-                  @click="confirmRemove([row.id])"
-                  >{{ $t('system.common.delete') }}</ElButton
+                  role="dialog"
+                  placement="top"
+                  hide-icon
+                  :hide-after="0"
+                  :width="240"
+                  :title="$t('pc.system.confirm.delete', { name: recordName(row) })"
+                  :confirm-button-text="elementText('el.messagebox.confirm')"
+                  :cancel-button-text="$t('system.common.cancel')"
+                  cancel-button-type="default"
+                  @confirm="remove([row.id], 'delete')"
                 >
+                  <template #reference>
+                    <ElButton link type="danger" size="small">
+                      {{ buttonLabel('delete', 'system.common.delete') }}
+                    </ElButton>
+                  </template>
+                </ElPopconfirm>
               </div></template
             >
           </ElTableColumn>
         </ElTable>
-        <div class="pagination"
+        <div v-if="!loadError" class="pagination"
           ><ElPagination
             v-model:current-page="page.current"
             v-model:page-size="page.size"
             :total="page.total"
             :page-sizes="[10, 20, 50, 100]"
-            layout="total, sizes, prev, pager, next, jumper"
+            layout="total, prev, pager, next, sizes"
             @change="load"
         /></div>
       </ElCard>
     </div>
 
+    <ElDialog
+      :model-value="!!reviewTarget"
+      :title="$t('pc.system.user.review')"
+      width="min(520px, calc(100vw - 24px))"
+      :show-close="!reviewBusy"
+      :close-on-press-escape="!reviewBusy"
+      :close-on-click-modal="!reviewBusy"
+      @close="reviewTarget = undefined"
+    >
+      <ElForm class="management-dialog-form" label-width="30%" @submit.prevent="submitReview">
+        <ElFormItem :label="$t('pc.system.user.entity')">
+          {{ reviewTarget?.username }}
+        </ElFormItem>
+        <ElFormItem :label="$t('pc.system.user.decision')">
+          <ElSelect v-model="reviewDecision" @change="reviewError = ''">
+            <ElOption value="approve" :label="buttonLabel('approve', 'system.user.approve')" />
+            <ElOption value="reject" :label="$t('system.user.reject')" />
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem
+          v-if="reviewDecision === 'reject'"
+          :label="$t('pc.system.user.reason')"
+          :class="{ 'management-form-warning': reviewError }"
+          required
+        >
+          <ElInput
+            v-model="reason"
+            type="textarea"
+            :autosize="{ minRows: 3, maxRows: 6 }"
+            :placeholder="$t('pc.system.user.rejectionPlaceholder')"
+            @input="reviewError = ''"
+          />
+          <div v-if="reviewError" class="management-validation-warning" role="alert">
+            {{ reviewError }}
+          </div>
+        </ElFormItem>
+      </ElForm>
+      <template #footer>
+        <ElButton :disabled="reviewBusy" @click="reviewTarget = undefined">
+          {{ $t('system.common.cancel') }}
+        </ElButton>
+        <ElButton type="primary" :loading="reviewBusy" @click="submitReview">
+          {{ elementText('el.messagebox.confirm') }}
+        </ElButton>
+      </template>
+    </ElDialog>
+    <ElDialog
+      :model-value="!!lockTarget"
+      :title="$t('pc.system.user.lockTitle', { name: lockTarget?.username || '' })"
+      width="min(520px, calc(100vw - 24px))"
+      :show-close="!lockBusy"
+      :close-on-press-escape="!lockBusy"
+      :close-on-click-modal="!lockBusy"
+      @close="lockTarget = undefined"
+    >
+      <ElForm class="management-dialog-form" label-width="30%" @submit.prevent="submitLock">
+        <ElFormItem :label="$t('pc.system.user.lockType')" required>
+          <ElSelect v-model="lockMode" :aria-label="$t('gate.lockMode')" @change="lockError = ''">
+            <ElOption value="until" :label="$t('gate.until')" />
+            <ElOption value="permanent" :label="$t('gate.permanent')" />
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem
+          v-if="lockMode === 'until'"
+          :label="$t('pc.system.user.lockedUntil')"
+          :class="{ 'management-form-warning': lockError }"
+          required
+        >
+          <ElDatePicker
+            v-model="lockDate"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            format="YYYY-MM-DD HH:mm:ss"
+            :aria-label="$t('gate.until')"
+            :disabled-date="disablePastLockDate"
+            @change="lockError = ''"
+          />
+          <div v-if="lockError" class="management-validation-warning" role="alert">
+            {{ lockError }}
+          </div>
+        </ElFormItem>
+      </ElForm>
+      <template #footer>
+        <ElButton :disabled="lockBusy" @click="lockTarget = undefined">
+          {{ $t('system.common.cancel') }}
+        </ElButton>
+        <ElButton type="primary" :loading="lockBusy" @click="submitLock">
+          {{ elementText('el.messagebox.confirm') }}
+        </ElButton>
+      </template>
+    </ElDialog>
+    <ElDialog
+      :model-value="!!resetTarget"
+      :title="buttonLabel('reset-password', 'gate.resetAccount')"
+      width="min(520px, calc(100vw - 24px))"
+      :show-close="!resetBusy"
+      :close-on-press-escape="!resetBusy"
+      :close-on-click-modal="!resetBusy"
+      @close="closePasswordReset"
+    >
+      <div v-if="resetTarget" class="management-dialog-account">
+        <ElAvatar :size="32">{{ resetTarget.username.slice(0, 1).toUpperCase() }}</ElAvatar>
+        <div class="management-dialog-identity">
+          <strong>{{ resetTarget.username }}</strong>
+          <div v-if="'code' in resetTarget">{{ resetTarget.code }}</div>
+        </div>
+        <ElTag v-if="'status' in resetTarget" :type="statusType(Number(resetTarget.status))">
+          {{ statusLabel(Number(resetTarget.status)) }}
+        </ElTag>
+      </div>
+      <ElForm class="management-dialog-form" label-width="30%" @submit.prevent="submitReset">
+        <ElFormItem :label="$t('pc.system.fields.newPassword')" :error="resetPasswordError" required>
+          <ElInput
+            v-model="newPassword"
+            type="password"
+            show-password
+            autocomplete="new-password"
+            :disabled="resetBusy"
+            @keyup.enter.prevent="submitReset"
+          />
+        </ElFormItem>
+        <ElFormItem :label="$t('gate.confirmNew')" :error="resetConfirmationError" required>
+          <ElInput
+            v-model="confirmation"
+            type="password"
+            show-password
+            autocomplete="new-password"
+            :disabled="resetBusy"
+            @keyup.enter.prevent="submitReset"
+          />
+        </ElFormItem>
+      </ElForm>
+      <ElAlert :title="$t('pc.system.user.resetConsequence')" type="info" :closable="false" show-icon />
+      <template #footer>
+        <ElButton :disabled="resetBusy" @click="closePasswordReset">
+          {{ $t('system.common.cancel') }}
+        </ElButton>
+        <ElButton type="primary" :loading="resetBusy" @click="submitReset">
+          {{ $t('gate.confirmReset') }}
+        </ElButton>
+      </template>
+    </ElDialog>
     <RecordDetail
+      v-if="detailRecord && !dialog.open"
       :resource="resource"
+      :entity="entity"
+      :size="drawerSize"
       :record="detailRecord"
+      :focus-field="detailFocusField"
       :can-edit="allowed('update') && manageable(detailRecord)"
+      :can-reset-authenticator="canResetAuthenticator"
+      :edit-label="buttonLabel('edit', 'system.common.edit')"
+      :reset-authenticator-label="buttonLabel('reset-totp', 'gate.resetFactor')"
       @close="detailRecord = undefined"
       @edit="(record) => openEditor(record as unknown as SystemRecord)"
+      @reset-authenticator="(record) => resetFactor({ id: record.id, username: String(record.username) })"
     />
-    <ElDrawer
-      v-model="dialog.open"
-      data-testid="management-drawer"
+    <ManagementDrawer
+      v-if="!detailRecord"
+      v-model:open="dialog.open"
+      :entity="entity"
+      :record-id="dialog.record?.id"
+      :mode="dialog.record ? 'edit' : 'create'"
+      :busy="saving"
       :before-close="beforeCloseEditor"
-      :close-on-press-escape="!saving"
-      :close-on-click-modal="!saving"
-      :title="
-        $t(dialog.record ? 'system.common.edit' : 'system.common.create') + ' · ' + $t(config.title)
-      "
-      size="min(720px,100vw)"
-      destroy-on-close
+      :title="editorTitle"
+      :size="desktopOptions.fullscreenForms && editorMaximized ? '100%' : drawerSize"
     >
-      <ElForm ref="formRef" :model="form" label-position="top">
+      <template v-if="editingPermissionWord !== undefined" #description>
+        <span>{{ $t('system.fields.word') }}</span>
+        <code data-testid="action-editing-word">{{ editingPermissionWord }}</code>
+      </template>
+      <template v-if="desktopOptions.fullscreenForms" #controls>
+        <ElButton
+          text
+          :aria-pressed="editorMaximized"
+          :aria-label="$t('system.table.fullscreen')"
+          @click="editorMaximized = !editorMaximized"
+        >
+          <ArtSvgIcon :icon="editorMaximized ? 'lucide:minimize' : 'lucide:maximize'" />
+        </ElButton>
+      </template>
+      <ElForm ref="formRef" data-testid="management-editor" :model="form" label-position="top">
+        <h3 v-if="resource !== 'action'" class="management-editor-heading">
+          {{ $t('pc.system-editor.basic') }}
+        </h3>
         <ActionEditor
           v-if="resource === 'action'"
+          :key="dialog.record?.id ?? 'new'"
           v-model:word="form.word"
           v-model:names="form.names"
           v-model:group="form.group"
@@ -1548,22 +2151,37 @@
           :record-id="dialog.record?.id"
           :record-scope="(dialog.record as any)?.scope"
           :groups="editorGroups"
-          :disabled="saving"
+          :disabled="saving || editorLoading"
           @validity="editorProblem = $event"
-          @edit-existing="
-            (id) =>
-              getAdminRecord('action', id).then((row) => openEditor(row as unknown as SystemRecord))
-          "
+          @edit-existing="openEditor"
         />
-        <ElAlert v-if="editorProblem" type="error" :title="$t(editorProblem)" :closable="false" />
+        <ElAlert
+          v-if="
+            editorProblem &&
+            !['action-editor.catalogError', 'action-editor.catalogLoading'].includes(editorProblem)
+          "
+          type="error"
+          :title="$t(editorProblem)"
+          :closable="false"
+        />
         <ElFormItem
           v-for="field in editorFields"
           :key="field.key"
           :label="$t(field.label)"
+          :for="field.type === 'switch' ? 'management-switch-' + field.key : undefined"
           :prop="field.key"
+          :error="fieldErrors[field.key]"
           :rules="fieldRules(field)"
         >
-          <ElInput v-if="field.type === 'input'" v-model="form[field.key]" />
+          <template #error="{ error }">
+            <div class="el-form-item__error" role="alert">{{ error }}</div>
+          </template>
+          <ElInput
+            v-if="field.type === 'input'"
+            v-model="form[field.key]"
+            :aria-label="$t(field.label)"
+            @input="delete fieldErrors[field.key]"
+          />
           <ElInput
             v-else-if="field.type === 'password'"
             v-model="form[field.key]"
@@ -1578,12 +2196,19 @@
           />
           <ElInput
             v-else-if="field.type === 'textarea' || field.type === 'json'"
+            :aria-label="$t(field.label)"
             v-model="form[field.key]"
             type="textarea"
             :class="{ 'json-editor': field.type === 'json' }"
             :rows="field.type === 'json' ? 8 : 4"
           />
-          <ElSwitch v-else-if="field.type === 'switch'" v-model="form[field.key]" />
+          <ManagementSwitch
+            v-else-if="field.type === 'switch'"
+            :id="'management-switch-' + field.key"
+            v-model="form[field.key]"
+            :label="$t(field.label)"
+            :disabled="saving"
+          />
           <ElRadioGroup v-else-if="field.type === 'category'" v-model="form[field.key]"
             ><ElRadio :value="0">{{ $t('system.category.permission') }}</ElRadio
             ><ElRadio :value="1">{{ $t('system.category.jwt') }}</ElRadio></ElRadioGroup
@@ -1614,22 +2239,27 @@
             v-else-if="field.type === 'users' && dialog.record"
             data-testid="group-member-editor"
             class="w-full"
-            ><p>{{
-              $t('pc.system-members.changes', {
-                added: memberAdded.length,
-                removed: memberRemoved.length
-              })
-            }}</p
             ><GroupMembers
               :id="dialog.record.id"
               :removed="memberRemoved"
-              editable
+              :editable="canRemoveGroupMembers"
+              hide-heading
               @remove="
                 (member) =>
                   (memberRemoved = memberRemoved.includes(member.id)
                     ? memberRemoved.filter((id) => id !== member.id)
                     : [...memberRemoved, member.id])
-              " /><AssociationEditor
+              " />
+            <p v-if="memberAdded.length || memberRemoved.length" class="member-changes" role="status">
+              {{
+                $t('pc.system-members.changes', {
+                  added: memberAdded.length,
+                  removed: memberRemoved.length
+                })
+              }}
+            </p>
+            <AssociationEditor
+              v-if="canAddGroupMembers"
               :model-value="memberAdded"
               resource="user"
               :exclude-group="dialog.record.id"
@@ -1642,48 +2272,205 @@
           />
         </ElFormItem>
       </ElForm>
-      <template #footer
-        ><ElButton :disabled="saving" @click="beforeCloseEditor(() => (dialog.open = false))">{{
-          $t('system.common.cancel')
-        }}</ElButton
-        ><ElButton type="primary" :loading="saving" @click="save">{{
-          $t('system.common.save')
-        }}</ElButton></template
-      >
-    </ElDrawer>
+      <template #footer>
+        <ElButton :disabled="saving" @click="cancelEditor">
+          {{ $t(dialog.record ? 'pc.system-editor.cancelEdit' : 'system.common.cancel') }}
+        </ElButton>
+        <span v-if="editorDirty" class="management-editor-dirty">{{ $t('pc.system-editor.unsaved') }}</span>
+        <ElButton
+          v-if="allowed(dialog.record ? 'update' : 'create')"
+          data-testid="management-save"
+          type="primary"
+          :aria-busy="saving || editorPreparing"
+          :disabled="editorPreparing"
+          :loading="saving"
+          @click="save"
+        >
+          <ArtSvgIcon :icon="dialog.record ? 'lucide:check' : 'lucide:plus'" class="mr-1" />
+          {{ dialog.record ? $t('system.common.save') : $t('pc.system.common.createTitle', { entity }) }}
+        </ElButton>
+      </template>
+    </ManagementDrawer>
   </div>
 </template>
 
 <style scoped>
-  .active-filters {
+  .management-search {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+  }
+
+  .management-search-fields {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 12px 8px;
+    min-width: 0;
+  }
+
+  .management-search-fields :deep(.el-form-item) {
+    max-width: 100%;
+    margin: 0;
+  }
+
+  .management-search-fields :deep(.el-autocomplete) {
+    width: 208px;
+    max-width: 100%;
+  }
+
+  .management-search-actions,
+  .toolbar-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-bottom: 16px;
+    align-items: center;
   }
+
+  .management-search-actions {
+    flex-shrink: 0;
+    justify-content: flex-end;
+  }
+
+  .management-search-actions :deep(.el-button + .el-button),
+  .toolbar-actions :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
+
+  .result-caption {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 15px;
+  }
+
+  .management-view-switch {
+    --el-segmented-item-selected-color: var(--el-color-primary);
+    --el-segmented-item-selected-bg-color: var(--el-bg-color);
+  }
+
+  .management-view-label {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .management-section :deep(.el-card__body) {
+    padding: 18px;
+  }
+
   .toolbar {
     display: flex;
-    gap: 16px;
+    flex-wrap: wrap;
+    gap: 12px;
     align-items: center;
     justify-content: space-between;
     margin-bottom: 16px;
   }
 
-  .toolbar :deep(.el-radio-button__inner) {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--el-component-custom-height);
+  .toolbar :deep(.result-toolbar) {
+    margin-left: auto;
   }
 
-  .table-container {
-    width: 100%;
+  .management-results {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
   }
 
-  .tag-list,
-  .row-actions {
+  .management-results.with-group-nav {
+    grid-template-columns: 190px minmax(0, 1fr);
+  }
+
+  @media (max-width: 1000px) {
+    .management-search {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .management-results.with-group-nav {
+      grid-template-columns: 160px minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 700px) {
+    .management-results.with-group-nav {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .tag-list {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+
+  .row-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    width: max-content;
+    white-space: nowrap;
+  }
+
+  .row-actions :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
+
+  .management-dialog-form :deep(.el-date-editor) {
+    width: 100%;
+  }
+
+  .management-dialog-account {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding: 12px;
+    margin-bottom: 16px;
+    background: var(--el-fill-color-light);
+    border: 1px solid var(--el-border-color);
+    border-radius: var(--el-border-radius-base);
+  }
+
+  .management-dialog-identity {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .management-dialog-identity div {
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+
+  .management-form-warning :deep(.el-input__wrapper),
+  .management-form-warning :deep(.el-textarea__inner) {
+    box-shadow: 0 0 0 1px var(--el-color-warning) inset;
+  }
+
+  .management-validation-warning {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--el-color-warning);
+  }
+
+  .management-editor-heading {
+    margin: 0 0 22px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .management-editor-dirty {
+    margin-inline-start: auto;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+
+  .member-changes {
+    margin-block: 12px;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
   }
 
   .json-cell {
@@ -1772,19 +2559,6 @@
     display: flex;
     justify-content: flex-end;
     padding-top: 18px;
-  }
-
-  .column-picker {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .table-style-options {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 12px;
-    align-items: center;
   }
 
   :deep(.el-table .cell) {

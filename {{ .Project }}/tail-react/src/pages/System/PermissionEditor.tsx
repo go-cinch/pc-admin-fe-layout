@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { SearchIcon } from '@/icons';
 import { getPermissionCatalog, listRecords, type ActionConfig, type ActionRecord, type ActionResourceBinding, type PermissionCatalog } from '@/api/system';
 import { AButton } from './admin-ui';
 import { actionSelection, normalizeSelection, toggleSelectionFeature } from './components/permission-selection';
 import { actionResourceBindings, resolveResourceBindings } from './components/resource-catalog';
 import { orderPermissionResourceKeys, resourceReferenceTree, type ReferenceTreeNode } from './components/resource-references';
 import { resourceOperationKeys, resourceTreeSelectionState, toggleResourceTreeSelection } from './components/resource-tree-selection';
-import { permissionScopeView } from './components/permission-scope';
+import { grantedPermissionTree, permissionScopeView } from './components/permission-scope';
 import { expandEffectiveSelection } from './components/permission-sources';
 
-function SelectionBox({ checked, partial, disabled, label, onChange }: { checked: boolean; partial?: boolean; disabled?: boolean; label: string; onChange: (checked: boolean) => void }) {
+function SelectionBox({ value, checked, partial, disabled, label, onChange }: { value?: string; checked: boolean; partial?: boolean; disabled?: boolean; label: string; onChange: (checked: boolean) => void }) {
   const element = useRef<HTMLInputElement>(null);
   useEffect(() => { if (element.current) element.current.indeterminate = !!partial; }, [partial]);
-  return <label className="inline-flex items-start gap-2 text-sm"><input ref={element} type="checkbox" aria-label={label} checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} /><span>{label}</span></label>;
+  return <label className="inline-flex items-start gap-2 text-sm"><input ref={element} type="checkbox" value={value} aria-label={label} checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} /><span>{label}</span></label>;
 }
 export default function PermissionEditor({ codes = [], bindings, config, actions, definition = false, disabled = false, readOnly = false, onChange, onValidity }: {
   codes?: string[]; bindings?: ActionResourceBinding[]; config?: ActionConfig; actions?: {code: string; word: string; config?: ActionConfig}[]; definition?: boolean; disabled?: boolean; readOnly?: boolean;
@@ -66,10 +67,11 @@ export default function PermissionEditor({ codes = [], bindings, config, actions
   if (error) return <div role="alert">{t('catalogUI.unresolved')}<AButton onClick={() => setRetry(value => value + 1)}>{t('catalogUI.retry')}</AButton></div>;
   if (!catalog) return <p aria-busy="true">{t('catalogUI.loading')}</p>;
   const rc = catalog.resource_catalog;
-  const tree = resourceReferenceTree(rc, scope, '', key => label(key));
+  const scopeTree = resourceReferenceTree(rc, scope, query, key => label(key));
   const scopeSelection = permissionScopeView(rc, scope, selected);
-  const scopeEffective = permissionScopeView(rc, scope, effective);
-  const ordered = orderPermissionResourceKeys(rc, scope, scopeSelection.resourceKeys);
+  const scopeEffective = permissionScopeView(rc, scope, effective, readOnly);
+  const tree = readOnly ? grantedPermissionTree(scopeTree, new Set(scopeEffective.resourceKeys)) : scopeTree;
+  const ordered = orderPermissionResourceKeys(rc, scope, readOnly ? scopeEffective.resourceKeys : scopeSelection.resourceKeys);
   const descendants = (key: string, seen = new Set<string>()): string[] => {
     if (seen.has(key)) return []; seen.add(key);
     const node = rc.resources[key];
@@ -103,9 +105,49 @@ export default function PermissionEditor({ codes = [], bindings, config, actions
   try { effects = resolveResourceBindings(rc, scope, scopeSelection.bindings); } catch { /* Missing mappings remain visible as selections. */ }
   return <div className="space-y-4" data-testid={readOnly ? 'permission-detail' : 'permission-assignment'} lang={i18n.language}>
     {unresolved > 0 && <p role="alert" className="rounded-lg border border-warning-300 p-3 text-warning-700 dark:text-warning-300">{t('catalogUI.unresolved')} · {unresolved}<AButton onClick={() => setRetry(value => value + 1)}>{t('catalogUI.retry')}</AButton></p>}
-    <div className="flex flex-wrap gap-3">{catalog.scopes.map(value => <button type="button" key={value} aria-pressed={scope === value} className="min-w-28 rounded-xl border border-gray-200 bg-gray-50 p-3 text-start aria-pressed:border-brand-500 aria-pressed:bg-brand-50 dark:border-gray-700 dark:bg-gray-800 dark:aria-pressed:bg-brand-500/15" onClick={() => { setScope(value); setDirectory(''); }}><strong className="block">{label(value,'scopes')}</strong><span className="text-xs text-gray-500 dark:text-gray-400">{permissionScopeView(rc, value, effective).count}</span></button>)}</div>
-    <div className="grid gap-4 lg:grid-cols-4"><aside className="space-y-2 rounded-xl border border-gray-200 p-2 lg:col-span-1 dark:border-gray-700"><AButton active={!directory} onClick={() => setDirectory('')}>{t('catalogUI.resources')}</AButton>{renderTree(tree)}</aside>
-      <div className="space-y-3 lg:col-span-3"><input aria-label={t('catalogUI.resources')} placeholder={t('catalogUI.resources')} className="w-full rounded-lg border border-gray-300 bg-transparent p-3 dark:border-gray-700" value={query} onChange={event => setQuery(event.target.value)} />
+    <div className="space-y-2">
+      <h3 className="text-sm font-medium">{t('catalogUI.scope')}</h3>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="action-scope">
+        {catalog.scopes.map(value => (
+          <button
+            type="button"
+            key={value}
+            aria-pressed={scope === value}
+            className="min-w-0 rounded-lg border border-gray-200 bg-gray-50 p-2 text-center aria-pressed:border-brand-500 aria-pressed:bg-brand-50 dark:border-gray-700 dark:bg-gray-800 dark:aria-pressed:bg-brand-500/15"
+            onClick={() => { setScope(value); setDirectory(''); }}
+          >
+            <strong className="block text-sm">{label(value, 'scopes')}</strong>
+            <span className="text-xs text-gray-500 dark:text-gray-400">{value}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+    <div className="grid rounded-lg border border-gray-200 md:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)] dark:border-gray-700">
+      <aside className="min-w-0 space-y-2 border-b border-gray-200 p-3 md:border-e md:border-b-0 dark:border-gray-700">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-medium">{t('catalogUI.resources')}</h3>
+          <span className="text-xs text-gray-500 dark:text-gray-400">{label(scope, 'scopes')}</span>
+        </div>
+        <div className="relative">
+          <SearchIcon aria-hidden="true" className="pointer-events-none absolute start-3 top-3 size-4 text-gray-500" />
+          <input
+            aria-label={t('developer.searchResources')}
+            className="h-10 w-full rounded-lg border border-gray-300 bg-transparent ps-9 pe-3 text-sm dark:border-gray-700"
+            onChange={event => { setQuery(event.target.value); setDirectory(''); }}
+            placeholder={t('developer.searchResources')}
+            value={query}
+          />
+        </div>
+        {directory && <AButton onClick={() => setDirectory('')}>{t('permission-display.allResources')}</AButton>}
+        <div className="max-h-120 overflow-auto">{renderTree(tree)}</div>
+      </aside>
+      <div className="min-w-0 space-y-3 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-medium">{t('catalogUI.selected')}</h3>
+          <span className="text-xs text-gray-500 dark:text-gray-400">
+            {t('pc.system-editor.selectedCount', { count: scopeEffective.bindings.length }).replace('{count}', String(scopeEffective.bindings.length))}
+          </span>
+        </div>
         {!visible.length ? <p role="status" data-testid="permission-scope-empty" className="rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-800">{t('catalogUI.emptyScopeResources')}</p> : !scopeEffective.bindings.length && <p className="rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-800">{t('catalogUI.empty')}</p>}
         {visible.map(key => {
           const node = rc.resources[key]; const available = resourceOperationKeys(rc, key);
@@ -113,8 +155,8 @@ export default function PermissionEditor({ codes = [], bindings, config, actions
           const full = available.length > 0 && available.every(operation => { const binding = picked.find(item => item.operation === operation); return binding && (node.operations?.[operation]?.button_keys ?? []).every(feature => binding.feature_keys?.includes(feature)); });
           return <section key={key} className="space-y-3 rounded-xl border border-gray-200 p-4 dark:border-gray-700" data-resource={key}>
             <div className="flex flex-wrap items-center justify-between gap-2"><SelectionBox label={label(key)} checked={full} partial={picked.length > 0 && !full} disabled={disabled || readOnly} onChange={checked => { const rest = selected.filter(binding=>binding.resource_key!==key); choose(checked ? [...rest,...available.map(operation=>({resource_key:key,operation,feature_keys:[...(node.operations?.[operation]?.button_keys??[])]}))] : rest); }} /><code className="text-xs break-words text-gray-500 dark:text-gray-400">{key}</code></div>
-            {available.map(operation => { const binding = picked.find(item => item.operation === operation); const features = node.operations?.[operation]?.button_keys ?? []; return <div key={operation} className="rounded-lg border border-gray-100 p-3 dark:border-gray-800"><SelectionBox label={operation === '*' ? t('catalogUI.all') : label(operation,'operations')} checked={!!binding} disabled={disabled || readOnly} onChange={checked=>changeBinding(key,operation,checked)} />
-              <div className="mt-2 grid gap-2 ps-5 md:grid-cols-2">{features.map(feature => <div key={feature}><SelectionBox label={label(feature,'features')} checked={binding?.feature_keys?.includes(feature) ?? false} disabled={disabled || readOnly || (definition && !binding)} onChange={checked=>changeFeature(key,operation,feature,checked)} /><details className="mt-1 text-xs text-gray-500 dark:text-gray-400"><summary className="cursor-pointer">{t('catalogUI.details')}</summary><div className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{rc.buttons[feature]?.btn.map(key=><p key={key}>{label(key,'buttons')}</p>)}{rc.buttons[feature]?.http.map(item=><p key={`${item.method}:${item.path}`}>{item.method} {item.path}</p>)}{rc.buttons[feature]?.grpc.map(path=><p key={path}>{path}</p>)}</div></details></div>)}</div>
+            {available.filter(operation=>!readOnly || picked.some(binding=>binding.operation===operation)).map(operation => { const binding = picked.find(item => item.operation === operation); const features = node.operations?.[operation]?.button_keys ?? []; return <div key={operation} data-operation={operation} className="rounded-lg border border-gray-100 p-3 dark:border-gray-800"><SelectionBox value={operation} label={operation === '*' ? t('catalogUI.all') : label(operation,'operations')} checked={!!binding} disabled={disabled || readOnly} onChange={checked=>changeBinding(key,operation,checked)} />
+              <div className="mt-2 grid gap-2 ps-5 md:grid-cols-2">{features.map(feature => <div key={feature}><SelectionBox value={feature} label={label(feature,'features')} checked={binding?.feature_keys?.includes(feature) ?? false} disabled={disabled || readOnly || (definition && !binding)} onChange={checked=>changeFeature(key,operation,feature,checked)} /><details className="mt-1 text-xs text-gray-500 dark:text-gray-400"><summary className="cursor-pointer">{t('catalogUI.details')}</summary><div className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{rc.buttons[feature]?.btn.map(key=><p key={key}>{label(key,'buttons')}</p>)}{rc.buttons[feature]?.http.map(item=><p key={`${item.method}:${item.path}`}>{item.method} {item.path}</p>)}{rc.buttons[feature]?.grpc.map(path=><p key={path}>{path}</p>)}</div></details></div>)}</div>
             </div>; })}
           </section>;
         })}

@@ -1,6 +1,7 @@
 import { useSelectedTimezone } from "@/utils/admin/timezone";
 import { useCallback, type ReactNode, type KeyboardEventHandler } from "react";
 import Button from "@/components/ui/button/Button";
+import { CloseLineIcon, FullscreenIcon, MinimizeIcon } from "@/icons";
 import { useTranslation } from "react-i18next";
 export const panelClass =
   "rounded-2xl border border-gray-200 bg-white p-5 text-gray-800 dark:border-gray-800 dark:bg-gray-900 dark:text-white/90";
@@ -15,6 +16,7 @@ export function AButton({
   onClick,
   active = false,
   disabled = false,
+  compact = false,
 }: {
   children: ReactNode;
   testId?: string;
@@ -25,6 +27,7 @@ export function AButton({
   onClick: () => void;
   active?: boolean;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   return (
     <Button
@@ -33,7 +36,7 @@ export function AButton({
       aria-keyshortcuts={ariaKeyShortcuts}
       onKeyDown={onKeyDown}
       type="button"
-      size="sm"
+      size={compact ? "compact" : "sm"}
       variant={danger ? "danger" : active ? "primary" : "outline"}
       disabled={disabled}
       onClick={onClick}
@@ -59,7 +62,7 @@ export function useAdminTimezone() {
 }
 
 import { Modal } from "@/components/ui/modal";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 export function AdminDrawer({
   open,
   title,
@@ -67,6 +70,11 @@ export function AdminDrawer({
   children,
   footer,
   bare = false,
+  allowFullscreen = false,
+  recordHeading,
+  compact = false,
+  headerActions,
+  widthClassName,
 }: {
   open: boolean;
   title: string;
@@ -74,14 +82,31 @@ export function AdminDrawer({
   children: ReactNode;
   footer?: ReactNode;
   bare?: boolean;
+  allowFullscreen?: boolean;
+  recordHeading?: { entity: string; id?: number; compact?: boolean };
+  compact?: boolean;
+  headerActions?: ReactNode;
+  widthClassName?: string;
 }) {
   const text = useAdminText();
   const body = useRef<HTMLDivElement>(null);
+  const [fullscreen,setFullscreen]=useState(false);
+  const {user}=useAuth();
+  const {t}=useTranslation();
+  const canFullscreen=allowFullscreen && user?.ui_preferences?.tail_pc.custom.enable_form_fullscreen;
+  const expanded = fullscreen && canFullscreen;
+  const width = expanded
+    ? "!max-w-none"
+    : widthClassName ?? (recordHeading
+      ? recordHeading.compact ? "!max-w-180" : "!max-w-250"
+      : compact ? "!max-w-sm" : "!max-w-2xl");
+  const FullscreenControlIcon = expanded ? MinimizeIcon : FullscreenIcon;
+  useEffect(()=>{if(!open)setFullscreen(false);},[open]);
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement;
     const root = body.current;
-    root?.focus();
+    (root?.querySelector<HTMLElement>('[data-testid="management-drawer-body"]') ?? root)?.focus();
     const trap = (event: KeyboardEvent) => {
       if (event.key !== "Tab") return;
       const controls = root?.querySelectorAll<HTMLElement>(
@@ -116,7 +141,7 @@ export function AdminDrawer({
       onClose={onClose}
       ariaLabel={title}
       showCloseButton={false}
-      className="!fixed inset-y-0 end-0 !h-dvh !w-full !max-w-2xl !rounded-none"
+      className={`!fixed inset-y-0 end-0 !h-dvh !w-full !rounded-none ${width}`}
     >
       <div
         ref={body}
@@ -124,24 +149,80 @@ export function AdminDrawer({
         data-testid="management-drawer"
         className="flex h-dvh flex-col text-gray-800 outline-none dark:text-white/90"
       >
-        {!bare && (
-          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-gray-200 p-5 dark:border-gray-800">
-            <h2 className="text-lg font-semibold">{title}</h2>
-            <AButton onClick={onClose}>{text("system-cards.close")}</AButton>
+        {!bare && (recordHeading ? (
+          <header
+            className="relative shrink-0 border-b border-gray-200 px-7 pt-6 pb-5 dark:border-gray-800"
+            data-testid="management-drawer-heading"
+          >
+            <div className="mb-3 flex flex-wrap items-center gap-2 pe-22 text-xs text-gray-500 dark:text-gray-400">
+              <span>{text("system.menu.system")}</span>
+              <span aria-hidden="true">/</span>
+              <span>{recordHeading.entity}</span>
+            </div>
+            <div className="flex items-baseline justify-between gap-4">
+              <h2 className="text-xl font-semibold wrap-anywhere">{title}</h2>
+              {recordHeading.id !== undefined && (
+                <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400">#{recordHeading.id}</span>
+              )}
+            </div>
+            <div className="absolute end-4 top-3 flex gap-1">
+              {canFullscreen && (
+                <button
+                  aria-label={t(expanded ? "table.exitFullscreen" : "header.fullscreen")}
+                  className="grid size-9 place-items-center rounded-md text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-white/10"
+                  onClick={() => setFullscreen(!fullscreen)}
+                  type="button"
+                >
+                  <FullscreenControlIcon aria-hidden="true" className="size-4" />
+                </button>
+              )}
+              <button
+                aria-label={text("system-cards.close")}
+                className="grid size-9 place-items-center rounded-md text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-white/10"
+                onClick={onClose}
+                type="button"
+              >
+                <CloseLineIcon aria-hidden="true" className="size-4" />
+              </button>
+            </div>
           </header>
-        )}
+        ) : (
+          <header data-testid="management-drawer-heading" className="flex shrink-0 items-center justify-between gap-3 border-b border-gray-200 p-5 dark:border-gray-800">
+            <h2 className="text-lg font-semibold">{title}</h2>
+            <div className="flex items-center gap-1">
+              {headerActions}
+              {canFullscreen && <AButton onClick={()=>setFullscreen(!fullscreen)}>{t("header.fullscreen")}</AButton>}
+              {compact ? (
+                <button type="button" aria-label={text("system-cards.close")} className="grid size-8 place-items-center rounded-md text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800" onClick={onClose}>
+                  <CloseLineIcon aria-hidden="true" className="size-4" />
+                </button>
+              ) : <AButton onClick={onClose}>{text("system-cards.close")}</AButton>}
+            </div>
+          </header>
+        ))}
         <div
           className={
             bare
               ? "min-h-0 flex-1 overflow-hidden"
-              : "min-h-0 flex-1 overflow-auto p-5"
+              : `min-h-0 flex-1 overflow-auto ${recordHeading ? "p-7" : "p-5"}`
           }
+          tabIndex={0}
+          onKeyDown={event => {
+            const viewport = event.currentTarget;
+            if (event.target !== viewport || viewport.scrollHeight <= viewport.clientHeight) return;
+            const page = Math.max(1, viewport.clientHeight - 24);
+            const distances: Record<string, number> = { PageDown: page, PageUp: -page, Home: -viewport.scrollHeight, End: viewport.scrollHeight };
+            const delta = distances[event.key];
+            if (delta === undefined) return;
+            event.preventDefault();
+            viewport.scrollBy({ top: delta, behavior: "instant" });
+          }}
           data-testid="management-drawer-body"
         >
           {children}
         </div>
         {footer && (
-          <footer className="flex shrink-0 justify-end gap-2 border-t border-gray-200 p-5 dark:border-gray-800">
+          <footer className={`flex shrink-0 gap-2 border-t border-gray-200 dark:border-gray-800 ${recordHeading ? "flex-wrap items-center justify-between px-7 py-4" : "justify-end p-5"}`}>
             {footer}
           </footer>
         )}
@@ -152,7 +233,6 @@ export function AdminDrawer({
 
 import SimpleSelect from "./SimpleSelect";
 import { useAuth } from "@/context/AuthContext";
-import PageBreadCrumb from "@/components/common/PageBreadCrumb";
 import PageMeta from "@/components/common/PageMeta";
 import { useSearchParams } from "react-router";
 export function ASelect({
@@ -200,7 +280,6 @@ export function AuditPageFrame({
   return (
     <>
       <PageMeta title={`${title} | TailAdmin`} description={title} />
-      <PageBreadCrumb pageTitle={title} />
       {allowed ? (
         children
       ) : (
@@ -242,12 +321,14 @@ export function ACheck({
 export function AdminConfirm({
   open,
   title,
+  description,
   busy,
   onClose,
   onConfirm,
 }: {
   open: boolean;
   title: string;
+  description?: string;
   busy: boolean;
   onClose: () => void;
   onConfirm: () => void;
@@ -265,6 +346,7 @@ export function AdminConfirm({
       <h2 className="mb-5 text-lg font-semibold text-gray-800 dark:text-white/90">
         {title}
       </h2>
+      {description && <p className="mb-5 text-sm text-gray-600 dark:text-gray-300">{description}</p>}
       <div className="flex justify-end gap-2">
         <AButton disabled={busy} onClick={onClose}>
           {text("msg.cancel")}

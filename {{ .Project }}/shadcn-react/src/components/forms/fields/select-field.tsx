@@ -28,7 +28,7 @@ export function SelectField({
     <Field data-invalid={isInvalid}>
       <FieldLabel htmlFor={field.name}>
         {label}
-        {required && ' *'}
+        {required && <span aria-hidden='true'> *</span>}
       </FieldLabel>
       <Select
         items={options}

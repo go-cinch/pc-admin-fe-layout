@@ -248,12 +248,12 @@ export const listActionGroups = (keyword = '') =>
   })
 export const createAction = async (idempotencyKey: string, data: ActionPayload) => {
   const record = await create<ActionRecord, ActionPayload>('action', idempotencyKey, data)
-  await refreshI18nCatalog()
+  if (data.names && Object.keys(data.names).length) await refreshI18nCatalog()
   return record
 }
 export const updateAction = async (id: number, data: ActionPayload) => {
   const record = await update<ActionRecord, ActionPayload>('action', id, data)
-  await refreshI18nCatalog()
+  if (data.names !== undefined || data.word !== undefined) await refreshI18nCatalog()
   return record
 }
 export const deleteActions = (ids: number[]) => remove('action', ids)
@@ -322,6 +322,19 @@ export const createDictionary = (idempotencyKey: string, data: DictionaryPayload
 export const updateDictionary = async (id: number, data: DictionaryPayload) => {
   const result = await update<DictionaryRecord, DictionaryPayload>('dictionary', id, data)
   if (result.key === 'I18N_CATALOG') await refreshI18nCatalog()
+  return result
+}
+export async function publishDictionaryCatalog(
+  data: Pick<DictionaryPayload, 'feature_renames' | 'group_renames' | 'resource_renames'> & {
+    expected_value: unknown
+    value: unknown
+  }
+) {
+  const result = await authRequestClient.request<DictionaryRecord>('/dictionary/catalog', {
+    method: 'PATCH',
+    data
+  })
+  await refreshI18nCatalog()
   return result
 }
 export const deleteDictionaries = (ids: number[]) => remove('dictionary', ids)

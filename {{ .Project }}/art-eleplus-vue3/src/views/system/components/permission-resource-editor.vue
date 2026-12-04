@@ -221,6 +221,11 @@
 </template>
 <style scoped>
   .permission-resource-editor {
+    width: 100%;
+    min-width: 0;
+    container: permission-editor / inline-size;
+  }
+  .permission-resource-editor {
     --editor-border: var(--el-border-color);
     --editor-muted: var(--el-text-color-secondary);
     --editor-soft: color-mix(in srgb, var(--el-fill-color-light) 55%, transparent);

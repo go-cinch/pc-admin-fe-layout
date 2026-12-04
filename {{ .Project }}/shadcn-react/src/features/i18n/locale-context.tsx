@@ -1,8 +1,20 @@
 'use client';
 
 import * as React from 'react';
+import { useAuth } from '@/features/auth/auth-context';
+import { request } from '@/features/auth/api';
+import { usePublicOptions } from '@/features/auth/public-options';
+import { toast } from 'sonner';
 
 export type Locale = 'zh-CN' | 'en-US';
+const bundledLanguages = [
+  { tag: 'en-US', name: 'English', enabled: true },
+  { tag: 'zh-CN', name: '简体中文', enabled: true }
+] as const;
+
+function isLocale(value: string | undefined): value is Locale {
+  return value === 'en-US' || value === 'zh-CN';
+}
 
 const messages = {
   'zh-CN': {
@@ -10,7 +22,9 @@ const messages = {
     audit: '审计',
     auditLogin: '登录日志',
     auditOperation: '操作日志',
-    dashboard: '概览',
+    dashboard: '仪表盘',
+    mailTemplate: '邮件模板',
+    inbox: '收件箱',
     overview: '概览',
     workspace: '工作台',
     system: '系统',
@@ -41,6 +55,8 @@ const messages = {
     auditLogin: 'Login logs',
     auditOperation: 'Operation logs',
     dashboard: 'Dashboard',
+    mailTemplate: 'Mail templates',
+    inbox: 'Inbox',
     overview: 'Overview',
     workspace: 'Workspace',
     system: 'System',
@@ -69,6 +85,7 @@ const messages = {
 
 interface LocaleValue {
   locale: Locale;
+  languageOptions: ReadonlyArray<{ tag: Locale; name: string }>;
   setLocale: (locale: Locale) => void;
   timezone: string;
   setTimezone: (timezone: string) => void;
@@ -77,31 +94,111 @@ interface LocaleValue {
 }
 
 const LocaleContext = React.createContext<LocaleValue | null>(null);
+const manualKey = (field: string) => 'shadcn_pc:pending-' + field;
 
 export function LocaleProvider({ children }: { children: React.ReactNode }) {
-  const [locale, setLocaleState] = React.useState<Locale>('zh-CN');
-  const [timezone, setTimezoneState] = React.useState('local');
-  React.useEffect(() => {
-    const saved = localStorage.getItem('go-cinch-locale');
-    // oxlint-disable-next-line react/set-state-in-effect -- hydrate browser-only locale preference after mount
-    if (saved === 'en-US' || saved === 'zh-CN') {
-      document.documentElement.lang = saved;
-      // oxlint-disable-next-line react/set-state-in-effect -- hydrate browser-only locale preference after mount
-      setLocaleState(saved);
+  const { user } = useAuth();
+  const options = usePublicOptions();
+  const languageOptions = React.useMemo(
+    () =>
+      (options?.locales ?? bundledLanguages).flatMap(({ enabled, tag, name }) =>
+        enabled && isLocale(tag) ? [{ tag, name }] : []
+      ),
+    [options?.locales]
+  );
+  const defaultLocale = languageOptions.some(({ tag }) => tag === 'en-US')
+    ? 'en-US'
+    : (languageOptions.find(({ tag }) => tag === options?.default_locale)?.tag ?? 'en-US');
+  const optionsLoaded = options !== undefined;
+  const [locale, setLocaleState] = React.useState<Locale>('en-US');
+  const [timezone, setTimezoneState] = React.useState('UTC');
+  const owner = React.useRef(user?.id);
+  React.useLayoutEffect(() => {
+    owner.current = user?.id;
+  }, [user?.id]);
+  const queue = React.useRef(Promise.resolve());
+  const initialized = React.useRef<number | null>(null);
+  const apply = React.useCallback((field: 'language' | 'timezone', value: string) => {
+    if (field === 'language' && isLocale(value)) {
+      document.documentElement.lang = value;
+      localStorage.setItem('go-cinch-locale', value);
+      setLocaleState(value);
+    } else if (field === 'timezone') {
+      setTimezoneState(value);
     }
-    const savedTimezone = localStorage.getItem('go-cinch-timezone');
-    // oxlint-disable-next-line react/set-state-in-effect -- hydrate browser-only timezone preference after mount
-    if (savedTimezone) setTimezoneState(savedTimezone);
   }, []);
-  const setLocale = React.useCallback((next: Locale) => {
-    localStorage.setItem('go-cinch-locale', next);
-    document.documentElement.lang = next;
-    setLocaleState(next);
+  const save = React.useCallback((id: number, field: 'language' | 'timezone', value: string) => {
+    const write = queue.current.then(async () => {
+      if (owner.current !== id) return;
+      await request('/info', {
+        method: 'PATCH',
+        body: JSON.stringify({ metadata: { [field]: value } })
+      });
+    });
+    queue.current = write.catch(() => {});
+    return write;
   }, []);
-  const setTimezone = React.useCallback((next: string) => {
-    localStorage.setItem('go-cinch-timezone', next);
-    setTimezoneState(next);
-  }, []);
+  const select = React.useCallback(
+    (field: 'language' | 'timezone', value: string) => {
+      apply(field, value);
+      if (owner.current === undefined)
+        localStorage.setItem(manualKey(field), JSON.stringify({ at: Date.now(), value }));
+      else void save(owner.current, field, value).catch((error) => toast.error(error.message));
+    },
+    [apply, save]
+  );
+  React.useLayoutEffect(() => {
+    if (user && (!optionsLoaded || initialized.current === user.id)) return;
+    initialized.current = user?.id ?? null;
+    for (const field of ['language', 'timezone'] as const) {
+      const raw = localStorage.getItem(manualKey(field));
+      let pending: { at: number; value: string } | undefined;
+      try {
+        pending = raw ? JSON.parse(raw) : undefined;
+      } catch {
+        /* Discard malformed entries. */
+      }
+      if (
+        !pending ||
+        typeof pending.value !== 'string' ||
+        !pending.value ||
+        !Number.isFinite(pending.at) ||
+        pending.at > Date.now() ||
+        Date.now() - pending.at > 86_400_000
+      ) {
+        pending = undefined;
+        localStorage.removeItem(manualKey(field));
+      }
+      const fallback =
+        field === 'language'
+          ? defaultLocale
+          : Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const last = field === 'language' && !user ? localStorage.getItem('go-cinch-locale') : null;
+      const preferred = pending?.value || user?.metadata?.[field] || last || fallback;
+      const value =
+        field === 'language' && !languageOptions.some(({ tag }) => tag === preferred)
+          ? fallback
+          : preferred;
+      // oxlint-disable-next-line react/set-state-in-effect -- Hydrate from the newly authenticated account.
+      apply(field, value);
+      if (user && (pending || !user.metadata?.[field]))
+        void save(user.id, field, value)
+          .then(() => {
+            if (owner.current === user.id && raw && localStorage.getItem(manualKey(field)) === raw)
+              localStorage.removeItem(manualKey(field));
+          })
+          .catch((error) => toast.error(error.message));
+    }
+  }, [user, apply, save, defaultLocale, languageOptions, optionsLoaded]);
+  const setLocale = React.useCallback((next: Locale) => select('language', next), [select]);
+  const setTimezone = React.useCallback(
+    (next: string) =>
+      select(
+        'timezone',
+        next === 'local' ? Intl.DateTimeFormat().resolvedOptions().timeZone : next
+      ),
+    [select]
+  );
   const t = React.useCallback<LocaleValue['t']>(
     (key, params) => {
       let value: string = messages[locale][key];
@@ -117,7 +214,9 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     [locale]
   );
   return (
-    <LocaleContext.Provider value={{ locale, setLocale, timezone, setTimezone, pick, t }}>
+    <LocaleContext.Provider
+      value={{ locale, languageOptions, setLocale, timezone, setTimezone, pick, t }}
+    >
       {children}
     </LocaleContext.Provider>
   );

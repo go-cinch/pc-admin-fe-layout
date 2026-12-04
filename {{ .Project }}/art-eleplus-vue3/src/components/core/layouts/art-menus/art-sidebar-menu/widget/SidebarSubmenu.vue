@@ -31,6 +31,7 @@
     <ElMenuItem
       v-else
       :index="isExternalLink(item) ? undefined : item.path || item.meta.title"
+      :data-menu-path="item.path"
       :level-item="level + 1"
       @click="goPage(item)"
     >

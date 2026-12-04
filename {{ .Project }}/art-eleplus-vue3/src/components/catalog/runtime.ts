@@ -29,9 +29,13 @@ export function useAuthStore() {
   return {
     async fetchUserInfo(options?: unknown) {
       void options
+      const store = useArtUserStore()
+      const owner = store.accessToken
       const info = await fetchGetUserInfo()
-      useArtUserStore().setUserInfo(info)
-      await refreshAuthorizationRoutes(router)
+      if (owner !== store.accessToken) return
+      const changed = JSON.stringify(store.info.permission) !== JSON.stringify(info.permission)
+      store.setUserInfo(info)
+      if (changed) await refreshAuthorizationRoutes(router)
       return info
     }
   }

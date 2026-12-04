@@ -7,7 +7,7 @@ const PageMeta = ({
   title: string;
   description: string;
 }) => {
-  const brandedTitle = title.replace(
+  const brandedTitle = title.includes("Go Cinch Admin by TailAdmin") ? title : title.replace(
     /TailAdmin(?:\s*-\s*React\.js Admin Dashboard Template)?/gi,
     "Go Cinch Admin by TailAdmin",
   );

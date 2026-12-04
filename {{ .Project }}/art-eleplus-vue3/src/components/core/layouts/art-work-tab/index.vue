@@ -1,7 +1,8 @@
 <!-- 标签页 -->
 <template>
-  <div
+  <section
     v-if="showWorkTab"
+    :aria-label="$t('worktab.label')"
     class="box-border flex-b w-full px-5 mb-3 select-none max-sm:px-[15px]"
     :class="[
       tabStyle === 'tab-card' ? 'py-1 border-b border-[var(--art-card-border)]' : '',
@@ -32,6 +33,7 @@
                 : 'calc(var(--custom-radius) / 2.5 + 2px) !important'
           }"
           v-for="(item, index) in list"
+          data-tab-item
           :key="item.path"
           :ref="item.path"
           :id="`scroll-li-${index}`"
@@ -44,26 +46,31 @@
             class="text-base mr-1 group-hover:text-theme"
             :class="item.path === activeTab ? 'text-theme' : 'text-g-600'"
           />
-          {{ item.customTitle || formatMenuTitle(item.title) }}
           <button
             type="button"
-            class="tab-pin ml-1 opacity-0 group-hover:opacity-100 focus:opacity-100"
+            class="tab-label"
+            :aria-current="item.path === activeTab ? 'page' : undefined"
+            ><span>{{ item.customTitle || formatMenuTitle(item.title) }}</span></button
+          >
+          <button
+            type="button"
+            class="tab-pin"
+            :class="{ 'tab-pin-fixed': item.fixedTab }"
             :aria-label="$t(item.fixedTab ? 'worktab.btn.unfixed' : 'worktab.btn.fixed')"
             :title="$t(item.fixedTab ? 'worktab.btn.unfixed' : 'worktab.btn.fixed')"
             @click.stop="useWorktabStore().toggleFixedTab(item.path)"
           >
-            <ArtSvgIcon
-              :icon="item.fixedTab ? 'ri:pushpin-fill' : 'ri:pushpin-2-line'"
-              class="text-xs"
-            />
+            <ArtSvgIcon :icon="item.fixedTab ? 'lucide:pin-off' : 'lucide:pin'" class="text-xs" />
           </button>
-          <span
+          <button
+            type="button"
+            :aria-label="$t('mailTemplate.close')"
             v-if="list.length > 1 && !item.fixedTab"
             class="inline-flex flex-cc relative ml-0.5 p-1 rounded-full tad-200 hover:bg-g-200"
             @click.stop="closeWorktab('current', item.path)"
           >
-            <ArtSvgIcon icon="ri:close-large-fill" class="text-[10px] text-g-600" />
-          </span>
+            <ArtSvgIcon icon="lucide:x" class="text-xs text-g-600" />
+          </button>
           <div
             v-if="tabStyle === 'tab-google'"
             class="line absolute top-0 bottom-0 left-0 w-px h-4 my-auto bg-g-400 transition-opacity duration-150"
@@ -72,17 +79,56 @@
       </ul>
     </div>
 
-    <div class="flex">
-      <div
-        class="flex-cc art-card-xs relative top-0 size-8 leading-8 text-center c-p tad-200 hover:!bg-hover-color"
-        :style="{
-          borderRadius: 'calc(var(--custom-radius) / 2.5 + 0px)',
-          marginTop: tabStyle === 'tab-google' ? '-2px' : ''
-        }"
-        @click="(e: MouseEvent) => showMenu(e, activeTab)"
+    <div class="tab-tools flex">
+      <ElDropdown
+        trigger="click"
+        placement="bottom-end"
+        @visible-change="openTabActions"
+        @command="handleSelect"
       >
-        <ArtSvgIcon icon="iconamoon:arrow-down-2-thin" class="text-2xl text-g-700" />
-      </div>
+        <button
+          type="button"
+          class="tab-tool"
+          :aria-label="$t('worktab.btn.more')"
+          :title="$t('worktab.btn.more')"
+        >
+          <ArtSvgIcon icon="lucide:layout-grid" class="text-base" />
+        </button>
+        <template #dropdown>
+          <ElDropdownMenu>
+            <ElDropdownItem
+              v-for="item in menuItems"
+              :key="item.key"
+              :command="item"
+              :disabled="item.disabled"
+            >
+              <ArtSvgIcon v-if="item.icon" :icon="item.icon" class="mr-2 text-base" />
+              {{ item.label }}
+            </ElDropdownItem>
+          </ElDropdownMenu>
+        </template>
+      </ElDropdown>
+      <button
+        type="button"
+        class="tab-tool"
+        :aria-label="$t('worktab.btn.refresh')"
+        :title="$t('worktab.btn.refresh')"
+        @click="refresh"
+      >
+        <ArtSvgIcon icon="lucide:rotate-cw" class="lucide-rotate-cw text-base" />
+      </button>
+      <button
+        type="button"
+        class="tab-tool"
+        :aria-label="maximizeLabel"
+        :title="maximizeLabel"
+        @click="maximized = !maximized"
+      >
+        <ArtSvgIcon
+          :icon="maximized ? 'lucide:minimize-2' : 'lucide:fullscreen'"
+          class="text-base"
+        />
+      </button>
     </div>
 
     <ArtMenuRight
@@ -92,7 +138,7 @@
       :border-radius="10"
       @select="handleSelect"
     />
-  </div>
+  </section>
 </template>
 
 <script setup lang="ts">
@@ -110,6 +156,7 @@
   import { WorkTab } from '@/types'
 
   defineOptions({ name: 'ArtWorkTab' })
+  const maximized = defineModel<boolean>('maximized', { required: true })
 
   // 类型定义
   interface ScrollState {
@@ -126,6 +173,10 @@
 
   // 基础设置
   const { t } = useI18n()
+  const { refresh } = useCommon()
+  const maximizeLabel = computed(() =>
+    t(maximized.value ? 'worktab.btn.restore' : 'worktab.btn.maximize')
+  )
   const store = useWorktabStore()
   const userStore = useUserStore()
   const route = useRoute()
@@ -195,15 +246,21 @@
         {
           key: 'refresh',
           label: t('worktab.btn.refresh'),
-          icon: 'ri:refresh-line',
+          icon: 'lucide:rotate-cw',
           disabled: !isCurrentTab
         },
         {
           key: 'fixed',
           label: currentTab?.fixedTab ? t('worktab.btn.unfixed') : t('worktab.btn.fixed'),
-          icon: 'ri:pushpin-2-line',
+          icon: currentTab?.fixedTab ? 'lucide:pin-off' : 'lucide:pin',
           disabled: false,
           showLine: true
+        },
+        {
+          key: 'current',
+          label: t('mailTemplate.close'),
+          icon: 'lucide:x',
+          disabled: isOneTab || currentTab?.fixedTab
         },
         {
           key: 'left',
@@ -407,6 +464,10 @@
       }, 100)
     }
 
+    const openTabActions = (open: boolean) => {
+      if (open) clickedPath.value = activeTab.value
+    }
+
     const showMenu = (e: MouseEvent, path?: string) => {
       clickedPath.value = path || ''
       menuRef.value?.show(e)
@@ -418,7 +479,7 @@
       const { key } = item
 
       if (key === 'refresh') {
-        useCommon().refresh()
+        refresh()
         return
       }
 
@@ -448,6 +509,7 @@
     return {
       clickTab,
       closeWorktab,
+      openTabActions,
       showMenu,
       handleSelect
     }
@@ -458,7 +520,7 @@
   const { setTransition, autoPositionTab } = useScrolling()
   const { setupEventListeners, cleanupEventListeners, adjustPositionAfterClose } =
     useEventHandlers()
-  const { clickTab, closeWorktab, showMenu, handleSelect } =
+  const { clickTab, closeWorktab, openTabActions, showMenu, handleSelect } =
     useTabOperations(adjustPositionAfterClose)
 
   // 生命周期
@@ -492,10 +554,37 @@
 </script>
 
 <style scoped>
+  .tab-tools {
+    flex-shrink: 0;
+  }
+
+  .tab-tool {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    border-inline-start: 1px solid var(--art-card-border);
+    color: var(--art-gray-700);
+    cursor: pointer;
+  }
+
+  .tab-tool:hover {
+    background: var(--art-hover-color);
+  }
+
+  .tab-tool:focus-visible,
+  .tab-pin:focus-visible {
+    outline: 2px solid var(--el-color-primary);
+    outline-offset: -2px;
+  }
+
   .tab-pin {
+    width: 0;
+    padding: 0;
+    overflow: hidden;
+    opacity: 0;
     display: inline-grid;
     place-items: center;
-    padding: 3px;
     color: var(--art-gray-600);
     cursor: pointer;
     background: transparent;
@@ -510,7 +599,22 @@
     &:focus-visible {
       color: var(--el-color-primary);
       background: var(--art-gray-200);
-      outline: none;
+    }
+  }
+
+  .group:hover .tab-pin,
+  .tab-pin:focus-visible,
+  .tab-pin-fixed {
+    width: 18px;
+    margin-inline-start: 4px;
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    .tab-pin {
+      width: 18px;
+      margin-inline-start: 4px;
+      opacity: 1;
     }
   }
 

@@ -170,7 +170,7 @@ export default function SearchableSelect({
                 className="inline-flex max-w-full items-center gap-1 rounded-lg bg-brand-50 px-2.5 py-1 text-sm text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
                 key={String(selected)}
               >
-                <span className="truncate">
+                <span className="truncate" data-testid={`${id}-selected-value`}>
                   {option?.label || String(selected)}
                 </span>
                 <button

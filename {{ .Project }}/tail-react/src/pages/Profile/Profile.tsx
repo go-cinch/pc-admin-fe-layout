@@ -2,7 +2,7 @@ import PageMeta from "@/components/common/PageMeta";
 import PageBreadCrumb from "@/components/common/PageBreadCrumb";
 import { useTranslation } from "react-i18next";
 import ProfileCenter from "./profile-center";
-import PasswordSettings from "./password-settings";
+import SecuritySettings from "./SecuritySettings";
 export default function Profile() {
   const { t } = useTranslation();
   return (
@@ -13,7 +13,7 @@ export default function Profile() {
       />
       <PageBreadCrumb pageTitle={t("profile.title")} />
       <ProfileCenter>
-        <PasswordSettings />
+        <SecuritySettings />
       </ProfileCenter>
     </>
   );

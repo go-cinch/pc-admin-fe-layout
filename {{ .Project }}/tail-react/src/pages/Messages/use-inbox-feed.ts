@@ -16,7 +16,10 @@ const pageSize = 10;
 export function useInboxFeed(
   identity: number | undefined,
   viewport: RefObject<HTMLDivElement | null>,
+  initialId?: number,
 ) {
+  const [messageId, setMessageId] = useState(initialId);
+  const pendingId = useRef(initialId);
   const auth = useAuth();
   const permissions = messagePermissions(auth);
   const latestAccess = useRef(auth);
@@ -83,13 +86,14 @@ export function useInboxFeed(
   }, [rows, expanded, selected, loading, loadingMore, error, busy, total]);
   const params = useMemo(
     () => ({
+      ...(messageId ? {id: messageId} : {}),
       ...(query ? { q: query } : {}),
       ...(["notice", "system"].includes(filter) ? { type: filter } : {}),
       ...(["read", "unread"].includes(filter)
         ? { read: filter === "read" }
         : {}),
     }),
-    [query, filter],
+    [query, filter, messageId],
   );
   const count = useCallback(
     async (notify = false) => {
@@ -253,7 +257,10 @@ export function useInboxFeed(
     visitMessages(identity);
     setUnread(undefined);
     latest.current = undefined;
-    setHistory([]);
+    let saved: unknown;
+    try { saved = JSON.parse(sessionStorage.getItem("tail-react:inbox-search:" + identity) || "[]"); } catch { saved = []; }
+    setHistory(Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string").slice(0, 8) : []);
+
     setSuggestions([]);
   }, [identity]);
   useEffect(() => {
@@ -321,10 +328,12 @@ export function useInboxFeed(
     clearTimeout(searchTimer.current);
     if (busyRef.current) return;
     const next = value.trim();
-    if (next)
-      setHistory((old) =>
-        [next, ...old.filter((value) => value !== next)].slice(0, 8),
-      );
+    if (next) setHistory((old) => {
+      const values = [next, ...old.filter((value) => value !== next)].slice(0, 8);
+      if (identity) sessionStorage.setItem("tail-react:inbox-search:" + identity, JSON.stringify(values));
+      return values;
+    });
+    setMessageId(undefined);
     setQuery(next);
   }
   function changeDraft(value: string) {
@@ -395,6 +404,11 @@ export function useInboxFeed(
       if (mounted.current) setBusy(false);
     }
   }
+  useEffect(() => {
+    if (!pendingId.current || loading || !rows.length) return;
+    const row = rows.find(item => item.id === pendingId.current);
+    if (row) { pendingId.current = undefined; void toggle(row); }
+  }, [rows, loading]);
   async function bulk(read: boolean, ids: number[], selected = false) {
     if (!allowed(read ? "mark-selected-read" : selected ? "delete-selected" : "delete")) return;
     await mutate(async () => {
@@ -410,7 +424,7 @@ export function useInboxFeed(
     total,
     unread,
     filter,
-    setFilter,
+    setFilter: (value: string) => { setMessageId(undefined); setFilter(value); },
     draft,
     setDraft: changeDraft,
     query,

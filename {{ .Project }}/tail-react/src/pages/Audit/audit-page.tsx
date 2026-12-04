@@ -1,13 +1,19 @@
 "use client";
+import { useAuth } from "@/context/AuthContext";
+import { useTranslation } from "react-i18next";
+import { DownloadIcon } from "@/icons";
+import { auditClientLabel, auditOutcome, completedSuccessRate } from "./audit-values";
 import { auditListFields } from "@/utils/admin/list-fields";
 import { useStatisticsWarning } from "@/utils/admin/statistics-warning";
 import { useEffect, useRef, useState } from "react";
 import { useAudit } from "./use-audit";
 import AuditTrend from "./audit-trend";
+import AuditLoginHeatmap from "./audit-login-heatmap";
 import AuditTableTools, {
   type AuditDensity,
   type AuditStyle,
 } from "./audit-table-tools";
+import SimpleSelect from "@/pages/System/SimpleSelect";
 import {
   AButton,
   ASelect,
@@ -28,32 +34,52 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
   const text = useAdminText(),
     timezone = useAdminTimezone(),
     access = useAuditAccess(kind);
-  const allColumns = [
-    "occurred_at",
-    "username",
-    "status",
-    "ip",
-    ...(kind === "operation"
-      ? ["module", "path", "duration_ms"]
-      : ["user_agent"]),
-  ];
-  const [visibleColumns, setVisibleColumns] = useState(kind === "login" ? allColumns : ["occurred_at", "username", "status", "module", "path", "duration_ms"]),
+  const auth = useAuth();
+  const { t, i18n } = useTranslation();
+  const can = (key: string) => auth.canButton(`admin:btn:audit:${kind}:${key}`);
+  const canDetail = can("view-detail");
+  const canQuery = can("query"),
+    canReset = can("reset-query"),
+    canRefresh = can("refresh");
+  const outcomeLabel = (row: Record<string, unknown>) => {
+    const outcome = auditOutcome(row);
+    return outcome === "mfa_challenge"
+      ? t("audit.mfa_challenge", {
+          defaultValue: i18n.language.startsWith("zh")
+            ? "需要二次验证"
+            : "MFA required",
+        })
+      : text("audit." + outcome);
+  };
+  const allColumns = kind === "login"
+    ? ["username", "status", "ip", "client"]
+    : ["username", "status", "duration_ms", "ip"];
+  const [visibleColumns, setVisibleColumns] = useState(
+      kind === "login"
+        ? allColumns
+        : allColumns.filter((key) => key !== "ip"),
+    ),
     [density, setDensity] = useState<AuditDensity>("default"),
     [tableStyle, setTableStyle] = useState<AuditStyle>({
       bordered: false,
       striped: false,
-      sticky: true,
+      sticky: false,
     });
+  const enabledColumns = allColumns.filter((key) => visibleColumns.includes(key));
+  const recordColumns = kind === "login"
+    ? ["occurred_at", ...enabledColumns]
+    : ["business", ...enabledColumns, "occurred_at"];
   const a = useAudit(
     kind,
     access.read && access.menu,
     timezone,
     access.identity,
     access.username,
-    auditListFields(kind, visibleColumns),
+    auditListFields(kind, enabledColumns),
   );
   const padding =
     density === "compact" ? "p-1.5" : density === "loose" ? "p-5" : "p-3";
+  const [byModule, setByModule] = useState(false);
   const [view, setView] = useState<"heat" | "trend">("heat"),
     [expanded, setExpanded] = useState(false),
     [fullscreen, setFullscreen] = useState(false),
@@ -61,6 +87,13 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
     [exportError, setExportError] = useState(false),
     [exporting, setExporting] = useState(false),
     [copyStatus, setCopyStatus] = useState("");
+  const { setSelectedID } = a;
+  useEffect(() => {
+    if (!canDetail) {
+      setSelectedID(undefined);
+      setExpanded(false);
+    }
+  }, [canDetail, setSelectedID]);
   const root = useRef<HTMLDivElement>(null),
     heatRoot = useRef<HTMLDivElement>(null),
     wheelAt = useRef(0),
@@ -176,9 +209,14 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
       setCopyStatus(text("audit.copyError"));
     }
   }
-  function detail(event?: AuditEvent) {
+  function detail(event?: AuditEvent, inDialog = false) {
     return (
-      <section aria-label={text("audit.eventDetail")} className="space-y-4">
+      <section
+        data-testid={inDialog ? "audit-detail-expanded" : "audit-detail-scroll"}
+        aria-busy={a.detailLoading}
+        aria-label={text("audit.eventDetail")}
+        className="space-y-4"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold">{text("audit.eventDetail")}</h3>
           <div className="flex gap-1">
@@ -216,16 +254,19 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
             </p>
             <span
               className={
-                event.status < 400
-                  ? "rounded bg-blue-500/10 px-2 py-1 text-sm text-blue-600"
-                  : "rounded bg-red-500/10 px-2 py-1 text-sm text-red-600"
+                event.outcome === "mfa_challenge"
+                  ? "rounded bg-warning-500/10 px-2 py-1 text-sm text-warning-700 dark:text-warning-400"
+                  : event.status < 400
+                    ? "rounded bg-blue-500/10 px-2 py-1 text-sm text-blue-600"
+                    : "rounded bg-red-500/10 px-2 py-1 text-sm text-red-600"
               }
             >
-              {text(event.status < 400 ? "audit.success" : "audit.failure")}
+              {outcomeLabel(event)}
             </span>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 text-sm break-words">
               {[
                 "id",
+                "user_id",
                 "username",
                 "module",
                 "status",
@@ -243,9 +284,7 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                 .filter(
                   (key) =>
                     kind === "operation" ||
-                    !["operation", "resource_type", "resource_id"].includes(
-                      key,
-                    ),
+                    !["resource_type", "resource_id"].includes(key),
                 )
                 .map((key) => (
                   <div className="contents" key={key}>
@@ -254,7 +293,12 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                         `audit.${({ status: "httpStatus", operation: "operationType", resource_type: "resourceType", resource_id: "resourceId" } as Record<string, string>)[key] ?? key}`,
                       )}
                     </dt>
-                    <dd className="min-w-0 break-words whitespace-pre-wrap">
+                    <dd
+                      data-testid={
+                        key === "trace_id" ? "audit-trace-id" : undefined
+                      }
+                      className="min-w-0 break-words whitespace-pre-wrap"
+                    >
                       {key === "operation" && event.operation
                         ? text(`audit.operationTypes.${event.operation}`)
                         : String(event[key] ?? "—")}
@@ -262,6 +306,9 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                   </div>
                 ))}
             </dl>
+            <p className="font-mono text-xs break-all">
+              {event.method} {event.path}
+            </p>
             <div className="flex flex-wrap gap-2">
               <AButton onClick={() => void copy(event.path)}>
                 {text("audit.copyPath")}
@@ -276,10 +323,26 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
             {copyStatus && <p role="status">{copyStatus}</p>}
             {kind === "operation" && (
               <section className="space-y-3">
+                {!!event.step_up_fingerprint && (
+                  <div data-testid="audit-step-up-fingerprint">
+                    <code>{String(event.step_up_fingerprint)}</code>
+                    {typeof event.step_up_verified_at === "number" && (
+                      <time>
+                        {adminDate(event.step_up_verified_at, timezone)}
+                      </time>
+                    )}
+                  </div>
+                )}
+
                 <p className={mutedClass}>{text("audit.paramsHint")}</p>
                 {(["request_params", "response_params"] as const).map((key) => (
                   <section
                     key={key}
+                    data-testid={
+                      key === "request_params"
+                        ? "audit-request-params"
+                        : "audit-response-params"
+                    }
                     aria-label={text(
                       key === "request_params"
                         ? "audit.requestParams"
@@ -299,7 +362,9 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                     >
                       {event[key] == null
                         ? text("audit.noParams")
-                        : typeof event[key] === "string" ? event[key] : JSON.stringify(event[key], null, 2)}
+                        : typeof event[key] === "string"
+                          ? event[key]
+                          : JSON.stringify(event[key], null, 2)}
                     </pre>
                   </section>
                 ))}
@@ -307,12 +372,16 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
             )}
             <h4 className="font-semibold">{text("audit.continue")}</h4>
             <div className="flex flex-wrap gap-2">
-              {event.username && (
-                <AButton onClick={() => a.related("username", event.username)}>
+              {event.user_id > 0 && (
+                <AButton
+                  onClick={() =>
+                    a.related("user_id", String(event.user_id), false)
+                  }
+                >
                   {text("audit.sameActor")}
                 </AButton>
               )}
-              <AButton onClick={() => a.related("path", event.path)}>
+              <AButton onClick={() => a.related("path", event.path, false)}>
                 {text("audit.samePath")}
               </AButton>
               <AButton onClick={() => a.related("ip", event.ip)}>
@@ -340,25 +409,34 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
           }
           data-testid="audit-page"
         >
-          <section className={panelClass}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-semibold">{text("audit.period")}</h2>
-              <div
-                role="group"
-                aria-label={text("audit.period")}
-                className="flex gap-2"
+          <header className="flex flex-wrap items-center justify-end gap-2">
+            <SimpleSelect
+              ariaLabel={text("audit.period")}
+              className="w-36"
+              compact
+              value={a.days}
+              options={[1, 7, 30].map((days) => ({ label: text(`audit.period${days}`), value: days }))}
+              onChange={(days) => {
+                a.setDays(Number(days));
+                a.clearScope();
+                a.refresh();
+              }}
+            />
+            {access.export && (
+              <button
+                type="button"
+                aria-busy={exporting}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-gray-300 px-3 text-sm disabled:opacity-50 dark:border-gray-700"
+                disabled={exporting || a.loading || a.error || a.total === 0}
+                onClick={() => void download()}
               >
-                {[1, 7, 30].map((days) => (
-                  <AButton
-                    key={days}
-                    active={a.days === days}
-                    onClick={() => a.setDays(days)}
-                  >
-                    {text(`audit.period${days}`)}
-                  </AButton>
-                ))}
-              </div>
-            </div>
+                <DownloadIcon className="size-4" aria-hidden="true" />
+                {text("audit.export")}
+              </button>
+            )}
+          </header>
+          {exportError && <p role="alert">{text("audit.exportError")}</p>}
+          <section className={panelClass}>
             {showOverviewWarning && (
               <div role="alert" className="my-3">
                 {text("audit.loadError")}
@@ -366,33 +444,79 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
               </div>
             )}
             <div
+              data-testid="audit-metrics"
               aria-busy={a.overviewLoading}
-              className="mt-5 grid grid-cols-2 gap-3 xl:grid-cols-5"
+              className="grid grid-cols-2 gap-3 xl:grid-cols-5 xl:divide-x xl:divide-gray-200 dark:xl:divide-gray-800"
             >
               {[
                 ["total", summary?.total ?? 0],
-                ["successRate", `${Math.round(summary?.success_rate ?? 0)}%`],
+                [
+                  "successRate",
+                  completedSuccessRate(summary?.success, summary?.failed),
+                ],
                 ["failed", summary?.failed ?? 0],
                 ["uniqueUsers", summary?.unique_users ?? 0],
-                ["p95", `${Math.round(summary?.p95_ms ?? 0)} ms`],
+                kind === "login"
+                  ? ["uniqueIPs", summary?.unique_ips ?? 0]
+                  : ["p95", `${Math.round(summary?.p95_ms ?? 0)} ms`],
               ].map(([label, value]) => (
-                <div key={label} className="rounded-lg border p-4">
-                  <span className={mutedClass}>{text(`audit.${label}`)}</span>
-                  <strong className="mt-2 block text-2xl tabular-nums">
-                    {a.overviewLoading || a.overviewError ? "—" : value}
-                  </strong>
+                <div
+                  key={label}
+                  data-statistic={label}
+                  className="min-w-0 px-3 py-1"
+                >
+                  <span className={mutedClass}>
+                    {label === "total" && kind === "login"
+                      ? String(
+                          t("audit.loginEvents", {
+                            defaultValue: i18n.language.startsWith("zh")
+                              ? "登录事件数"
+                              : "Login events",
+                          }),
+                        )
+                      : text(`audit.${label}`)}
+                  </span>
+                  {label === "failed" && can("query") ? (
+                    <button
+                      type="button"
+                      data-testid="audit-failure-filter"
+                      aria-pressed={a.result === "failure"}
+                      className="mt-2 block text-2xl font-semibold text-error-600 tabular-nums"
+                      onClick={() => {
+                        a.setResult(a.result === "failure" ? "" : "failure");
+                        a.setPage(1);
+                      }}
+                    >
+                      {a.overviewLoading || a.overviewError ? "—" : value}
+                    </button>
+                  ) : (
+                    <strong className="mt-2 block text-2xl tabular-nums">
+                      {a.overviewLoading || a.overviewError ? "—" : value}
+                    </strong>
+                  )}
+                  {label === "successRate" && (
+                    <div
+                      aria-hidden="true"
+                      className="mt-2 h-1 w-full max-w-38 overflow-hidden rounded bg-red-500/60"
+                      style={{
+                        visibility:
+                          a.overviewLoading || a.overviewError
+                            ? "hidden"
+                            : undefined,
+                      }}
+                    >
+                      <div
+                        className="h-full bg-blue-500"
+                        style={{ width: `${summary?.success_rate ?? 0}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
-            <div className="mt-4 h-1.5 overflow-hidden rounded bg-red-500/60">
-              <div
-                className="h-full bg-blue-500"
-                style={{ width: `${summary?.success_rate ?? 0}%` }}
-              />
-            </div>
           </section>
-          <div className="grid gap-4 xl:grid-cols-3">
-            <section className={`${panelClass} xl:col-span-2`}>
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
+            <section className={`${panelClass} flex min-w-0 flex-col`}>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-semibold">
                   {text(
@@ -402,15 +526,35 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                   )}
                 </h2>
                 <div className="flex gap-2">
+                  {kind === "operation" && (
+                    <>
+                      <AButton
+                        compact
+                        active={!byModule}
+                        onClick={() => setByModule(false)}
+                      >
+                        {text("audit.timeDistribution")}
+                      </AButton>
+                      <AButton
+                        compact
+                        active={byModule}
+                        onClick={() => setByModule(true)}
+                      >
+                        {text("audit.moduleDistribution")}
+                      </AButton>
+                    </>
+                  )}
                   {kind === "login" && (
                     <>
                       <AButton
+                        compact
                         active={view === "heat"}
                         onClick={() => setView("heat")}
                       >
                         {text("audit.heatView")}
                       </AButton>
                       <AButton
+                        compact
                         active={view === "trend"}
                         onClick={() => setView("trend")}
                       >
@@ -423,6 +567,7 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                     view === "heat" &&
                     (["day", "hour"] as const).map((level) => (
                       <AButton
+                        compact
                         key={level}
                         active={a.heatLevel === level}
                         onClick={() => {
@@ -436,118 +581,95 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                     ))}
                 </div>
               </div>
-              {(a.overviewLoading || a.overviewError) && !(kind === "login" && view === "heat" && !a.overviewError) ? (
+              {(a.overviewLoading || a.overviewError) &&
+              !(kind === "login" && view === "heat" && !a.overviewError) ? (
                 <div
                   aria-label={text("audit.activityLoading")}
                   aria-busy="true"
                   className="h-64 animate-pulse rounded bg-gray-100 dark:bg-gray-800"
                 />
               ) : kind === "login" && view === "heat" ? (
-                <div
-                  ref={heatRoot}
-                  role="group"
-                  aria-label={text("audit.heatmap")}
-                  className="grid gap-1 motion-safe:transition-all"
-                  style={{
-                    gridTemplateColumns: `repeat(${a.days === 7 ? 24 : 6},minmax(0,1fr))`,
-                    minHeight: 240,
-                  }}
-                >
-                  {a.heatCells.map((cell, index) => {
-                    const maximum = Math.max(
-                      1,
-                      ...a.heatCells.map((value) => value.count),
-                    );
-                    const abnormal =
-                      !a.result && cell.failed > cell.count - cell.failed;
-                    const color =
-                      a.result === "failure" || abnormal
-                        ? "var(--color-error-500)"
-                        : "var(--color-brand-500)";
-                    const intensity = cell.count
-                      ? abnormal
-                        ? 28 + (cell.failed / cell.count - 0.5) * 120
-                        : 18 + Math.sqrt(cell.count / maximum) * 76
-                      : 0;
-                    const label = text("audit.heatInterval", {
-                      start: adminDate(cell.started_at, timezone),
-                      end: adminDate(cell.ended_at, timezone),
-                      count: cell.count,
-                      failed: cell.failed,
-                    });
-                    return (
-                      <button
-                        type="button"
-                        key={`${cell.started_at}:${cell.hour}:${index}`}
-                        disabled={a.overviewLoading || cell.ended_at <= cell.started_at}
-                        aria-label={a.overviewLoading ? text("audit.activityLoading") : label}
-                        title={a.overviewLoading ? undefined : label}
-                        aria-pressed={
-                          a.cell?.started_at === cell.started_at &&
-                          a.cell?.ended_at === cell.ended_at
-                        }
-                        className={`min-h-6 min-w-0 rounded border text-xs aria-pressed:ring-2 aria-pressed:ring-current ${a.overviewLoading ? "animate-pulse border-transparent bg-gray-100 dark:bg-gray-800 [&>*]:invisible" : "disabled:opacity-30"}`}
-                        style={{
-                          backgroundColor: a.overviewLoading ? undefined : `color-mix(in srgb, ${color} ${intensity}%, transparent)`,
-                        }}
-                        onClick={() => a.selectCell(cell)}
-                        onKeyDown={(event) => {
-                          const offsets = {
-                            ArrowRight: 1,
-                            ArrowLeft: -1,
-                            ArrowDown: a.days === 7 ? 24 : 6,
-                            ArrowUp: a.days === 7 ? -24 : -6,
-                          } as Record<string, number>;
-                          const offset = offsets[event.key];
-                          if (offset !== undefined) {
-                            event.preventDefault();
-                            const buttons =
-                              heatRoot.current?.querySelectorAll<HTMLButtonElement>(
-                                "button",
-                              );
-                            buttons?.[
-                              Math.max(
-                                0,
-                                Math.min(
-                                  a.heatCells.length - 1,
-                                  index + offset,
-                                ),
-                              )
-                            ]?.focus();
-                          }
-                        }}
-                        data-heat-index={index}
-                      >
-                        {a.days !== 7 && (
-                          <>
-                            <span className="block">
-                              {a.days === 1 || a.heatLevel === "hour"
-                                ? String(cell.hour).padStart(2, "0") + ":00"
-                                : adminDate(cell.started_at, timezone).slice(
-                                    5,
-                                    10,
-                                  )}
-                            </span>
-                            <small>{cell.count}</small>
-                          </>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <AuditTrend
-                  summary={summary}
+                <AuditLoginHeatmap
+                  cells={a.heatCells}
+                  days={a.days}
+                  drilledDay={a.heatLevel === "hour" ? a.day : undefined}
+                  loading={a.overviewLoading}
+                  onSelect={a.selectCell}
                   result={a.result}
-                  onScope={a.selectInterval}
+                  root={heatRoot}
+                  selected={a.cell}
                   timezone={timezone}
-                  text={text}
                 />
+              ) : (
+                <div
+                  role={kind === "operation" ? "img" : undefined}
+                  aria-label={
+                    kind === "operation"
+                      ? text("audit.operationActivity")
+                      : undefined
+                  }
+                >
+                  {kind === "operation" && byModule ? (
+                    <div
+                      className="grid gap-2"
+                      data-testid="audit-module-chart"
+                    >
+                      {(summary?.modules ?? []).map((item) => (
+                        <button
+                          type="button"
+                          className="flex items-center gap-3 text-sm"
+                          key={item.name}
+                          onClick={() => {
+                            a.setModule(item.name);
+                            a.setPage(1);
+                          }}
+                        >
+                          <span className="w-24 text-start">
+                            {text("audit.modules." + item.name)}
+                          </span>
+                          <span
+                            className="h-3 rounded bg-brand-500"
+                            style={{
+                              width:
+                                (100 * item.total) /
+                                  Math.max(1, summary?.total ?? 0) +
+                                "%",
+                            }}
+                          />
+                          <strong>{item.total}</strong>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <AuditTrend
+                      kind={kind}
+                      summary={summary}
+                      result={a.result}
+                      onScope={a.selectInterval}
+                      timezone={timezone}
+                      text={text}
+                    />
+                  )}
+                </div>
               )}
             </section>
-            <section className={panelClass} aria-label={text("audit.insight")}>
-              <h2 className="font-semibold">{text("audit.insight")}</h2>
-              <div className={`${mutedClass} my-3 min-h-16`}>
+            <section
+              data-testid="period-insight"
+              className={panelClass}
+              aria-label={text("audit.insight")}
+            >
+              <div className="mb-2 flex items-center gap-2">
+                <h2 className="font-semibold">{text("audit.insight")}</h2>
+                {a.scope && (
+                  <span className="rounded border border-brand-200 bg-brand-50 px-1.5 text-xs text-brand-600 dark:border-brand-500/25 dark:bg-brand-500/15 dark:text-brand-300">
+                    {text("audit.selectedPeriod")}
+                  </span>
+                )}
+              </div>
+              <h3
+                data-testid="insight-period"
+                className="mb-3.5 min-h-19 text-base font-semibold"
+              >
                 {a.scope ? (
                   <>
                     <span className="block">
@@ -561,24 +683,35 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                 ) : (
                   text(`audit.period${a.days}`)
                 )}
-              </div>
-              {a.scope && (
-                <AButton onClick={a.clearScope}>
-                  {text("audit.allPeriods")}
-                </AButton>
+              </h3>
+              {kind === "login" && (
+                <dl className="mb-4 grid grid-cols-2 gap-3 border-b border-gray-200 pb-3 dark:border-gray-800" aria-busy={a.scopeLoading || a.overviewLoading}>
+                  <div>
+                    <dt className="text-xs text-gray-500 dark:text-gray-400">{text("audit.loginCount")}</dt>
+                    <dd className="mt-1 text-2xl font-semibold tabular-nums">{context?.total?.toLocaleString() ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-gray-500 dark:text-gray-400">{text("audit.failed")}</dt>
+                    <dd className={`mt-1 text-2xl font-semibold tabular-nums ${context?.failed ? "text-error-600 dark:text-error-400" : ""}`}>
+                      {context?.failed?.toLocaleString() ?? "—"}
+                    </dd>
+                  </div>
+                </dl>
               )}
               {showScopeWarning && (
                 <p role="alert">{text("audit.loadError")}</p>
               )}
               {ranks.map((rank) => (
                 <section key={rank.key} className="mt-4">
-                  <h3 className="mb-2 text-sm font-semibold">
-                    {text(`audit.${rank.title}`)} ·{" "}
-                    {text("audit.topEntries", { count: 10 })}
+                  <h3 className="mb-2 flex items-center justify-between gap-2 text-sm font-semibold">
+                    {text(`audit.${rank.title}`)}
+                    <small className="shrink-0 text-xs font-normal text-gray-500 dark:text-gray-400">
+                      {text("audit.topEntries", { count: 10 })}
+                    </small>
                   </h3>
                   <div
                     aria-busy={a.scopeLoading}
-                    className="h-36 space-y-1 overflow-y-auto"
+                    className="min-h-25 max-h-31 space-y-1 overflow-y-auto"
                   >
                     {(rank.rows ?? []).slice(0, 10).map((row) => (
                       <button
@@ -611,7 +744,7 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                         {text(
                           rank.key === "accounts"
                             ? "audit.noFailures"
-                            : "audit.empty",
+                            : rank.key === "sources" ? "audit.noSources" : "audit.empty",
                         )}
                       </p>
                     )}
@@ -620,11 +753,21 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
               ))}
             </section>
           </div>
-          <section className={panelClass}>
-            <div className="mb-3 flex flex-wrap gap-2">
+          <section className={panelClass} data-testid="audit-search-region">
+            <div
+              data-testid="audit-active-filters"
+              className="mb-3 flex flex-wrap gap-2"
+            >
+              {a.scope && (
+                <AButton testId="audit-scope-filter" onClick={a.clearScope}>
+                  {adminDate(a.scope.from, timezone)} —{" "}
+                  {adminDate(a.scope.to, timezone)} ×
+                </AButton>
+              )}
               {Object.entries(a.exact).map(([key, value]) => (
                 <AButton
                   key={key}
+                  testId={`audit-exact-${key}`}
                   onClick={() => {
                     a.setExact((old) => {
                       const next = { ...old };
@@ -639,27 +782,36 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
               ))}
             </div>
             <form
-              className="flex flex-wrap items-end gap-3"
+              data-testid="audit-search-form"
+              className="flex flex-wrap items-center gap-x-4 gap-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
                 setSuggestOpen(false);
-                a.search();
+                if (canQuery) a.search();
               }}
             >
-              <div className="relative min-w-64 flex-1">
-                <label htmlFor="audit-search" className={mutedClass}>
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <label htmlFor={`audit-${kind}-search`} className="shrink-0 text-sm">
                   {text("audit.search")}
                 </label>
+                <div className="relative min-w-0 flex-1 sm:w-90">
                 <input
-                  id="audit-search"
-                  className="mt-1 w-full rounded-lg border bg-transparent p-2"
+                  disabled={!canQuery}
+                  id={`audit-${kind}-search`}
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={suggestOpen}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setSuggestOpen(false);
+                  }}
+                  className="h-8 w-full rounded-md border border-gray-300 bg-transparent px-2.5 text-sm dark:border-gray-700"
                   placeholder={text("audit.searchHint")}
                   value={a.draft}
                   onFocus={() => setSuggestOpen(true)}
                   onChange={(event) => a.setDraft(event.target.value)}
                   onBlur={() => {
                     a.searchSoon();
-                    setTimeout(() => setSuggestOpen(false), 180);
+                    setSuggestOpen(false);
                   }}
                 />
                 {suggestOpen && (
@@ -701,6 +853,7 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                           type="button"
                           className="block w-full p-2 text-start text-sm"
                           key={value}
+                          data-testid="search-history-option"
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => {
                             a.setDraft(value);
@@ -713,30 +866,18 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                       ))}
                   </div>
                 )}
+                </div>
               </div>
-              <label className="space-y-1">
-                <span className={mutedClass}>{text("audit.status")}</span>
-                <ASelect
-                  label={text("audit.status")}
-                  value={a.result}
-                  onChange={(value) => {
-                    a.setResult(value);
-                    a.setPage(1);
-                  }}
-                  options={["", "success", "failure"].map((value) => ({
-                    value,
-                    label: text(`audit.${value || "all"}`),
-                  }))}
-                />
-              </label>
               {kind === "operation" && (
-                <label className="space-y-1">
-                  <span className={mutedClass}>{text("audit.module")}</span>
-                  <ASelect
-                    label={text("audit.module")}
+                <div className="flex w-full items-center gap-2 sm:w-auto">
+                  <span aria-hidden="true" className="shrink-0 text-sm after:content-[':']">{text("audit.module")}</span>
+                  <SimpleSelect
+                    ariaLabel={text("audit.module")}
+                    className="min-w-0 flex-1 sm:w-30"
+                    compact
                     value={a.module}
                     onChange={(value) => {
-                      a.setModule(value);
+                      a.setModule(String(value));
                       a.setPage(1);
                     }}
                     options={[
@@ -757,45 +898,82 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                         : text("audit.allModules"),
                     }))}
                   />
-                </label>
+                </div>
               )}
-              <AButton
-                onClick={() => {
-                  setSuggestOpen(false);
-                  a.search();
-                }}
-              >
-                {text("audit.search")}
-              </AButton>
-              <AButton onClick={a.reset}>{text("audit.reset")}</AButton>
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <span aria-hidden="true" className="shrink-0 text-sm after:content-[':']">{text("audit.status")}</span>
+                <SimpleSelect
+                  ariaLabel={text("audit.status")}
+                  className="min-w-0 flex-1 sm:w-30"
+                  compact
+                  value={a.result}
+                  onChange={(value) => {
+                    a.setResult(String(value));
+                    a.setPage(1);
+                  }}
+                  options={["", "success", "failure"].map((value) => ({
+                    value,
+                    label: text(`audit.${value || "all"}`),
+                  }))}
+                />
+              </div>
+              {(canReset || canQuery) && (
+                <div className="ms-auto flex flex-wrap gap-2">
+                  {canReset && (
+                    <AButton compact onClick={a.reset}>{text("audit.reset")}</AButton>
+                  )}
+                  {canQuery && (
+                    <AButton
+                      compact
+                      active
+                      onClick={() => {
+                        setSuggestOpen(false);
+                        a.search();
+                      }}
+                    >
+                      {text("audit.search")}
+                    </AButton>
+                  )}
+                </div>
+              )}
             </form>
           </section>
-          <section className={panelClass}>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-semibold">
+          <div className="grid items-stretch gap-3.5 xl:grid-cols-[minmax(0,1fr)_18.75rem]">
+          <section data-testid="audit-records" className={`${panelClass} min-w-0 p-4.5`}>
+            <div className="mb-4">
+              <h2 className="mb-3 font-semibold">
                 {text(
                   kind === "login"
                     ? "audit.loginRecords"
                     : "audit.operationRecords",
                 )}
               </h2>
-              <div className="flex flex-wrap gap-2">
-                <ASelect
-                  label={text("audit.recordOrder")}
-                  value={a.sort}
-                  onChange={(value) => {
-                    a.setSort(value);
-                    a.setPage(1);
-                  }}
-                  options={["newest", "failure", "duration"].map(
-                    (value, index) => ({
-                      value,
-                      label: text(
-                        `audit.${["timeFirst", "failureFirst", "byDuration"][index]}`,
-                      ),
-                    }),
-                  )}
-                />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  role="radiogroup"
+                  aria-label={text("audit.recordOrder")}
+                  className="inline-flex rounded-md bg-gray-100 p-0.5 dark:bg-white/5"
+                >
+                  {(kind === "login" ? ["newest", "failure"] : ["newest", "failure", "duration"]).map((value, index) => (
+                    <label className="cursor-pointer" key={value}>
+                      <input
+                        checked={a.sort === value}
+                        className="peer sr-only"
+                        disabled={a.loading}
+                        name={`audit-${kind}-order`}
+                        onChange={() => {
+                          a.setSort(value);
+                          a.setPage(1);
+                        }}
+                        type="radio"
+                        value={value}
+                      />
+                      <span className="flex h-7 items-center rounded px-3 text-sm peer-checked:bg-white peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500 peer-disabled:opacity-60 dark:peer-checked:bg-gray-800">
+                        {text(`audit.${["timeFirst", "failureFirst", "byDuration"][index]}`)}
+                      </span>
+                    </label>
+                  ))}
+                </div>
                 <AuditTableTools
                   columns={allColumns.map((key) => ({
                     key,
@@ -809,42 +987,27 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                   onStyle={setTableStyle}
                   fullscreen={fullscreen}
                   onFullscreen={() => setFullscreen((value) => !value)}
+                  canRefresh={canRefresh}
                   refresh={a.refresh}
                   loading={a.loading}
                 />
-                {access.export && (
-                  <AButton
-                    disabled={
-                      exporting || a.loading || a.error || a.total === 0
-                    }
-                    onClick={() => void download()}
-                  >
-                    {text("audit.export")}
-                  </AButton>
-                )}
               </div>
             </div>
-            {exportError && <p role="alert">{text("audit.exportError")}</p>}
             {a.error && (
-              <p role="alert">
+              <div role="status">
                 {text("audit.loadError")}
                 <AButton onClick={a.refresh}>{text("audit.retry")}</AButton>
-              </p>
+              </div>
             )}
-            <div
-              className={
-                kind === "operation"
-                  ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]"
-                  : ""
-              }
-            >
               <div className="min-w-0">
                 <div
-                  className="overflow-auto rounded border"
-                  style={{ height: kind === "operation" ? 660 : 420 }}
+                  className={`overflow-auto rounded border ${fullscreen ? "h-[max(20rem,calc(100dvh-19rem))]" : "h-176"}`}
                   aria-busy={a.loading}
                 >
-                  <table className="w-full text-sm">
+                  <table
+                    data-testid="audit-record-table"
+                    className="w-full text-sm"
+                  >
                     <thead
                       className={
                         tableStyle.sticky
@@ -853,7 +1016,7 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                       }
                     >
                       <tr>
-                        {visibleColumns.map((key) => (
+                        {recordColumns.map((key) => (
                           <th
                             className={`${padding} text-start font-medium ${tableStyle.bordered ? "border" : ""}`}
                             key={key}
@@ -867,7 +1030,7 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                       {a.loading
                         ? Array.from({ length: a.size }, (_, i) => (
                             <tr key={i}>
-                              <td colSpan={8} className="p-3">
+                              <td colSpan={recordColumns.length} className="p-3">
                                 <div className="h-5 animate-pulse rounded bg-gray-100 dark:bg-gray-800" />
                               </td>
                             </tr>
@@ -875,44 +1038,76 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                         : a.rows.map((row, rowIndex) => (
                             <tr
                               key={row.id}
-                              tabIndex={0}
+                              tabIndex={canDetail ? 0 : -1}
                               aria-selected={a.selectedID === row.id}
                               className={`cursor-pointer border-t hover:bg-gray-50 aria-selected:bg-gray-100 dark:bg-gray-800 dark:hover:bg-gray-800 ${tableStyle.striped && rowIndex % 2 ? "bg-gray-100 dark:bg-gray-800/30" : ""}`}
                               aria-label={text("audit.openEvent", {
                                 id: row.id,
                               })}
                               onClick={() => {
-                                a.setSelectedID(row.id);
-                                if (kind === "login") setExpanded(true);
+                                if (canDetail) a.setSelectedID(row.id);
                               }}
                               onKeyDown={(event) => {
-                                if (event.key === "Enter") {
+                                if (canDetail && (event.key === "Enter" || event.key === " ")) {
+                                  event.preventDefault();
                                   a.setSelectedID(row.id);
-                                  if (kind === "login") setExpanded(true);
                                 }
                               }}
                             >
-                              {visibleColumns.map((key) => (
+                              {recordColumns.map((key) => (
                                 <td
                                   key={key}
                                   className={`max-w-64 break-words ${padding} ${tableStyle.bordered ? "border" : ""}`}
                                 >
                                   {key === "occurred_at" ? (
-                                    adminDate(row.occurred_at, timezone)
+                                    <>
+                                    <time
+                                      dateTime={new Date(
+                                        row.occurred_at,
+                                      ).toISOString()}
+                                    >
+                                      {adminDate(row.occurred_at, timezone)}
+                                    </time>
+                                    {kind === "login" && row.operation === "logout" && (
+                                      <span className="block text-xs text-gray-500 dark:text-gray-400">
+                                        {text("audit.operationTypes.logout")}
+                                      </span>
+                                    )}
+                                    </>
+                                  ) : key === "business" ? (
+                                    <>
+                                      <span className="font-medium">
+                                        {row.module === "auth"
+                                          ? text(row.operation ? `audit.operationTypes.${row.operation}` : "audit.modules.auth")
+                                          : text(`audit.actions.${row.method === "POST" ? "create" : row.method === "DELETE" ? "remove" : "update"}`, {
+                                              module: text(`audit.modules.${row.module}`),
+                                            })}
+                                      </span>
+                                      <span className="block text-xs text-gray-500 wrap-anywhere dark:text-gray-400">
+                                        {row.method} {row.path}
+                                      </span>
+                                    </>
+                                  ) : key === "client" ? (
+                                    <span title={row.user_agent}>{auditClientLabel(row.user_agent) || text("audit.otherClient")}</span>
+                                  ) : key === "username" ? (
+                                    <div className="flex items-center gap-2">
+                                      <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-brand-50 text-xs text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">
+                                        {(row.username || "?").slice(0, 1).toUpperCase()}
+                                      </span>
+                                      <span>{row.username || text("audit.anonymous")}</span>
+                                    </div>
                                   ) : key === "status" ? (
                                     <span
-                                      className={
-                                        row.status < 400
-                                          ? "text-blue-600"
-                                          : "text-red-600"
-                                      }
+                                      className={`inline-block rounded border px-1.5 text-xs ${auditOutcome(row) === "mfa_challenge"
+                                        ? "border-warning-200 bg-warning-50 text-warning-700 dark:border-warning-500/25 dark:bg-warning-500/15 dark:text-warning-300"
+                                        : auditOutcome(row) === "success"
+                                          ? "border-success-200 bg-success-50 text-success-700 dark:border-success-500/25 dark:bg-success-500/15 dark:text-success-300"
+                                          : "border-error-200 bg-error-50 text-error-700 dark:border-error-500/25 dark:bg-error-500/15 dark:text-error-300"}`}
                                     >
-                                      {text(
-                                        row.status < 400
-                                          ? "audit.success"
-                                          : "audit.failure",
-                                      )}
+                                      {outcomeLabel(row)}
                                     </span>
+                                  ) : key === "duration_ms" ? (
+                                    `${row.duration_ms} ms`
                                   ) : (
                                     String(row[key] ?? "—")
                                   )}
@@ -926,7 +1121,10 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                     <p className="p-8 text-center">{text("audit.empty")}</p>
                   )}
                 </div>
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <div
+                  data-testid="audit-pagination"
+                  className="mt-3 flex flex-wrap items-center justify-between gap-3"
+                >
                   <span className={mutedClass}>
                     {text("audit.recordCount", { count: a.total })}
                   </span>
@@ -937,7 +1135,7 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                       a.setSize(Number(value));
                       a.setPage(1);
                     }}
-                    options={[10, 20, 50, 100].map((size) => ({
+                    options={[10, 20, 50, 100, 200].map((size) => ({
                       value: String(size),
                       label: String(size),
                     }))}
@@ -959,19 +1157,17 @@ function AuditWorkspace({ kind }: { kind: "login" | "operation" }) {
                   </AButton>
                 </div>
               </div>
-              {kind === "operation" && (
-                <aside className="max-h-[720px] overflow-auto rounded-lg border p-4">
-                  {detail(a.selected)}
-                </aside>
-              )}
-            </div>
           </section>
+          <aside className={`${panelClass} min-w-0 overflow-auto overscroll-contain xl:[contain:size]`}>
+            {detail(a.selected)}
+          </aside>
+          </div>
           <AdminDrawer
             open={expanded}
             title={text("audit.eventDetail")}
             onClose={() => setExpanded(false)}
           >
-            {detail(a.selected)}
+            {detail(a.selected, true)}
           </AdminDrawer>
         </div>
       )}

@@ -26,6 +26,7 @@ export function StyledSelect({
   options,
   onChange,
   ariaLabel,
+  disabled,
   className = 'w-full'
 }: {
   id?: string;
@@ -33,6 +34,7 @@ export function StyledSelect({
   options: Array<{ value: string; label: string }>;
   onChange: (value: string) => void;
   ariaLabel?: string;
+  disabled?: boolean;
   className?: string;
 }) {
   const normalizedValue = value === '' ? '__all__' : value;
@@ -41,6 +43,7 @@ export function StyledSelect({
   return (
     <Select
       value={normalizedValue}
+      disabled={disabled}
       onValueChange={(next) => onChange(next === '__all__' || next == null ? '' : next)}
     >
       <SelectTrigger id={id} aria-label={ariaLabel} className={cn('h-9', className)}>

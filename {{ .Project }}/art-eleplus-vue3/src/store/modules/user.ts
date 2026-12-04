@@ -37,12 +37,14 @@ import { LanguageEnum } from '@/enums/appEnum'
 import { router } from '@/router'
 import { useSettingStore } from './setting'
 import { useWorktabStore } from './worktab'
-import { AppRouteRecord } from '@/types/router'
+import type { WorkTab } from '@/types'
+import type { AppRouteRecord } from '@/types/router'
 import { setPageTitle } from '@/utils/router'
 import { resetRouterState } from '@/router/guards/beforeEach'
 import { useMenuStore } from './menu'
 import { StorageConfig } from '@/utils/storage/storage-config'
-import { logout as logoutApi, type SessionResult } from '@/api/auth-service'
+import { isAxiosError } from 'axios'
+import { logout as logoutApi, refreshSession, type SessionResult } from '@/api/auth-service'
 
 /**
  * 用户状态管理
@@ -52,7 +54,7 @@ export const useUserStore = defineStore(
   'userStore',
   () => {
     // 语言设置
-    const language = ref(LanguageEnum.ZH)
+    const language = ref<string>(LanguageEnum.ZH)
     // 登录状态
     const isLogin = ref(false)
     // 锁屏状态
@@ -96,7 +98,7 @@ export const useUserStore = defineStore(
      * 设置语言
      * @param lang 语言枚举值
      */
-    const setLanguage = (lang: LanguageEnum) => {
+    const setLanguage = (lang: string) => {
       language.value = lang
       nextTick(() => setPageTitle(router.currentRoute.value))
     }
@@ -137,11 +139,50 @@ export const useUserStore = defineStore(
       }
     }
 
-    const acceptSession = (session: SessionResult) => {
+    let sessionVersion = 0
+    let sessionEnding = false
+    function captureSession() {
+      const version = sessionVersion
+      return () => version === sessionVersion && isLogin.value && !sessionEnding
+    }
+    const acceptSession = (session: SessionResult, newLogin = false) => {
+      if (newLogin || !isLogin.value) sessionVersion++
+      sessionEnding = false
+      restoreUnavailable.value = false
       accessToken.value = session.access_token
       refreshToken.value = session.refresh_token
-      passwordResetRequired.value = session.password_reset_required
+      passwordResetRequired.value = false
       isLogin.value = true
+    }
+
+    const restoreUnavailable = ref(false)
+    let restoring: { owner: string; promise: Promise<void> } | undefined
+    function restoreStoredSession() {
+      const owner = refreshToken.value
+      const version = sessionVersion
+      if (!owner || accessToken.value) return Promise.resolve()
+      if (restoring?.owner === owner) return restoring.promise
+      const promise = refreshSession(owner)
+        .then((session) => {
+          if (refreshToken.value === owner && version === sessionVersion && !sessionEnding)
+            acceptSession(session)
+        })
+        .catch((cause) => {
+          if (refreshToken.value !== owner || version !== sessionVersion || sessionEnding) return
+          if (isAxiosError(cause) && cause.response?.status === 401) {
+            info.value = {}
+            isLogin.value = false
+            refreshToken.value = ''
+            isLock.value = false
+            lockPassword.value = ''
+            resetRouterState(0)
+          } else restoreUnavailable.value = true
+        })
+        .finally(() => {
+          if (restoring?.owner === owner) restoring = undefined
+        })
+      restoring = { owner, promise }
+      return promise
     }
 
     /**
@@ -150,6 +191,9 @@ export const useUserStore = defineStore(
      * 如果是同一账号重新登录，保留工作台标签页
      */
     const logOut = async () => {
+      if (sessionEnding) return
+      sessionEnding = true
+      const endVersion = ++sessionVersion
       const tokenToRevoke = refreshToken.value
       if (tokenToRevoke) {
         try {
@@ -158,14 +202,33 @@ export const useUserStore = defineStore(
           // Local session cleanup must still happen when the server is unavailable.
         }
       }
+      if (sessionVersion !== endVersion) return
+      const { desktopOptions, resetPreferenceOwner } = await import('../art-preferences')
+      if (sessionVersion !== endVersion) return
       // 保存当前用户 ID，用于下次登录时判断是否为同一用户
       const currentUserId = info.value.userId
       if (currentUserId) {
+        const path = router.currentRoute.value.fullPath
+        if (!path.startsWith('/auth/'))
+          sessionStorage.setItem('art-return-owner', JSON.stringify({ owner: currentUserId, path }))
         localStorage.setItem(StorageConfig.LAST_USER_ID_KEY, String(currentUserId))
+        sessionStorage.setItem(
+          'art-search-history:' + currentUserId,
+          JSON.stringify(searchHistory.value)
+        )
+        const tabs = useWorktabStore().opened.filter(
+          (tab) => desktopOptions.persistTabs || tab.fixedTab
+        )
+        sessionStorage.setItem('art-worktabs:' + currentUserId, JSON.stringify(tabs))
       }
 
+      if (sessionVersion !== endVersion) return
+      const { sensitivePrompt } = await import('@/api/sensitive-operation')
+      sensitivePrompt.value?.cancel()
+      resetPreferenceOwner()
       // 清空用户信息
       info.value = {}
+      searchHistory.value = []
       // 重置登录状态
       isLogin.value = false
       // 重置锁屏状态
@@ -183,10 +246,11 @@ export const useUserStore = defineStore(
       // 清空主页路径
       useMenuStore().setHomePath('')
       // 重置路由状态
-      resetRouterState(500)
+      resetRouterState(0)
+      sessionEnding = false
       // 跳转到登录页，携带当前路由作为 redirect 参数
       const currentRoute = router.currentRoute.value
-      const redirect = currentRoute.path !== '/login' ? currentRoute.fullPath : undefined
+      const redirect = currentRoute.path.startsWith('/auth/') ? undefined : currentRoute.fullPath
       router.push({
         name: 'Login',
         query: redirect ? { redirect } : undefined
@@ -205,6 +269,16 @@ export const useUserStore = defineStore(
       // 无法获取当前用户 ID，跳过检查
       if (!currentUserId) return
 
+      const saved = sessionStorage.getItem('art-search-history:' + currentUserId)
+      if (saved) {
+        try {
+          const items = JSON.parse(saved)
+          searchHistory.value = Array.isArray(items) ? items : []
+        } catch {
+          searchHistory.value = []
+        }
+      } else if (lastUserId && lastUserId !== String(currentUserId)) searchHistory.value = []
+
       // 首次登录或缓存已清除，保留现有标签页
       if (!lastUserId) {
         return
@@ -213,7 +287,17 @@ export const useUserStore = defineStore(
       // 不同用户登录，清空工作台标签页
       if (String(currentUserId) !== lastUserId) {
         const worktabStore = useWorktabStore()
-        worktabStore.opened = []
+        let tabs: WorkTab[] = []
+        try {
+          const stored = JSON.parse(sessionStorage.getItem('art-worktabs:' + currentUserId) || '[]')
+          if (Array.isArray(stored)) {
+            tabs = stored.filter((tab) => tab && typeof tab.path === 'string')
+          }
+        } catch {
+          // Invalid storage must not retain another account's tabs.
+        }
+        worktabStore.opened = tabs
+        worktabStore.current = {}
         worktabStore.keepAliveExclude = []
       }
 
@@ -242,6 +326,9 @@ export const useUserStore = defineStore(
       setLockPassword,
       setToken,
       acceptSession,
+      captureSession,
+      restoreUnavailable,
+      restoreStoredSession,
       logOut,
       checkAndClearWorktabs
     }
@@ -249,6 +336,7 @@ export const useUserStore = defineStore(
   {
     persist: {
       key: 'user',
+      omit: ['accessToken', 'restoreUnavailable'],
       storage: localStorage
     }
   }

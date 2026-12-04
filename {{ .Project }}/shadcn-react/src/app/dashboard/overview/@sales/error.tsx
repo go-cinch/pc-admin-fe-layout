@@ -25,7 +25,7 @@ export default function SalesError({ error, reset }: { error: Error; reset: () =
 
   return (
     <StatsErrorAlert
-      message={`Failed to load sales data: ${error.message}`}
+      message={`Failed to load business mix: ${error.message}`}
       action={
         <>
           <Button variant='outline' size='sm' onClick={retry} disabled={isPending}>

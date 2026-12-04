@@ -48,10 +48,7 @@ const messages = {
  * 语言选项列表
  * 用于语言切换下拉框
  */
-export const languageOptions = [
-  { value: LanguageEnum.ZH, label: '简体中文' },
-  { value: LanguageEnum.EN, label: 'English' }
-]
+export { languageOptions } from './choices'
 
 /**
  * 从存储中获取语言设置

@@ -1,106 +1,15 @@
-<!-- 授权页右上角组件 -->
-<template>
-  <div
-    class="absolute w-full flex-cb top-4.5 z-10 flex-c !justify-end max-[1180px]:!justify-between"
-  >
-    <div class="flex-cc !hidden max-[1180px]:!flex ml-2 max-sm:ml-6">
-      <ArtLogo class="icon" size="46" />
-      <h1 class="auth-mobile-title font-medium ml-2">
-        <span class="title-xs">Go Cinch</span>
-        <span class="title-sm">Go Cinch Admin</span>
-      </h1>
-    </div>
-
-    <div class="flex-cc gap-1.5 mr-2 max-sm:mr-5">
-      <ElPopover trigger="click" placement="bottom-end" :width="280"
-        ><template #reference
-          ><button
-            type="button"
-            class="btn palette-btn relative h-8 w-8 c-p flex-cc tad-300"
-            :aria-label="$t('auth.colorScheme')"
-            :title="$t('auth.colorScheme')"
-            ><ArtSvgIcon icon="ri:palette-line" class="text-xl text-g-800" /></button></template
-        ><div class="auth-color-grid"
-          ><button
-            v-for="(value, index) in mainColors"
-            :key="value"
-            type="button"
-            class="auth-color-choice"
-            :style="{ background: value }"
-            :aria-label="$t('auth.colorChoice', { index: index + 1 })"
-            :aria-pressed="value === systemThemeColor"
-            @click="changeThemeColor(value)"
-            ><ArtSvgIcon
-              v-if="value === systemThemeColor"
-              icon="ri:check-fill"
-              class="text-white" /></button></div
-      ></ElPopover>
-      <button
-        type="button"
-        class="btn h-8 w-8 c-p flex-cc tad-300 max-[1180px]:hidden"
-        :aria-label="$t('auth.panelPosition')"
-        :title="$t('auth.panelPosition')"
-        @click="togglePanelPosition"
-      >
-        <ArtSvgIcon
-          :icon="panelPosition === 'right' ? 'ri:layout-right-2-line' : 'ri:layout-left-2-line'"
-          class="text-xl text-g-800 transition-colors duration-300"
-        />
-      </button>
-      <ElDropdown
-        v-if="shouldShowLanguage"
-        trigger="click"
-        @command="changeLanguage"
-        popper-class="langDropDownStyle"
-      >
-        <button
-          type="button"
-          class="btn language-btn h-8 w-8 c-p flex-cc tad-300"
-          :aria-label="$t('auth.language')"
-        >
-          <ArtSvgIcon
-            icon="ri:translate-2"
-            class="text-[19px] text-g-800 transition-colors duration-300"
-          />
-        </button>
-        <template #dropdown>
-          <ElDropdownMenu>
-            <div v-for="lang in languageOptions" :key="lang.value" class="lang-btn-item">
-              <ElDropdownItem
-                :command="lang.value"
-                :class="{ 'is-selected': locale === lang.value }"
-              >
-                <span class="menu-txt">{{ lang.label }}</span>
-                <ArtSvgIcon icon="ri:check-fill" class="text-base" v-if="locale === lang.value" />
-              </ElDropdownItem>
-            </div>
-          </ElDropdownMenu>
-        </template>
-      </ElDropdown>
-      <button
-        type="button"
-        :aria-label="$t(isDark ? 'auth.lightMode' : 'auth.darkMode')"
-        v-if="shouldShowThemeToggle"
-        class="btn theme-btn h-8 w-8 c-p flex-cc tad-300"
-        @click="themeAnimation"
-      >
-        <ArtSvgIcon
-          :icon="isDark ? 'ri:sun-fill' : 'ri:moon-line'"
-          class="text-xl text-g-800 transition-colors duration-300"
-        />
-      </button>
-    </div>
-  </div>
-</template>
-
 <script setup lang="ts">
+  import { onClickOutside } from '@vueuse/core'
   import { useI18n } from 'vue-i18n'
+  import TimezonePicker from '@/components/business/auth/TimezonePicker.vue'
+  import CopyrightText from '@/components/common/CopyrightText.vue'
+  import { localeTag } from '@/locales/choices'
+  import { desktopOptions, saveAccountSetting } from '@/store/art-preferences'
   import { useSettingStore } from '@/store/modules/setting'
   import { useUserStore } from '@/store/modules/user'
   import { useHeaderBar } from '@/hooks/core/useHeaderBar'
   import { themeAnimation } from '@/utils/ui/animation'
   import { languageOptions } from '@/locales'
-  import { LanguageEnum } from '@/enums/appEnum'
   import AppConfig from '@/config'
 
   defineOptions({ name: 'AuthTopBar' })
@@ -110,11 +19,18 @@
   const { isDark, systemThemeColor } = storeToRefs(settingStore)
   const { shouldShowThemeToggle, shouldShowLanguage } = useHeaderBar()
   const { locale } = useI18n()
-
+  const colorPicker = ref<HTMLElement>()
+  const colorsOpen = ref(false)
   const mainColors = AppConfig.systemMainColor
-  const color = systemThemeColor // css v-bind 使用
-  const panelPosition = ref<'left' | 'right'>(
-    localStorage.getItem('art-auth-panel-position') === 'left' ? 'left' : 'right'
+  const layoutIcons = {
+    left: 'lucide:panel-left',
+    center: 'lucide:inspection-panel',
+    right: 'lucide:panel-right'
+  } as const
+  type PanelPosition = keyof typeof layoutIcons
+  const savedPosition = localStorage.getItem('art-auth-panel-position')
+  const panelPosition = ref<PanelPosition>(
+    savedPosition === 'left' || savedPosition === 'center' ? savedPosition : 'right'
   )
 
   const applyPanelPosition = () => {
@@ -122,17 +38,19 @@
   }
 
   onMounted(applyPanelPosition)
+  onClickOutside(colorPicker, () => (colorsOpen.value = false))
 
-  const togglePanelPosition = () => {
-    panelPosition.value = panelPosition.value === 'right' ? 'left' : 'right'
+  const selectPanelPosition = (position: PanelPosition) => {
+    panelPosition.value = position
     localStorage.setItem('art-auth-panel-position', panelPosition.value)
     applyPanelPosition()
   }
 
-  const changeLanguage = (lang: LanguageEnum) => {
+  const changeLanguage = (lang: string) => {
     if (locale.value === lang) return
     locale.value = lang
     userStore.setLanguage(lang)
+    saveAccountSetting('language', localeTag(lang))
   }
 
   const changeThemeColor = (color: string) => {
@@ -142,33 +60,145 @@
   }
 </script>
 
+<template>
+  <div class="auth-top-bar fixed inset-x-0 top-4 z-10 flex-c justify-between pointer-events-none">
+    <div class="auth-brand flex-cc ml-4">
+      <ArtLogo class="icon" size="42" />
+      <span class="auth-brand-title font-medium ml-2">
+        <span class="title-xs">Go Cinch</span>
+        <span class="title-sm">Go Cinch Admin</span>
+        <span class="title-lg">{{ AppConfig.systemInfo.name }}</span>
+      </span>
+    </div>
+
+    <div class="auth-preferences flex-cc mr-2 pointer-events-auto">
+      <div
+        ref="colorPicker"
+        class="auth-color-picker max-md:hidden"
+        @mouseenter="colorsOpen = true"
+        @mouseleave="colorsOpen = false"
+        @keydown.esc.stop="colorsOpen = false"
+      >
+        <div class="auth-color-strip" :class="{ 'is-open': colorsOpen }" :inert="!colorsOpen">
+          <button
+            v-for="(value, index) in mainColors"
+            :key="value"
+            type="button"
+            class="auth-toolbar-button"
+            :aria-label="$t('auth.colorChoice', { index: index + 1 })"
+            :aria-pressed="value === systemThemeColor"
+            @click="changeThemeColor(value)"
+          >
+            <span class="auth-color-choice" :style="{ background: value }">
+              <ArtSvgIcon v-if="value === systemThemeColor" icon="lucide:check" />
+            </span>
+          </button>
+        </div>
+        <button
+          type="button"
+          class="auth-toolbar-button auth-palette"
+          :aria-label="$t('auth.colorScheme')"
+          :aria-expanded="colorsOpen"
+          :title="$t('auth.colorScheme')"
+          @click="colorsOpen = true"
+        >
+          <ArtSvgIcon icon="lucide:palette" />
+        </button>
+      </div>
+      <ElDropdown
+        trigger="click"
+        placement="bottom-end"
+        class="auth-layout-select max-md:hidden"
+        @command="selectPanelPosition"
+      >
+        <button
+          type="button"
+          class="auth-toolbar-button"
+          :aria-label="$t('auth.panelPosition')"
+          :title="$t('auth.panelPosition')"
+        >
+          <ArtSvgIcon :icon="layoutIcons[panelPosition]" />
+        </button>
+        <template #dropdown>
+          <ElDropdownMenu>
+            <ElDropdownItem
+              v-for="(icon, position) in layoutIcons"
+              :key="position"
+              :command="position"
+              :aria-current="panelPosition === position ? 'true' : undefined"
+            >
+              <ArtSvgIcon :icon="icon" class="mr-2 text-base" />
+              {{ $t('auth.panelOptions.' + position) }}
+              <ArtSvgIcon v-if="panelPosition === position" icon="lucide:check" class="ml-2" />
+            </ElDropdownItem>
+          </ElDropdownMenu>
+        </template>
+      </ElDropdown>
+      <ElDropdown
+        v-if="shouldShowLanguage"
+        trigger="click"
+        @command="changeLanguage"
+        popper-class="langDropDownStyle"
+      >
+        <button type="button" class="auth-toolbar-button" :aria-label="$t('auth.language')">
+          <ArtSvgIcon icon="lucide:languages" />
+        </button>
+        <template #dropdown>
+          <ElDropdownMenu>
+            <div v-for="lang in languageOptions" :key="lang.value" class="lang-btn-item">
+              <ElDropdownItem
+                :command="lang.value"
+                :class="{ 'is-selected': locale === lang.value }"
+              >
+                <span class="menu-txt">{{ lang.label }}</span>
+                <ArtSvgIcon icon="lucide:check" class="text-base" v-if="locale === lang.value" />
+              </ElDropdownItem>
+            </div>
+          </ElDropdownMenu>
+        </template>
+      </ElDropdown>
+      <TimezonePicker />
+      <button
+        type="button"
+        :aria-label="$t(isDark ? 'auth.lightMode' : 'auth.darkMode')"
+        v-if="shouldShowThemeToggle"
+        class="auth-toolbar-button"
+        data-testid="auth-theme-toggle"
+        @click="themeAnimation"
+      >
+        <ArtSvgIcon :icon="isDark ? 'ri:sun-fill' : 'lucide:moon'" />
+      </button>
+    </div>
+  </div>
+  <CopyrightText v-if="desktopOptions.showFooter" class="auth-copyright" />
+</template>
+
 <style scoped>
-  .auth-color-grid {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 10px;
-  }
-  .auth-color-choice {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    border: 2px solid transparent;
-    border-radius: 50%;
-    cursor: pointer;
-  }
-  .auth-color-choice[aria-pressed='true'],
-  .auth-color-choice:focus-visible {
-    outline: 2px solid var(--el-color-primary);
-    outline-offset: 3px;
+  .auth-preferences {
+    padding: 4px 12px;
+    border-radius: var(--custom-radius);
+    background: var(--default-box-color);
   }
 
-  .auth-mobile-title {
-    max-width: min(58vw, 360px);
-    overflow-wrap: anywhere;
-    font-size: clamp(12px, 2.1vw, 20px);
-    line-height: 1.15;
+  .auth-toolbar-button {
+    display: grid;
+    flex: none;
+    width: 32px;
+    height: 34px;
+    place-items: center;
+    border-radius: 6px;
+    color: var(--el-text-color-regular);
+    cursor: pointer;
+    font-size: 16px;
+  }
+
+  .auth-toolbar-button:hover {
+    background: var(--el-fill-color-light);
+  }
+
+  .auth-brand-title {
+    white-space: nowrap;
+    line-height: 1.2;
   }
 
   .title-xs {
@@ -177,57 +207,84 @@
   }
 
   .title-sm {
+    display: none;
+    font-size: 18px;
+  }
+
+  .title-lg {
     font-size: 20px;
   }
 
-  @media (max-width: 480px) {
+  @media (width < 1024px) {
+    .title-lg {
+      display: none;
+    }
+
+    .title-sm {
+      display: inline;
+    }
+  }
+
+  @media (width < 360px) {
     .title-xs {
       display: inline;
     }
+
     .title-sm {
       display: none;
     }
   }
 
-  .color-dots {
-    pointer-events: none;
-    backdrop-filter: blur(10px);
-    box-shadow: 0 2px 12px var(--art-gray-300);
-    transition:
-      opacity 0.3s ease,
-      transform 0.3s ease;
-    transform: translateX(10px);
+  .auth-color-picker,
+  .auth-color-strip {
+    display: flex;
+    align-items: center;
   }
 
-  .color-dot {
-    box-shadow: 0 2px 4px rgb(0 0 0 / 15%);
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    transition-delay: calc(var(--index) * 0.05s);
-    transform: translateX(20px) scale(0.8);
+  .auth-color-strip {
+    max-width: 0;
+    overflow: hidden;
+    transition: max-width 250ms ease;
   }
 
-  .color-dot:hover {
-    box-shadow: 0 4px 8px rgb(0 0 0 / 20%);
-    transform: translateX(0) scale(1.1);
+  .auth-color-strip.is-open {
+    max-width: 224px;
   }
 
-  .color-picker-expandable:hover .color-dots {
-    pointer-events: auto;
-    opacity: 1;
-    transform: translateX(0);
+  .auth-color-choice {
+    display: grid;
+    width: 20px;
+    height: 20px;
+    place-items: center;
+    border-radius: 50%;
+    color: white;
+    font-size: 13px;
   }
 
-  .color-picker-expandable:hover .color-dot {
-    opacity: 1;
-    transform: translateX(0) scale(1);
+  .auth-palette {
+    color: var(--el-color-primary);
   }
 
-  .dark .color-dots {
-    background-color: var(--art-gray-200);
-    box-shadow: none;
+  .auth-copyright {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 12px;
+    padding-inline: 24px;
+    color: var(--el-text-color-secondary);
+    text-align: center;
+    font-size: 12px;
   }
 
-  .color-picker-expandable:hover .palette-btn :deep(.art-svg-icon) {
-    color: v-bind(color);
+  @media (width < 768px) {
+    .auth-color-picker,
+    .auth-layout-select {
+      display: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .auth-color-strip {
+      transition: none;
+    }
   }
 </style>

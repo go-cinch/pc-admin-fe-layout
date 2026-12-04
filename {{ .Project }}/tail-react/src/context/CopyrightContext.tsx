@@ -47,15 +47,20 @@ export function useCopyright() {
   return value;
 }
 
-export function Copyright({ className = "" }: { className?: string }) {
-  const { preferences } = useCopyright();
+export function Copyright({ className = "", settings }: { className?: string; settings?: CopyrightPreferences }) {
+  const local=useCopyright();
+  const preferences=settings??local.preferences;
   if (!preferences.enabled) return null;
+  const webLink=(value:string)=>{
+    try {const url=new URL(value);return ["https:","http:"].includes(url.protocol)?url.href:undefined;}catch{return undefined;}
+  };
+  const companyLink=webLink(preferences.companyLink),icpLink=webLink(preferences.icpLink);
   return (
     <div className={className}>
       Copyright © {preferences.date}{" "}
-      <a href={preferences.companyLink} rel="noreferrer" target="_blank">{preferences.company}</a>
+      {companyLink?<a href={companyLink} rel="noreferrer" target="_blank">{preferences.company}</a>:preferences.company}
       {preferences.icp && (
-        <> · <a href={preferences.icpLink || undefined} rel="noreferrer" target={preferences.icpLink ? "_blank" : undefined}>{preferences.icp}</a></>
+        <> · {icpLink?<a href={icpLink} rel="noreferrer" target="_blank">{preferences.icp}</a>:preferences.icp}</>
       )}
     </div>
   );
