@@ -172,6 +172,7 @@ jobs:
               pnpm check:type
               pnpm exec vitest run --dom \
                 apps/web-antd/src/api/core/auth.test.ts \
+                apps/web-antd/src/api/core/jwe.test.ts \
                 apps/web-antd/src/api/core/user.test.ts \
                 apps/web-antd/src/api/system/index.test.ts
               ;;

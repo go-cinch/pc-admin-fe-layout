@@ -119,7 +119,7 @@ src/
     - Off-canvas drawers and sliding elements must mirror their translation (e.g., `-translate-x-full rtl:translate-x-full`).
     - Use `ltr:*` / `rtl:*` modifiers only when a logical property does not exist or for third-party integration overrides.
 - Reusable `@utility` classes already defined in `index.css` (`menu-item`, `menu-item-active`, `menu-item-inactive`, `menu-item-icon`, `menu-dropdown-item`, `menu-dropdown-badge`, `custom-scrollbar`, `no-scrollbar`, …) — reuse them before creating new ones.
-- All third-party CSS overrides (ApexCharts, FullCalendar, Swiper, flatpickr, simplebar-react) live at the bottom of `index.css`. Add overrides there, matching the existing `@apply` style.
+- All third-party CSS overrides (ApexCharts, simplebar-react) live at the bottom of `index.css`. Add overrides there, matching the existing `@apply` style.
 - Never hardcode hex colors in `className`. Chart option objects (`ApexOptions.colors`) are the established exception — copy hex values from the `@theme` palette (e.g., `#465fff` = `brand-500`, `#12b76a` = `success-500`).
 
 ## Component Rules
@@ -127,7 +127,6 @@ src/
 - **One feature, one folder**: page UI goes in `src/components/<feature>/`, split into focused, single-responsibility sub-components (e.g., `EcommerceMetrics.tsx`, `RecentOrders.tsx`). Avoid one monolithic file per page.
 - **Composition over prop drilling**: pass `children`, separate container/state logic from presentational components, extract large JSX sections into their own files, and define explicit typed prop interfaces per sub-component.
 - **Charts** (`react-apexcharts`): import lazily with `React.lazy` + `Suspense`, or guard with `if (typeof window === "undefined") return null`. Follow the pattern used in existing chart components before choosing an approach.
-- **FullCalendar** and **Swiper**: these are also browser-only — follow the existing pattern in `src/pages/Calendar.tsx` and carousel components respectively before importing directly.
 - **Icons**: always import from `@/icons` using the named export (e.g., `import { CalendarIcon } from "@/icons"`). SVGs are compiled to React components via `vite-plugin-svgr`. Never inline raw SVG markup in components.
 - **Page SEO**: always add `<PageMeta title="Page Title | TailAdmin" description="…" />` as the first element in every page component.
 - **Modals**: use `useModal` hook from `src/hooks/useModal.ts` and the `<Modal>` primitive from `src/components/ui/modal/`.
@@ -140,7 +139,7 @@ src/
 - Don't hardcode hex colors or pixel values in `className` — always use `@theme` tokens.
 - Don't hardcode user-facing text — add keys to both `src/locales/<locale>/common.json` files and use `t()`.
 - Don't use physical directional utilities (`ml-*`, `mr-*`, `pl-*`, `pr-*`, `left-*`, `right-*`, `border-l-*`, `border-r-*`, `rounded-l-*`, `rounded-r-*`, `text-left`, `text-right`) — always prefer CSS logical equivalents (`ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`, `border-s-*`, `border-e-*`, `rounded-s-*`, `rounded-e-*`, `text-start`, `text-end`).
-- Don't import `react-apexcharts`, `FullCalendar`, or `Swiper` at the module level without verifying they are safe to do so in that component's context — always check the existing pattern in that feature folder first.
+- Don't import `react-apexcharts` at the module level without verifying it is safe to do so in that component's context — always check the existing pattern in that feature folder first.
 - Don't add new pages outside `src/pages/` or new routes outside `src/App.tsx`.
 - Don't add new context providers without a clear, broad need — prefer local state or composition.
 - Don't inline SVG markup in components — always add the `.svg` to `src/icons/` and export it from the barrel `index.ts`.

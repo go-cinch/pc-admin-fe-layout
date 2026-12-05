@@ -47,9 +47,6 @@ importers:
       tailwind-merge:
         specifier: ^3.6.0
         version: 3.7.3
-      temporal-polyfill:
-        specifier: ^1.0.1
-        version: 1.0.9
     devDependencies:
       '@eslint/js':
         specifier: ^10.0.1
@@ -1404,15 +1401,6 @@ packages:
     resolution: {integrity: sha512-NHFiWnAbMJxNNpBwiO7jJVGDuqMxT9/oV8v57RR+fgBQShkJil5inGD8/xWy0hjLyHQyX1tu27QANhlz3KBqCg==}
     engines: {node: '>=6'}
 
-  temporal-polyfill@1.0.9:
-    resolution: {integrity: sha512-DPZZyb4Q8fwVUtWCN0Ugj4ZEHC0BfNHJxqRkNKpCSC9A0m7KowVRBz6mq8SjVvafMG+f7y8uioOICCNmj+j84Q==}
-
-  temporal-spec@1.0.1:
-    resolution: {integrity: sha512-wxVoanmDeavXie1vu2JaQ3WIc3JZnWAOYFBsJyATaVsXsycKYUflGsyBmrRSnoCpZJpwPyr38VpgSUlQ8CbFxg==}
-
-  temporal-utils@1.0.5:
-    resolution: {integrity: sha512-8gRTzLbYDO3e4riWZ+wbKQ70Q8A5j8EI7fpSPgni151f/dDg26mPwfin1d/xk0TssDGuPE3hNfUwWsZf9DZi3A==}
-
   tinyglobby@0.2.17:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
@@ -2690,15 +2678,6 @@ snapshots:
   tailwindcss@4.3.5: {}
 
   tapable@2.3.4: {}
-
-  temporal-polyfill@1.0.9:
-    dependencies:
-      temporal-spec: 1.0.1
-      temporal-utils: 1.0.5
-
-  temporal-spec@1.0.1: {}
-
-  temporal-utils@1.0.5: {}
 
   tinyglobby@0.2.17:
     dependencies:

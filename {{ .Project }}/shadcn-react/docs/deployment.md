@@ -12,33 +12,29 @@ For other platforms, see the [Next.js deployment docs](https://nextjs.org/docs/a
 
 ## Environment Variables for Production
 
-Ensure these are set in your deployment platform:
+Ensure these are set in your deployment platform (see `env.example.txt`):
 
-- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
-- `CLERK_SECRET_KEY`
-- All `NEXT_PUBLIC_*` variables for client-side access
-- `SENTRY_*` variables if using error tracking
-
-Sentry source maps are uploaded automatically in CI.
+- `AUTH_PROXY_TARGET` — Go Cinch auth backend URL used by the Next.js `/api/auth` rewrite
+- `NEXT_PUBLIC_APP_URL` — Public URL used for metadata and deployment links
+- `NEXT_PUBLIC_AUTH_API_URL` — Optional client-side auth API base (defaults to `/api/auth`)
+- `BUILD_STANDALONE=true` — Enables standalone Next.js output for containerized deployments
 
 ## Docker
 
-A production-ready `Dockerfile` (Node.js + pnpm) is included. Pass `NEXT_PUBLIC_*` variables as `--build-arg` at build time and runtime secrets via `-e` at run time.
+A production-ready `Dockerfile` (Node.js + pnpm) is included. `BUILD_STANDALONE=true` is already set inside the builder stage.
 
 Build the image:
 
 ```bash
-docker build \
-  --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_live_xxxxx \
-  -t shadcn-dashboard .
+docker build -t shadcn-dashboard .
 ```
 
 Run the container:
 
 ```bash
 docker run -d -p 3000:3000 \
-  -e NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_live_xxxxx \
-  -e CLERK_SECRET_KEY=sk_live_xxxxx \
+  -e AUTH_PROXY_TARGET=http://host.docker.internal:8080 \
+  -e NEXT_PUBLIC_APP_URL=http://localhost:3000 \
   --restart unless-stopped \
   --name shadcn-dashboard \
   shadcn-dashboard
