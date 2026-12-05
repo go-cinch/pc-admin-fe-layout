@@ -45,7 +45,7 @@ export function initializeTimezonePreference() {
 }
 
 export function createTimezonePreferenceSync() {
-  return createGlobalPreferenceSync({
+  const sync = createGlobalPreferenceSync({
     fallback: systemTimezone,
     field: 'timezone',
     current: () => preferences.app.timezone,
@@ -53,4 +53,17 @@ export function createTimezonePreferenceSync() {
     save: updateUserTimezoneApi,
     apply: applyTimezone,
   });
+  return {
+    ...sync,
+    applyPendingSelection(acceptedAt: number) {
+      const timezone = pendingSelection('timezone', acceptedAt)?.value;
+      if (
+        timezone &&
+        timezone !== preferences.app.timezone &&
+        isValidTimezone(timezone)
+      ) {
+        applyTimezone(timezone);
+      }
+    },
+  };
 }

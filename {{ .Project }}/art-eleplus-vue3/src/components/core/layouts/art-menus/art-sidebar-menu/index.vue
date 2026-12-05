@@ -14,7 +14,7 @@
       class="dual-menu-left"
       :style="{ width: dualMenuShowText ? '80px' : '64px', background: getMenuTheme.background }"
     >
-      <ArtLogo class="logo" :theme="getMenuTheme.theme" @click="navigateToHome" />
+      <ArtLogo class="logo" @click="navigateToHome" />
 
       <ElScrollbar style="height: calc(100% - 135px)">
         <ul>
@@ -88,7 +88,7 @@
           background: getMenuTheme.background
         }"
       >
-        <ArtLogo v-if="!isDualMenu" class="logo" :theme="getMenuTheme.theme" />
+        <ArtLogo v-if="!isDualMenu" class="logo" />
 
         <p
           :title="AppConfig.systemInfo.name"

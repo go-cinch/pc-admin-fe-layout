@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 
 import { VbenAvatar } from '../avatar';
+import VbenTintedLogo from './tinted-logo.vue';
 
 interface Props {
   /**
@@ -47,6 +48,11 @@ interface Props {
   text: string;
 
   /**
+   * @zh_CN 按系统主题色着色的 logo 图片；设置后代替 src/srcDark 显示
+   */
+  tintSrc?: string;
+
+  /**
    * @zh_CN Logo 主题
    */
   theme?: string;
@@ -65,6 +71,7 @@ const props = withDefaults(defineProps<Props>(), {
   src: '',
   srcDark: '',
   theme: 'light',
+  tintSrc: '',
   fit: 'cover',
   showText: true,
 });
@@ -124,8 +131,14 @@ const fullLogoStyle = computed(() => ({
       :href="href"
       class="flex h-full items-center overflow-hidden text-lg leading-normal transition-all duration-500"
     >
+      <VbenTintedLogo
+        v-if="tintSrc"
+        :label="shouldShowText ? '' : text"
+        :size="shouldUseFullLogo ? fullLogoStyle.height : logoSize"
+        :src="tintSrc"
+      />
       <img
-        v-if="logoSrc && shouldUseFullLogo"
+        v-else-if="logoSrc && shouldUseFullLogo"
         :alt="text"
         :src="logoSrc"
         :style="fullLogoStyle"

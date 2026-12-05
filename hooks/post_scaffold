@@ -11,7 +11,6 @@ if [ ! -d "$ui_dir" ]; then
 fi
 
 logo_path='{{ or .Scaffold.logo_path "" | replace "\u0027" "\u0027\"\u0027\"\u0027" }}'
-brand_slug='{{ (fromJSON .Computed.brand).slug }}'
 logo_ext='{{ .Computed.logo_ext }}'
 if [ -n "$logo_path" ]; then
   if [ '{{ .Computed.ui_final }}' != 'vben-antd-vue3' ]; then
@@ -70,12 +69,12 @@ rm "$shared_agents"
 if [ -n "$logo_path" ]; then
   public_dir="$project_dir/apps/web-antd/public"
   # Preserve the supplied bytes; a single image serves both themes and favicon.
-  for suffix in '' '-white' '-favicon'; do
-    cp "$logo_path" "$public_dir/$brand_slug$suffix$logo_ext"
-    if [ "$logo_ext" != '.svg' ]; then
-      rm "$public_dir/$brand_slug$suffix.svg"
-    fi
-  done
+  cp "$logo_path" "$public_dir/logo$logo_ext"
+  # The bundled tintable PNG belongs to the default brand; a supplied PNG
+  # replaced it above, any other format must not leave it behind.
+  if [ "$logo_ext" != '.png' ]; then
+    rm -f "$public_dir/logo.png"
+  fi
   # Browsers that request /favicon.ico directly must not get the bundled brand.
   if [ "$logo_ext" = '.ico' ]; then
     cp "$logo_path" "$public_dir/favicon.ico"

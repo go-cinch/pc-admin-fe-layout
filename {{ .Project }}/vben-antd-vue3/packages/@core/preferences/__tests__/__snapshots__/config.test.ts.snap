@@ -68,8 +68,8 @@ exports[`defaultPreferences immutability test > should not modify the config obj
     "fit": "contain",
     "logoMode": "icon",
     "showText": true,
-    "source": "/[[scaffold (fromJSON .Computed.brand).slug scaffold]][[scaffold .Computed.logo_ext scaffold]]",
-    "sourceDark": "/[[scaffold (fromJSON .Computed.brand).slug scaffold]]-white[[scaffold .Computed.logo_ext scaffold]]",
+    "source": "/logo[[scaffold .Computed.logo_ext scaffold]]",
+    "sourceDark": "/logo[[scaffold .Computed.logo_ext scaffold]]",
   },
   "navigation": {
     "accordion": true,

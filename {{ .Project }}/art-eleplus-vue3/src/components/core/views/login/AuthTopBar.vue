@@ -4,7 +4,14 @@
   import TimezonePicker from '@/components/business/auth/TimezonePicker.vue'
   import CopyrightText from '@/components/common/CopyrightText.vue'
   import { localeTag } from '@/locales/choices'
-  import { desktopOptions, saveAccountSetting } from '@/store/art-preferences'
+  import {
+    authLayoutToPanel,
+    desktopOptions,
+    panelToAuthLayout,
+    saveAccountSetting,
+    selectAuthPageLayout,
+    type AuthPanelPosition
+  } from '@/store/art-preferences'
   import { useSettingStore } from '@/store/modules/setting'
   import { useUserStore } from '@/store/modules/user'
   import { useHeaderBar } from '@/hooks/core/useHeaderBar'
@@ -27,10 +34,9 @@
     center: 'lucide:inspection-panel',
     right: 'lucide:panel-right'
   } as const
-  type PanelPosition = keyof typeof layoutIcons
-  const savedPosition = localStorage.getItem('art-auth-panel-position')
-  const panelPosition = ref<PanelPosition>(
-    savedPosition === 'left' || savedPosition === 'center' ? savedPosition : 'right'
+  type PanelPosition = AuthPanelPosition
+  const panelPosition = computed<PanelPosition>(
+    () => authLayoutToPanel(desktopOptions.authPageLayout) ?? 'right'
   )
 
   const applyPanelPosition = () => {
@@ -38,12 +44,11 @@
   }
 
   onMounted(applyPanelPosition)
+  watch(panelPosition, applyPanelPosition)
   onClickOutside(colorPicker, () => (colorsOpen.value = false))
 
   const selectPanelPosition = (position: PanelPosition) => {
-    panelPosition.value = position
-    localStorage.setItem('art-auth-panel-position', panelPosition.value)
-    applyPanelPosition()
+    selectAuthPageLayout(panelToAuthLayout(position))
   }
 
   const changeLanguage = (lang: string) => {

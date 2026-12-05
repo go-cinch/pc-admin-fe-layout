@@ -237,6 +237,8 @@ interface LogoPreferences {
   source: string;
   /** 暗色主题logo地址 (可选，若不设置则使用 source) */
   sourceDark?: string;
+  /** 按系统主题色着色的 logo 图片（透明区域决定轮廓），设置后代替 source/sourceDark 显示 */
+  tintSource?: string;
 }
 
 interface NavigationPreferences {

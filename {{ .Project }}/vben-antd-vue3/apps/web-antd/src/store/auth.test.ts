@@ -54,6 +54,8 @@ function rememberAuthRequirements(
 const mocks = vi.hoisted(() => ({
   properties: vi.fn(),
   applyPendingLanguage: vi.fn(),
+  applyPendingTimezone: vi.fn(),
+  applyPendingUI: vi.fn(),
   loadLocale: vi.fn(),
   syncLanguage: vi.fn(),
   syncTimezone: vi.fn(),
@@ -99,6 +101,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('./ui-preferences', () => ({
   createUIPreferenceSync: () => ({
+    applyPendingSelection: mocks.applyPendingUI,
     sync: vi.fn().mockResolvedValue(undefined),
     select: vi.fn(),
     flush: vi.fn().mockResolvedValue(undefined),
@@ -107,6 +110,7 @@ vi.mock('./ui-preferences', () => ({
 }));
 vi.mock('./timezone-preference', () => ({
   createTimezonePreferenceSync: () => ({
+    applyPendingSelection: mocks.applyPendingTimezone,
     sync: mocks.syncTimezone,
     select: mocks.selectTimezone,
   }),
@@ -261,6 +265,8 @@ describe('authentication session lifecycle', () => {
     mocks.onboarding.mockRejectedValueOnce(new Error('offline'));
     await expect(auth.acceptSession(session('101'))).rejects.toThrow('offline');
     expect(claimedLanguage).toEqual(language);
+    expect(mocks.applyPendingUI).toHaveBeenCalledBefore(mocks.onboarding);
+    expect(mocks.applyPendingTimezone).toHaveBeenCalledBefore(mocks.onboarding);
     expect(mocks.applyPendingLanguage).toHaveBeenCalledBefore(mocks.onboarding);
     auth.$reset();
     expect(readDraft('theme.mode')).toBeUndefined();

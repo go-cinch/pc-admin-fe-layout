@@ -31,10 +31,10 @@ export function useAntdDesignTokens() {
   });
 
   const getCssVariableValue = (variable: string, isColor: boolean = true) => {
-    const value = getComputedStyle(document.documentElement).getPropertyValue(
-      variable,
-    );
-    return isColor ? `hsl(${value})` : value;
+    const value = getComputedStyle(document.documentElement)
+      .getPropertyValue(variable)
+      .trim();
+    return isColor ? (value ? `hsl(${value})` : '') : value;
   };
 
   watch(

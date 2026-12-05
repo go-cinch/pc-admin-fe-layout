@@ -22,6 +22,9 @@ export const metadata: Metadata = {
     template: '%s | Go Cinch Admin'
   },
   description: 'Go Cinch authentication and system administration console.',
+  icons: {
+    icon: { url: '/logo.png', type: 'image/png' }
+  },
   openGraph: {
     title: 'Go Cinch Admin',
     description: 'Go Cinch authentication and system administration console.',
@@ -64,6 +67,28 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 // Set meta theme color
                 if (localStorage.theme === 'dark' || ((!('theme' in localStorage) || localStorage.theme === 'system') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
                   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '${META_THEME_COLORS.dark}')
+                }
+              } catch (_) {}
+              try {
+                var cached = JSON.parse(localStorage.getItem('shadcn-brand-favicon') || 'null');
+                if (
+                  cached &&
+                  cached.src === '/logo.png' &&
+                  typeof cached.href === 'string' &&
+                  cached.href.indexOf('data:image/png;base64,') === 0
+                ) {
+                  var icon = document.getElementById('go-cinch-theme-favicon');
+                  if (!icon || icon.tagName !== 'LINK') {
+                    icon = document.createElement('link');
+                    icon.id = 'go-cinch-theme-favicon';
+                    icon.rel = 'icon';
+                    icon.type = 'image/png';
+                    icon.sizes = 'any';
+                  }
+                  icon.href = cached.href;
+                  if (icon !== document.head.lastElementChild) {
+                    document.head.appendChild(icon);
+                  }
                 }
               } catch (_) {}
             `

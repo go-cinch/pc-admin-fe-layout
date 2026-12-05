@@ -28,9 +28,11 @@ it('emits the three authentication layout choices', async () => {
   try {
     for (const [label, value, icon] of [
       ['alignLeft', 'panel-left', '.lucide-panel-left'],
+      ['alignLeft', 'panel-left', '.lucide-panel-left'],
       ['center', 'panel-center', '.lucide-inspection-panel'],
       ['alignRight', 'panel-right', '.lucide-panel-right'],
     ] as const) {
+      changes.mockClear();
       const trigger = host.querySelector<HTMLButtonElement>(
         'button[aria-haspopup="menu"]',
       );
@@ -50,7 +52,7 @@ it('emits the three authentication layout choices', async () => {
       });
       option.click();
       await nextTick();
-      expect(changes).toHaveBeenLastCalledWith({
+      expect(changes).toHaveBeenCalledWith({
         preferences: { app: { authPageLayout: value } },
       });
       expect(preferences.app.authPageLayout).toBe(value);

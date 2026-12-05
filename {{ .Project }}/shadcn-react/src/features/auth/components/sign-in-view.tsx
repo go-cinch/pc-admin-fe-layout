@@ -450,7 +450,7 @@ export function AuthShell({
       )}
     >
       <div className='absolute top-4 left-4 z-20 flex items-center gap-2 font-medium whitespace-nowrap'>
-        <GoCinchLogo size={42} priority />
+        <GoCinchLogo size={42} />
         <span className='text-base min-[360px]:hidden'>Go Cinch</span>
         <span className='hidden text-lg min-[360px]:inline lg:hidden'>Go Cinch Admin</span>
         <span className='hidden text-xl lg:inline'>Go Cinch Admin by shadcn/ui</span>

@@ -684,8 +684,10 @@ export const useAuthStore = defineStore('auth', () => {
     if (newLogin && accessStore.isLockScreen) accessStore.unlockScreen();
     bindSessionCache(result.access_token);
     if (!refreshCurrentSession && !sameTokens) {
-      // Binding the account may reset the locale. Apply its claimed login-page
-      // choice before the request client reads preferences for onboarding.
+      // Binding the account restores its cached preferences, which can reset login-page
+      // choices (layout, theme, timezone, locale) before onboarding or profile sync runs.
+      uiPreferences.applyPendingSelection(languageLoginAt);
+      timezonePreferences.applyPendingSelection(languageLoginAt);
       void languagePreferences
         .applyPendingSelection(languageLoginAt)
         .catch(() => {});

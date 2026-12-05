@@ -5,6 +5,8 @@ import { computed } from 'vue';
 
 import { preferences, usePreferences } from '@vben/preferences';
 
+import { VbenTintedLogo } from '@vben-core/shadcn-ui';
+
 import { Copyright } from '../basic/copyright';
 import AuthenticationFormView from './form.vue';
 import SloganIcon from './icons/slogan.vue';
@@ -16,6 +18,7 @@ const props = withDefaults(defineProps<Props>(), {
   illustrationFullBleed: false,
   logo: '',
   logoDark: '',
+  logoTintSrc: '',
   pageDescription: '',
   pageTitle: '',
   sloganImage: '',
@@ -30,6 +33,8 @@ interface Props {
   appName?: string;
   logo?: string;
   logoDark?: string;
+  /** 按系统主题色着色的 logo 图片；设置后代替 logo/logoDark 显示 */
+  logoTintSrc?: string;
   pageTitle?: string;
   pageDescription?: string;
   sloganImage?: string;
@@ -58,7 +63,10 @@ const logoSrc = computed(() => {
 
 <template>
   <div
-    :class="[isDark ? 'dark' : '']"
+    :class="[
+      isDark ? 'dark' : '',
+      authPanelCenter ? 'relative flex-center w-full py-16 md:py-20' : '',
+    ]"
     class="flex min-h-full flex-1 overflow-x-hidden select-none"
   >
     <template v-if="toolbar">
@@ -66,34 +74,26 @@ const logoSrc = computed(() => {
         <Toolbar :toolbar-list="toolbarList" />
       </slot>
     </template>
-    <!-- 左侧认证面板 -->
-    <AuthenticationFormView
-      v-if="authPanelLeft"
-      class="min-h-full w-2/5 flex-1"
-      data-side="left"
-    >
-      <template v-if="copyright" #copyright>
-        <slot name="copyright">
-          <Copyright
-            v-if="preferences.footer.enable && preferences.copyright.enable"
-            v-bind="preferences.copyright"
-          />
-        </slot>
-      </template>
-    </AuthenticationFormView>
 
     <slot name="logo">
       <!-- 头部 Logo 和应用名称 -->
       <div
-        v-if="logoSrc || appName"
+        v-if="logoTintSrc || logoSrc || appName"
         class="absolute top-0 left-0 z-10 flex flex-1"
         @click="clickLogo"
       >
         <div
           class="mt-4 ml-4 flex flex-1 items-center text-foreground sm:top-6 sm:left-6 lg:text-foreground"
         >
+          <VbenTintedLogo
+            v-if="logoTintSrc"
+            :label="appName ? '' : shortTitle"
+            :size="42"
+            :src="logoTintSrc"
+            class="mr-2"
+          />
           <img
-            v-if="logoSrc"
+            v-else-if="logoSrc"
             :key="logoSrc"
             :alt="appName"
             :src="logoSrc"
@@ -111,8 +111,18 @@ const logoSrc = computed(() => {
       </div>
     </slot>
 
+    <!-- 中心模式背景 -->
+    <div
+      v-if="authPanelCenter"
+      class="login-background absolute top-0 left-0 size-full"
+    ></div>
+
     <!-- 系统介绍 -->
-    <div v-if="!authPanelCenter" class="relative hidden w-0 flex-1 lg:block">
+    <div
+      v-if="!authPanelCenter"
+      :class="authPanelLeft ? 'order-2' : 'order-1'"
+      class="relative hidden w-0 flex-1 lg:block"
+    >
       <div
         class="absolute inset-0 size-full bg-background-deep dark:bg-[#070709]"
       >
@@ -154,29 +164,15 @@ const logoSrc = computed(() => {
       </div>
     </div>
 
-    <!-- 中心认证面板 -->
-    <div v-if="authPanelCenter" class="relative flex-center w-full">
-      <div class="login-background absolute top-0 left-0 size-full"></div>
-      <AuthenticationFormView
-        class="w-full rounded-lg pb-20 shadow-float shadow-primary/5 md:w-2/3 md:bg-background lg:w-1/2 xl:w-[36%]"
-        data-side="bottom"
-      >
-        <template v-if="copyright" #copyright>
-          <slot name="copyright">
-            <Copyright
-              v-if="preferences.footer.enable && preferences.copyright.enable"
-              v-bind="preferences.copyright"
-            />
-          </slot>
-        </template>
-      </AuthenticationFormView>
-    </div>
-
-    <!-- 右侧认证面板 -->
+    <!-- 认证面板：保持单一实例，切换左/中/右布局不销毁登录、MFA 或引导表单状态 -->
     <AuthenticationFormView
-      v-if="authPanelRight"
-      class="min-h-full w-2/5 flex-1"
-      data-side="right"
+      :class="[
+        authPanelCenter
+          ? 'w-full rounded-lg pb-20 shadow-float shadow-primary/5 md:w-2/3 md:bg-background lg:w-1/2 xl:w-[36%]'
+          : 'min-h-full w-2/5 flex-1',
+        authPanelLeft ? 'order-1' : authPanelRight ? 'order-2' : '',
+      ]"
+      :data-side="authPanelLeft ? 'left' : authPanelRight ? 'right' : 'bottom'"
     >
       <template v-if="copyright" #copyright>
         <slot name="copyright">

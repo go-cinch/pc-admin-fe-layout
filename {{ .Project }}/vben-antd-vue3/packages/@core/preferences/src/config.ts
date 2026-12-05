@@ -67,8 +67,8 @@ const defaultPreferences: Preferences = {
   logo: {
     enable: true,
     fit: 'contain',
-    source: `${import.meta.env.BASE_URL}[[scaffold (fromJSON .Computed.brand).slug scaffold]][[scaffold .Computed.logo_ext scaffold]]`,
-    sourceDark: `${import.meta.env.BASE_URL}[[scaffold (fromJSON .Computed.brand).slug scaffold]]-white[[scaffold .Computed.logo_ext scaffold]]`,
+    source: `${import.meta.env.BASE_URL}logo[[scaffold .Computed.logo_ext scaffold]]`,
+    sourceDark: `${import.meta.env.BASE_URL}logo[[scaffold .Computed.logo_ext scaffold]]`,
     showText: true,
     logoMode: 'icon',
   },

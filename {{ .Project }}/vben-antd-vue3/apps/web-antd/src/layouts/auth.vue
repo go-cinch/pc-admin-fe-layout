@@ -15,6 +15,7 @@ const loginAnimationDurationMs = Number(
 [[scaffold end scaffold]]const appName = computed(() => preferences.app.name);
 const logo = computed(() => preferences.logo.source);
 const logoDark = computed(() => preferences.logo.sourceDark);
+const logoTintSrc = computed(() => preferences.logo.tintSource || '');
 </script>
 
 <template>
@@ -22,6 +23,7 @@ const logoDark = computed(() => preferences.logo.sourceDark);
     :app-name="appName"
     :logo="logo"
     :logo-dark="logoDark"
+    :logo-tint-src="logoTintSrc"
 [[scaffold if not .Computed.use_vben_login_illustration scaffold]]    illustration-full-bleed
 [[scaffold end scaffold]]    :page-description="$t('authentication.pageDesc')"
     :page-title="$t('authentication.pageTitle')"

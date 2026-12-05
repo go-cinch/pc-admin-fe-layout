@@ -2,7 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" sizes="any" href="%BASE_URL%favicon.svg" />
+    <link rel="icon" type="image/png" sizes="any" href="%BASE_URL%logo.png" />
+    <script>
+      (function () {
+        try {
+          var cached = JSON.parse(localStorage.getItem("tail-brand-favicon") || "null");
+          if (
+            cached &&
+            cached.src === "%BASE_URL%logo.png" &&
+            typeof cached.href === "string" &&
+            cached.href.indexOf("data:image/png;base64,") === 0
+          ) {
+            var icon = document.querySelector('link[rel="icon"]');
+            if (icon) icon.setAttribute("href", cached.href);
+          }
+        } catch (e) {}
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Go Cinch Admin by Tail</title>
   </head>

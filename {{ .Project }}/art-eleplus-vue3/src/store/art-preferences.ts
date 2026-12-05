@@ -16,7 +16,46 @@ import { useSettingStore } from './modules/setting'
 import { useUserStore } from './modules/user'
 import { setDefaultPageSize } from '@/utils/admin/preferences'
 
+export type AuthPageLayout = 'panel-left' | 'panel-center' | 'panel-right'
+export type AuthPanelPosition = 'left' | 'center' | 'right'
+
+const authPanelStorageKey = 'art-auth-panel-position'
+
+export function authLayoutToPanel(layout?: unknown): AuthPanelPosition | undefined {
+  if (layout === 'panel-left') return 'left'
+  if (layout === 'panel-center') return 'center'
+  if (layout === 'panel-right') return 'right'
+}
+
+export function panelToAuthLayout(position: AuthPanelPosition): AuthPageLayout {
+  if (position === 'left') return 'panel-left'
+  if (position === 'center') return 'panel-center'
+  return 'panel-right'
+}
+
+function rememberedAuthPanel(): AuthPanelPosition | undefined {
+  try {
+    const saved = localStorage.getItem(authPanelStorageKey)
+    if (saved === 'left' || saved === 'center' || saved === 'right') return saved
+  } catch {
+    /* Optional storage access. */
+  }
+}
+
+export function applyAuthPanelDataset(layout: AuthPageLayout, persist = true) {
+  const position = authLayoutToPanel(layout) ?? 'right'
+  if (typeof document !== 'undefined') document.documentElement.dataset.authPanel = position
+  if (persist) {
+    try {
+      localStorage.setItem(authPanelStorageKey, position)
+    } catch {
+      /* Optional storage access. */
+    }
+  }
+}
+
 export const desktopOptions = reactive({
+  authPageLayout: panelToAuthLayout(rememberedAuthPanel() ?? 'right') as AuthPageLayout,
   fullContent: false,
   showFooter: false,
   persistTabs: true,
@@ -66,14 +105,14 @@ function applyAnonymousLanguage(language?: string) {
   useUserStore().setLanguage(key)
 }
 export function applyAnonymousPreferences(defaults: ArtPreferences) {
-  applyPreferences(defaults)
+  applyPreferences(defaults, { preserveRememberedAuthPanel: true })
   const choices = anonymousChoices()
   if (choices.preferences) applyPreferences(choices.preferences)
   applyAnonymousLanguage(choices.language)
   anonymousReady = true
 }
 function stageChoices(update: AnonymousChoices) {
-  if ((!anonymousReady && update.preferences) || applying || useUserStore().isLogin) return
+  if ((!anonymousReady && update.preferences) || applying || Boolean(owner)) return
   const choices = anonymousChoices()
   const preferences = { ...choices.preferences }
   for (const [group, fields] of Object.entries(update.preferences ?? {})) {
@@ -90,13 +129,22 @@ export function resetPreferenceOwner() {
   applyAnonymousLanguage(anonymousChoices().language)
 }
 
-export function applyPreferences(data: ArtPreferences) {
+export function applyPreferences(
+  data: ArtPreferences,
+  options: { preserveRememberedAuthPanel?: boolean } = {}
+) {
   const s = useSettingStore()
   applying = true
   try {
     for (const key of shortcutKeys) {
       const value = data.shortcut_keys?.[key]
       if (typeof value === 'boolean') desktopShortcuts[key] = value
+    }
+    const authPanel = authLayoutToPanel(data.app?.auth_page_layout)
+    if (authPanel && (!options.preserveRememberedAuthPanel || !rememberedAuthPanel())) {
+      const nextLayout = panelToAuthLayout(authPanel)
+      desktopOptions.authPageLayout = nextLayout
+      applyAuthPanelDataset(nextLayout, !options.preserveRememberedAuthPanel)
     }
     const menu = Object.entries(menuLayout).find(([, value]) => value === data.app?.layout)
     if (typeof data.app?.layout === 'string')
@@ -213,11 +261,21 @@ export function saveAccountSetting(key: 'language' | 'timezone', value: string) 
   send({ [key]: value })
 }
 
+export function selectAuthPageLayout(layout: AuthPageLayout) {
+  const unchanged = desktopOptions.authPageLayout === layout
+  desktopOptions.authPageLayout = layout
+  applyAuthPanelDataset(layout, true)
+  if (unchanged && !owner) {
+    stageChoices({ preferences: { app: { auth_page_layout: layout } } })
+  }
+}
+
 export function observePreferences() {
   const s = useSettingStore()
   applyTheme = useTheme().switchThemeStyles
   const snapshot = (): ArtPreferences => ({
     app: {
+      auth_page_layout: desktopOptions.authPageLayout,
       layout: desktopOptions.fullContent ? 'full-content' : menuLayout[s.menuType],
       preferences_button_position: desktopOptions.preferencesButtonPosition,
       enable_sticky_preferences_navigation_bar: desktopOptions.stickyPreferencesNavigation

@@ -77,6 +77,10 @@ const finalLogoSrc = computed(() => props.logoSrc || preferences.logo.source);
 const finalLogoSrcDark = computed(
   () => props.logoSrcDark || preferences.logo.sourceDark,
 );
+/** 未传入自定义图片时，按偏好显示按主题色着色的 logo */
+const logoTintSrc = computed(() =>
+  props.logoSrc ? '' : preferences.logo.tintSource || '',
+);
 /** 最终使用的 Logo 文本（自定义优先，否则使用默认应用名称） */
 const finalLogoText = computed(() => props.logoText || preferences.app.name);
 
@@ -366,6 +370,7 @@ const headerSlots = computed(() => {
         :src="finalLogoSrc"
         :src-dark="finalLogoSrcDark"
         :text="finalLogoText"
+        :tint-src="logoTintSrc"
         :show-text="preferences.logo.showText"
         :logo-mode="preferences.logo.logoMode"
         :full-logo-height="preferences.logo.fullLogoHeight"
@@ -462,6 +467,7 @@ const headerSlots = computed(() => {
         :src="finalLogoSrc"
         :src-dark="finalLogoSrcDark"
         :text="finalLogoText"
+        :tint-src="logoTintSrc"
         :show-text="preferences.logo.showText"
         :theme="sidebarThemeSub"
       >

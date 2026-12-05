@@ -2,7 +2,12 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
-import { AuthenticationLoginExpiredModal } from '@vben/common-ui';
+import {
+  AuthenticationLoginExpiredModal,
+  createTintedLogo,
+  readCachedTintedLogo,
+  writeCachedTintedLogo,
+} from '@vben/common-ui';
 import { useAntdDesignTokens } from '@vben/hooks';
 import { preferences, usePreferences } from '@vben/preferences';
 import { useAccessStore, useUserStore } from '@vben/stores';
@@ -45,15 +50,52 @@ async function retrySession() {
 const { isDark } = usePreferences();
 const { tokens } = useAntdDesignTokens();
 
+const faviconCacheKey = `${import.meta.env.VITE_APP_NAMESPACE}:brand-favicon`;
+let faviconRevision = 0;
 watch(
-  isDark,
-  (dark) => {
-    document
-      .querySelector('link[rel="icon"]')
-      ?.setAttribute(
-        'href',
-        `${import.meta.env.BASE_URL}${dark ? '[[scaffold (fromJSON .Computed.brand).slug scaffold]]-white[[scaffold .Computed.logo_ext scaffold]]' : '[[scaffold (fromJSON .Computed.brand).slug scaffold]][[scaffold .Computed.logo_ext scaffold]]'}`,
+  [() => preferences.logo.tintSource, () => tokens.colorPrimary],
+  async ([tintSource, colorPrimary]) => {
+    const revision = ++faviconRevision;
+    let href: string;
+    if (tintSource) {
+      // Wait for the primary color token instead of overwriting the pre-restored PNG.
+      if (!colorPrimary) return;
+      // Reuse the cached tinted PNG so refreshes skip re-rendering and avoid flicker.
+      const cached = readCachedTintedLogo(
+        faviconCacheKey,
+        tintSource,
+        colorPrimary,
       );
+      if (cached) {
+        href = cached;
+      } else {
+        // The favicon is a separate document, so it gets a pre-tinted PNG.
+        const tinted = await createTintedLogo(tintSource, colorPrimary).catch(
+          () => '',
+        );
+        // A newer theme change may have finished first.
+        if (revision !== faviconRevision) return;
+        if (tinted.startsWith('data:image/png;base64,')) {
+          writeCachedTintedLogo(
+            faviconCacheKey,
+            tintSource,
+            colorPrimary,
+            tinted,
+          );
+          href = tinted;
+        } else {
+          href = tintSource;
+        }
+      }
+    } else {
+      href = `${import.meta.env.BASE_URL}logo[[scaffold .Computed.logo_ext scaffold]]`;
+    }
+    if (revision !== faviconRevision) return;
+    const icon = document.querySelector('link[rel="icon"]');
+    if (tintSource) {
+      icon?.setAttribute('type', 'image/png');
+    }
+    icon?.setAttribute('href', href);
   },
   { immediate: true },
 );

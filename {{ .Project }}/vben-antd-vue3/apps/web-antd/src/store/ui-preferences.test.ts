@@ -374,6 +374,21 @@ describe('sparse account UI preferences', () => {
     await reloaded.flush();
     expect(sessionStorage.length).toBe(0);
   });
+  it('reapplies only claimed login-page drafts before onboarding without overwriting other settings', async () => {
+    const sync = await setup();
+    sync.initialize({ ...base, app: { auth_page_layout: 'panel-right' } });
+    sync.select(
+      { preferences: { app: { authPageLayout: 'panel-left' } } },
+      false,
+      current,
+    );
+    mocks.apply.mockClear();
+    sync.applyPendingSelection(Date.now());
+    expect(mocks.apply).toHaveBeenCalledExactlyOnceWith({
+      app: { authPageLayout: 'panel-left' },
+    });
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
   it('preserves newer local edits while an older response arrives, then writes in order', async () => {
     const sync = await setup();
     let finish!: (value: ReturnType<typeof result>) => void;

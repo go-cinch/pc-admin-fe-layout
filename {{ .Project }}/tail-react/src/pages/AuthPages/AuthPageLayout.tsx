@@ -1,5 +1,13 @@
-import { markAnonymousTheme } from "@/utils/pendingTheme";
+import {
+  authLayoutToPosition,
+  markAnonymousAuthLayout,
+  markAnonymousTheme,
+  positionToAuthLayout,
+  type AuthPanelPosition,
+} from "@/utils/pendingTheme";
+import { useAuth } from "@/context/AuthContext";
 import TimezoneControl from "@/components/common/TimezoneControl";
+import TintedLogo from "@/components/common/TintedLogo";
 import GridShape from "@/components/common/GridShape";
 import LanguageControl from "@/components/common/LanguageControl";
 import { useTheme } from "@/context/ThemeContext";
@@ -14,8 +22,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { Copyright } from "@/context/CopyrightContext";
+import { syncBrandFavicon } from "@/utils/tintedLogo";
 
-type PanelPosition = "start" | "center" | "end";
+type PanelPosition = AuthPanelPosition;
 type Accent = "blue" | "purple";
 const panelPositions = [
   { value: "start", label: "authControls.alignStart", Icon: PanelLeftIcon },
@@ -25,10 +34,16 @@ const panelPositions = [
 
 export default function AuthLayout({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
+  const auth = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const userPosition = authLayoutToPosition(
+    auth.user?.ui_preferences?.tail_pc?.app?.auth_page_layout,
+  );
   const [position, setPosition] = useState<PanelPosition>(() => {
     const saved = localStorage.getItem("auth-panel-position");
-    return saved === "start" || saved === "center" ? saved : "end";
+    if (saved === "start" || saved === "center" || saved === "end")
+      return saved;
+    return userPosition ?? "end";
   });
   const [accent, setAccent] = useState<Accent>(() =>
     localStorage.getItem("color-accent") === "purple" ? "purple" : "blue",
@@ -37,6 +52,9 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
   const CurrentPanelIcon =
     position === "center" ? PanelCenterIcon : PanelLeftIcon;
 
+  useEffect(() => {
+    if (userPosition) setPosition(userPosition);
+  }, [userPosition]);
   useEffect(
     () => localStorage.setItem("auth-panel-position", position),
     [position],
@@ -44,6 +62,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.accent = accent;
     localStorage.setItem("color-accent", accent);
+    void syncBrandFavicon();
   }, [accent]);
 
   const controlClass =
@@ -55,16 +74,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
         className={`fixed start-4 top-4 z-50 flex items-center gap-2 text-gray-900 dark:text-white ${position === "end" ? "lg:text-white" : ""}`}
         to="/auth/login"
       >
-        <img
-          className={`size-10 dark:hidden ${position === "end" ? "lg:hidden" : ""}`}
-          src="/images/logo/go-cinch.svg"
-          alt=""
-        />
-        <img
-          className={`hidden size-10 dark:block ${position === "end" ? "lg:block" : ""}`}
-          src="/images/logo/go-cinch-white.svg"
-          alt=""
-        />
+        <TintedLogo className="size-10 shrink-0" />
         <span className="text-base font-semibold min-[360px]:hidden">
           Go Cinch
         </span>
@@ -120,6 +130,15 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => {
                   setPosition(value);
+                  localStorage.setItem("auth-panel-position", value);
+                  const layout = positionToAuthLayout(value);
+                  if (auth.user?.ui_preferences?.tail_pc) {
+                    void auth
+                      .savePreferences({ app: { auth_page_layout: layout } })
+                      .catch(() => {});
+                  } else {
+                    markAnonymousAuthLayout(sessionStorage, layout);
+                  }
                   if (!panelMenu.current) return;
                   panelMenu.current.open = false;
                   panelMenu.current.querySelector("summary")?.focus();
@@ -174,13 +193,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
                 <GridShape />
               </div>
               <div className="flex max-w-xs flex-col items-center">
-                <img
-                  alt=""
-                  className="mb-4"
-                  height={48}
-                  src="/images/logo/auth-logo.svg"
-                  width={48}
-                />
+                <TintedLogo className="mb-4 size-12" />
                 <p className="text-center text-gray-300 dark:text-white/60">
                   {t("app.tagline")}
                 </p>

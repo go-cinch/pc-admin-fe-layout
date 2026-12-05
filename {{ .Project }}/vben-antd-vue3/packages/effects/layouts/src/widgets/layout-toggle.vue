@@ -53,7 +53,7 @@ function handleUpdate(value: string | undefined) {
   <VbenDropdownRadioMenu
     :menus="menus"
     :model-value="preferences.app.authPageLayout"
-    @update:model-value="handleUpdate"
+    @select="handleUpdate"
   >
     <VbenIconButton>
       <PanelRight v-if="authPanelRight" class="size-4" />

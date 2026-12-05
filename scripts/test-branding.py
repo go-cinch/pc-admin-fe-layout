@@ -36,7 +36,7 @@ def run(arguments, cwd=None, success=True):
     return result
 
 
-def validate(project, title, lower, slug, extension='.svg', logo=None, github=None, *, hide_suffix=False):
+def validate(project, title, lower, slug, extension='.png', logo=None, github=None, *, hide_suffix=False):
     app = project / 'apps/web-antd'
     app_title = f'{title} Admin' if hide_suffix else f'{title} Admin by vben'
     assert f'VITE_APP_TITLE={app_title}\n' in (app / '.env').read_text()
@@ -48,15 +48,22 @@ def validate(project, title, lower, slug, extension='.svg', logo=None, github=No
     preferences = (app / 'src/preferences.ts').read_text()
     assert f"companyName: '{slug}'" in preferences
     assert (github or f'https://github.com/{slug}/demos') in preferences
-    assert f'content="{lower}"' in (app / 'index.html').read_text()
-    assert f'{slug}-favicon{extension}' in (app / 'index.html').read_text()
-    for suffix in ['', '-white', '-favicon']:
-        target = app / f'public/{slug}{suffix}{extension}'
-        assert target.is_file(), target
-        if logo:
-            assert target.read_bytes() == logo.read_bytes()
-        if extension != '.svg':
-            assert not (app / f'public/{slug}{suffix}.svg').exists()
+    index_html = (app / 'index.html').read_text()
+    assert f'content="{lower}"' in index_html
+    if logo:
+        assert f'logo{extension}' in index_html
+        assert "tintSource: ''" in preferences
+        if extension != '.png':
+            assert not (app / 'public/logo.png').exists()
+    else:
+        assert 'logo.png' in index_html
+        assert (app / 'public/logo.png').is_file()
+        assert 'logo.png`' in preferences
+    target = app / f'public/logo{extension}'
+    assert target.is_file(), target
+    if logo:
+        assert target.read_bytes() == logo.read_bytes()
+    assert not list((app / 'public').glob(f'{slug}*'))
     fallback_icon = app / 'public/favicon.ico'
     if logo and extension == '.ico':
         assert fallback_icon.read_bytes() == logo.read_bytes()
@@ -64,8 +71,8 @@ def validate(project, title, lower, slug, extension='.svg', logo=None, github=No
         assert not fallback_icon.exists()
     else:
         assert fallback_icon.is_file()
-    assert f'{slug}-white{extension}' in (app / 'src/app.vue').read_text()
-    assert f'{slug}{extension}' in preferences
+    assert f'logo{extension}' in (app / 'src/app.vue').read_text()
+    assert f'logo{extension}' in preferences
     assert 'VITE_GLOB_AUTH_API_URL=/api/auth\n' in (app / '.env.production').read_text()
     for path in project.rglob('*'):
         assert '{{' not in str(path.relative_to(project)), path
@@ -141,7 +148,7 @@ with tempfile.TemporaryDirectory(prefix='vben-branding-') as temporary:
     svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path d="M0 0h1v1H0z"/></svg>')
     github = 'https://github.com/example/admin'
     generate('svg-admin', 'brand_name=acme', 'hide_ui_suffix=false', f'logo_path={svg}', f'github_url={github}')
-    validate(output / 'svg-admin', 'Acme', 'acme', 'acme', logo=svg, github=github)
+    validate(output / 'svg-admin', 'Acme', 'acme', 'acme', '.svg', logo=svg, github=github)
     assert not list(output.rglob('should-not-exist'))
     print('PASS custom GitHub URL and exact SVG copy with quoted path', flush=True)
 

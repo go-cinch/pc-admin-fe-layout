@@ -14,10 +14,15 @@ interface Props extends DropdownMenuProps {}
 defineOptions({ name: 'DropdownRadioMenu' });
 withDefaults(defineProps<Props>(), {});
 
+const emit = defineEmits<{
+  select: [value: string];
+}>();
+
 const modelValue = defineModel<string>();
 
 function handleItemClick(value: string) {
   modelValue.value = value;
+  emit('select', value);
 }
 </script>
 <template>

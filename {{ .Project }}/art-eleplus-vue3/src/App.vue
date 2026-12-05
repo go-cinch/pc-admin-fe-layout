@@ -34,6 +34,13 @@
   import en from 'element-plus/es/locale/lang/en'
   import { systemUpgrade } from './utils/sys'
   import { toggleTransition } from './utils/ui/animation'
+  import {
+    BRAND_FAVICON_CACHE_KEY,
+    BRAND_LOGO_SRC,
+    createTintedLogo,
+    readCachedTintedLogo,
+    writeCachedTintedLogo
+  } from './utils/ui/tinted-logo'
   import { checkStorageCompatibility } from './utils/storage'
   import { initializeTheme } from './hooks/core/useTheme'
   import { useSettingStore } from './store/modules/setting'
@@ -90,15 +97,24 @@
   )
   const settingStore = useSettingStore()
 
+  let faviconRevision = 0
   watch(
-    () => settingStore.isDark,
-    (dark) => {
-      document
-        .querySelector('link[rel="icon"][type="image/svg+xml"]')
-        ?.setAttribute(
-          'href',
-          `${import.meta.env.BASE_URL}${dark ? 'go-cinch-white.svg' : 'go-cinch.svg'}`
-        )
+    () => settingStore.systemThemeColor,
+    async (color) => {
+      if (!color) return
+      const revision = ++faviconRevision
+      // 命中缓存时跳过 Canvas 重绘，与 index.html 首屏同步恢复配合消除闪变
+      const cached = readCachedTintedLogo(BRAND_FAVICON_CACHE_KEY, BRAND_LOGO_SRC, color)
+      let href = cached
+      if (!href) {
+        // favicon 是独立文档，读不到 CSS 变量，因此生成已着色的 PNG
+        href = await createTintedLogo(BRAND_LOGO_SRC, color).catch(() => BRAND_LOGO_SRC)
+        if (revision !== faviconRevision) return
+        writeCachedTintedLogo(BRAND_FAVICON_CACHE_KEY, BRAND_LOGO_SRC, color, href)
+      }
+      const icon = document.querySelector('link[rel="icon"]')
+      icon?.setAttribute('type', 'image/png')
+      icon?.setAttribute('href', href)
     },
     { immediate: true }
   )

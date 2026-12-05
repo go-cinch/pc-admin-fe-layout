@@ -25,8 +25,10 @@ export const applicationBrandingPreferences = {
     date: String(new Date().getFullYear()),
   },
   logo: {
-    source: `${import.meta.env.BASE_URL}[[scaffold (fromJSON .Computed.brand).slug scaffold]][[scaffold .Computed.logo_ext scaffold]]`,
-    sourceDark: `${import.meta.env.BASE_URL}[[scaffold (fromJSON .Computed.brand).slug scaffold]]-white[[scaffold .Computed.logo_ext scaffold]]`,
+    source: `${import.meta.env.BASE_URL}logo[[scaffold .Computed.logo_ext scaffold]]`,
+    sourceDark: `${import.meta.env.BASE_URL}logo[[scaffold .Computed.logo_ext scaffold]]`,
+    // A supplied logo keeps its own colors; the built-in PNG is tinted with the theme color.
+    tintSource: [[scaffold if .Scaffold.logo_path scaffold]]''[[scaffold else scaffold]]`${import.meta.env.BASE_URL}logo.png`[[scaffold end scaffold]],
   },
 };
 

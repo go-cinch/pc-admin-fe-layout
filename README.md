@@ -89,7 +89,7 @@ make full PROJECT=acme-admin UI=vben BRAND_NAME=acme \
 | `BRAND_NAME` | `brand_name` | `go cinch` |
 | `HIDE_UI_SUFFIX` | `hide_ui_suffix` | `false` (show `by <UI>`) |
 | `GITHUB_URL` | `github_url` | `https://github.com/<brand-slug>/demos` |
-| `LOGO_PATH` | `logo_path` | Bundled light/dark logos |
+| `LOGO_PATH` | `logo_path` | Bundled `logo.png` (theme-tinted) |
 
 `HIDE_UI_SUFFIX=true` generates `<Brand> Admin` for the browser title, loading
 screen, and wide login header. The narrower login headers use `<Brand> Admin`
@@ -114,8 +114,8 @@ so upgrades can recover existing data.
 
 `LOGO_PATH` must be an absolute path to a readable, non-empty SVG, PNG, JPG, JPEG,
 WebP, GIF, or ICO file. The post-generation hook copies its original bytes to
-`<brand-slug>.<ext>`, `<brand-slug>-white.<ext>` and `<brand-slug>-favicon.<ext>`;
-a single supplied image is used for both themes and the favicon without recoloring.
+`logo.<ext>` (removing the bundled `logo.png` for other formats); a single
+supplied image is used for both themes and the favicon without recoloring.
 Supplying an ICO also replaces `/favicon.ico`. Other formats use the linked
 brand favicon and omit the bundled ICO.
 The original absolute path is not stored in the generated application. Direct

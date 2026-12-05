@@ -57,7 +57,11 @@
 
 @media (1024px <= width < 1181px) {
   .auth-right-wrap {
-    width: calc(100% - 56px);
+    width: min(440px, calc(100% - 56px));
+  }
+
+  .login-wrap {
+    width: min(456px, calc(100% - 56px));
   }
 }
 

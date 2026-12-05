@@ -16,6 +16,8 @@ export * from '@vben-core/popup-ui';
 
 // 给文档用
 export {
+  createTintedLogo,
+  readCachedTintedLogo,
   ScrollArea,
   VbenAvatar,
   VbenButton,
@@ -38,6 +40,8 @@ export {
   VbenSelect,
   VbenSpinner,
   VbenTableAction,
+  VbenTintedLogo,
+  writeCachedTintedLogo,
 } from '@vben-core/shadcn-ui';
 
 export type {

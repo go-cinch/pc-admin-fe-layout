@@ -33,7 +33,13 @@ import { patchPreferences, type PreferencePatch } from "@/api/preferences";
 import { jsonRequest } from "@/api/client";
 import { useTheme } from "./ThemeContext";
 import { setDefaultPageSize } from "@/utils/admin/page-size";
-import { claimAnonymousTheme, clearAnonymousTheme } from "@/utils/pendingTheme";
+import {
+  authLayoutToPosition,
+  claimAnonymousAuthLayout,
+  claimAnonymousTheme,
+  clearAnonymousAuthLayout,
+  clearAnonymousTheme,
+} from "@/utils/pendingTheme";
 import i18n from "@/i18n";
 import { setAdminTimezone } from "@/utils/admin/timezone";
 import { clearLegacyLoginCredentials } from "@/utils/loginAccountHistory";
@@ -178,12 +184,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         if (info.ui_preferences?.tail_pc) {
           const mode = claimAnonymousTheme(sessionStorage, info.id);
-          if (mode) {
-            const saved = await patchPreferences({ theme: { mode } });
+          const authLayout = claimAnonymousAuthLayout(sessionStorage, info.id);
+          if (mode || authLayout) {
+            const saved = await patchPreferences({
+              ...(mode ? { theme: { mode } } : {}),
+              ...(authLayout ? { app: { auth_page_layout: authLayout } } : {}),
+            });
             current();
             info = { ...info, ui_preferences: saved.ui_preferences };
-            clearAnonymousTheme(sessionStorage);
+            if (mode) clearAnonymousTheme(sessionStorage);
+            if (authLayout) clearAnonymousAuthLayout(sessionStorage);
           }
+          const savedPosition = authLayoutToPosition(
+            info.ui_preferences.tail_pc.app?.auth_page_layout,
+          );
+          if (savedPosition)
+            localStorage.setItem("auth-panel-position", savedPosition);
         }
         current();
         if (
@@ -319,6 +335,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setTheme(mode === "auto" ? (system.matches ? "dark" : "light") : mode);
     apply();
     if (settings) {
+      const savedPosition = authLayoutToPosition(
+        settings.app?.auth_page_layout,
+      );
+      if (savedPosition)
+        localStorage.setItem("auth-panel-position", savedPosition);
       setDefaultPageSize(settings.custom.default_table_size);
       const root = document.documentElement;
       root.style.setProperty("--tail-radius", settings.theme.radius + "rem");

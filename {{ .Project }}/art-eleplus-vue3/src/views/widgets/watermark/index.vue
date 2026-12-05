@@ -55,17 +55,23 @@
 
 <script setup lang="ts">
   import { useSettingStore } from '@/store/modules/setting'
+  import { BRAND_LOGO_SRC, createTintedLogo } from '@/utils/ui/tinted-logo'
 
   defineOptions({ name: 'Watermark' })
 
   const settingStore = useSettingStore()
 
   /**
-   * 水印图片 URL
+   * 水印图片 URL，颜色跟随系统主题色
    */
-  const watermarkImage = computed(
-    () =>
-      `${import.meta.env.BASE_URL}${settingStore.isDark ? 'go-cinch-white.svg' : 'go-cinch.svg'}`
+  const watermarkImage = ref(BRAND_LOGO_SRC)
+  watch(
+    () => settingStore.systemThemeColor,
+    async (color) => {
+      const image = await createTintedLogo(BRAND_LOGO_SRC, color, 128).catch(() => BRAND_LOGO_SRC)
+      if (color === settingStore.systemThemeColor) watermarkImage.value = image
+    },
+    { immediate: true }
   )
 
   /**

@@ -218,6 +218,18 @@ export function createUIPreferenceSync() {
     await flush();
   }
 
+  function applyPendingSelection(acceptedAt = Date.now()) {
+    const recent = readPending(acceptedAt);
+    const base = currentDefaults();
+    const patch: UIPreferences = {};
+    for (const [path, entry] of Object.entries(recent)) {
+      const [group, key] = path.split('.') as [string, string];
+      const next = entry.value ?? base[group]?.[key];
+      if (next !== undefined) (patch[group] ??= {})[key] = next;
+    }
+    if (Object.keys(patch).length > 0) applyUIPreferences(patch);
+  }
+
   function reset() {
     generation++;
     if (timer) clearTimeout(timer);
@@ -230,5 +242,5 @@ export function createUIPreferenceSync() {
     inFlightReset = false;
     isCurrent = () => false;
   }
-  return { select, sync, flush, reset };
+  return { applyPendingSelection, select, sync, flush, reset };
 }

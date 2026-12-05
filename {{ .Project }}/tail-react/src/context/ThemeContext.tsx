@@ -2,6 +2,7 @@
 
 import type React from "react";
 import { createContext, useState, useContext, useEffect } from "react";
+import { syncBrandFavicon } from "@/utils/tintedLogo";
 
 type Theme = "light" | "dark";
 
@@ -34,10 +35,6 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     if (isInitialized) {
       localStorage.setItem("theme", theme);
-      document.querySelector('link[rel="icon"][type="image/svg+xml"]')?.setAttribute(
-        "href",
-        `${import.meta.env.BASE_URL}images/logo/${theme === "dark" ? "go-cinch-white.svg" : "go-cinch.svg"}`,
-      );
       if (theme === "dark") {
         document.documentElement.classList.add("dark");
         document.documentElement.setAttribute("data-color-scheme", "dark");
@@ -45,6 +42,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
         document.documentElement.classList.remove("dark");
         document.documentElement.setAttribute("data-color-scheme", "light");
       }
+      void syncBrandFavicon();
     }
   }, [theme, isInitialized]);
 
