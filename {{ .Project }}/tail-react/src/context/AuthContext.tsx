@@ -196,7 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (authLayout) clearAnonymousAuthLayout(sessionStorage);
           }
           const savedPosition = authLayoutToPosition(
-            info.ui_preferences.tail_pc.app?.auth_page_layout,
+            info.ui_preferences?.tail_pc?.app?.auth_page_layout,
           );
           if (savedPosition)
             localStorage.setItem("auth-panel-position", savedPosition);
