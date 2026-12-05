@@ -23,11 +23,11 @@ cd pc-admin-fe-layout
 make full PROJECT=my-admin
 # Equivalent explicit UI selection with a custom output directory
 make full PROJECT=my-admin UI=vben-antd-vue3 OUTPUT_DIR=/path/to/projects
-# Generate the React option (npm lockfile retained)
+# Generate the React option (pnpm lockfile retained)
 make full PROJECT=my-admin UI=tail-react OUTPUT_DIR=/path/to/projects
 # Generate the Art Design Pro option (pnpm lockfile retained)
 make full PROJECT=my-admin UI=art-eleplus-vue3 OUTPUT_DIR=/path/to/projects
-# Generate the shadcn/ui option (Bun lockfile retained)
+# Generate the shadcn/ui option (pnpm lockfile retained)
 make full PROJECT=my-admin UI=shadcn-react OUTPUT_DIR=/path/to/projects
 # Supported alias
 make full PROJECT=my-admin UI=vben

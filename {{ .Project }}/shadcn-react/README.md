@@ -7,8 +7,8 @@ Next.js 16 + React 19 + Shadcn/Tailwind administration frontend for the Go Cinch
 The Auth upstream defaults to `http://127.0.0.1:8080`. Next.js rewrites browser requests from `/api/auth/*` to that backend and removes the `/api/auth` prefix.
 
 ```bash
-npm install
-npm run dev
+pnpm install --frozen-lockfile
+pnpm run dev
 ```
 
 Open `http://localhost:[[scaffold .Computed.http_port scaffold]]`. Override
@@ -31,10 +31,10 @@ See `env.example.txt` for the remaining optional variables.
 ## Verification
 
 ```bash
-npm run typecheck
-npm run lint
-NEXT_PUBLIC_SENTRY_DISABLED=true npm run build
-node --test scripts/registration-login.test.mjs # Node.js 24 or later
+pnpm run typecheck
+pnpm run lint
+pnpm test
+pnpm run build
 ```
 
 The access token remains in memory and the rotating refresh token is persisted separately. Login history stores only the ten most recent unique account names for the current hostname. Passwords normally start empty and are never persisted. Immediately after successful registration, the new username and password fill the login form once through memory only. Refreshing or reopening login clears the password, and selecting a historical account clears it. Registration alone does not add an account to login history. Legacy remembered credentials are deleted at startup.

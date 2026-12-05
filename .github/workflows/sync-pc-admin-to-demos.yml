@@ -157,8 +157,8 @@ jobs:
         with:
           node-version: "24.16.0"
 
-      - name: Install frontend package managers
-        run: npm install --global "pnpm@${PNPM_VERSION}" bun
+      - name: Install pnpm
+        run: npm install --global "pnpm@${PNPM_VERSION}"
 
       - name: Verify generated admin frontend demo
         working-directory: demos/${{ matrix.name }}
@@ -166,9 +166,9 @@ jobs:
           DEMO_PROJECT: ${{ matrix.name }}
         run: |
           set -euo pipefail
+          pnpm install --frozen-lockfile
           case "$DEMO_PROJECT" in
             vben-antd-vue3)
-              pnpm install --frozen-lockfile
               pnpm check:type
               pnpm exec vitest run --dom \
                 apps/web-antd/src/api/core/auth.test.ts \
@@ -176,16 +176,17 @@ jobs:
                 apps/web-antd/src/api/system/index.test.ts
               ;;
             art-eleplus-vue3)
-              pnpm install --frozen-lockfile
+              pnpm test
               pnpm run build
               ;;
             shadcn-react)
-              bun install --frozen-lockfile
-              bun run build
+              pnpm run typecheck
+              pnpm test
+              pnpm run build
               ;;
             tail-react)
-              npm ci
-              npm run build
+              pnpm test
+              pnpm run build
               ;;
           esac
 

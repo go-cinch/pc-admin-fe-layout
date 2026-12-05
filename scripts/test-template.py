@@ -30,6 +30,17 @@ def run(args, success=True):
     return result
 
 
+SHARED_JWE = LAYOUT / 'shared' / 'jwe.ts'
+
+
+def assert_shared_jwe(project, relative_path):
+    jwe = project / relative_path
+    assert jwe.is_file() and not jwe.is_symlink(), jwe
+    text = jwe.read_text()
+    assert 'RSA-OAEP-256' in text and 'A256GCM' in text
+    assert jwe.read_bytes() == SHARED_JWE.read_bytes(), jwe
+
+
 def assert_shared_agents(project):
     agents = (project / 'AGENTS.md').read_text()
     prefix = '<!-- BEGIN SHARED FRONTEND RULES -->\n\n' + (LAYOUT / 'AGENTS.md').read_text() + '\n<!-- END SHARED FRONTEND RULES -->\n'
@@ -131,6 +142,7 @@ def validate_vben(project_root, production_api_url='/api/auth',
     assert "|| '/api/auth'" in request
     assert "VITE_GLOB_ORDER_API_URL || '/api/order'" in request
     assert 'export function createServiceRequestClient' in request
+    assert_shared_jwe(project, 'apps/web-antd/src/api/core/jwe.ts')
     agents = (project / 'AGENTS.md').read_text()
     assert agents.split('## ', 1)[1].startswith('1. Route API requests through a client for each service')
     assert "authRequestClient.get('/info')" in agents
@@ -150,14 +162,14 @@ def validate_tail(project, production_api_url=DEFAULT_PRODUCTION_API_URL,
     assert not (project / 'vben-antd-vue3').exists()
     assert (project / 'LICENSE_TAIL').is_file()
     assert (project / 'src/App.tsx').is_file()
-    assert (project / 'src/api/jwe.ts').is_file()
+    assert_shared_jwe(project, 'src/api/jwe.ts')
     assert (project / 'src/pages/System/SystemManagement.tsx').is_file()
     assert not (project / 'apps').exists()
     package = json.loads((project / 'package.json').read_text())
-    lock = json.loads((project / 'package-lock.json').read_text())
     assert package['name'] == project.name
-    assert lock['name'] == project.name
-    assert lock['packages']['']['name'] == project.name
+    assert package['packageManager'] == 'pnpm@11.16.0'
+    assert (project / 'pnpm-lock.yaml').is_file()
+    assert not (project / 'package-lock.json').exists()
     assert not any((project / x).exists() for x in ['node_modules', '.git', 'dist'])
     assert_artifacts_excluded(project)
     vite = (project / 'vite.config.ts').read_text()
@@ -187,6 +199,7 @@ def validate_art(project, production_api_url=DEFAULT_PRODUCTION_API_URL,
     assert not (project / 'apps').exists()
     package = json.loads((project / 'package.json').read_text())
     assert package['name'] == project.name
+    assert package['packageManager'] == 'pnpm@11.16.0'
     assert (project / 'pnpm-lock.yaml').is_file()
     assert not any((project / x).exists() for x in ['node_modules', '.git', 'dist'])
     assert_artifacts_excluded(project)
@@ -203,7 +216,8 @@ def validate_art(project, production_api_url=DEFAULT_PRODUCTION_API_URL,
     client = (project / 'src/api/auth-service.ts').read_text()
     assert 'VITE_GLOB_AUTH_API_URL' in client and "'/api/auth'" in client
     assert "'Accept-Language'" in client
-    assert 'RSA-OAEP-256' in client and 'A256GCM' in client
+    assert "from './jwe'" in client
+    assert_shared_jwe(project, 'src/api/jwe.ts')
     assert 'VITE_API_URL' not in ''.join(
         path.read_text() for path in project.rglob('*')
         if path.is_file() and path.suffix in {'.ts', '.vue'}
@@ -223,9 +237,12 @@ def validate_shadcn(project, production_api_url=DEFAULT_PRODUCTION_API_URL,
     assert not (project / 'apps').exists()
     package = json.loads((project / 'package.json').read_text())
     assert package['name'] == project.name
+    assert package['packageManager'] == 'pnpm@11.16.0'
     assert package['scripts']['dev'] == 'next dev -p 3000'
     assert package['scripts']['start'] == 'next start -p 3000'
-    assert (project / 'bun.lock').is_file()
+    assert (project / 'pnpm-lock.yaml').is_file()
+    assert not (project / 'bun.lock').exists()
+    assert not (project / 'package-lock.json').exists()
     assert not any((project / x).exists() for x in ['node_modules', '.git', '.next'])
     assert_artifacts_excluded(project)
     production_env = (project / '.env.production').read_text()
@@ -238,7 +255,8 @@ def validate_shadcn(project, production_api_url=DEFAULT_PRODUCTION_API_URL,
     client = (project / 'src/features/auth/api.ts').read_text()
     assert "API_BASE = process.env.NEXT_PUBLIC_AUTH_API_URL || '/api/auth'" in client
     assert "'Accept-Language'" in client
-    assert 'RSA-OAEP-256' in client and 'A256GCM' in client
+    assert "from './jwe'" in client
+    assert_shared_jwe(project, 'src/features/auth/jwe.ts')
     assert_template_integrity(SHADCN_TEMPLATE, project)
 
 

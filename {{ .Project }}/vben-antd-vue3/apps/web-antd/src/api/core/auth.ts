@@ -1,14 +1,12 @@
-import type { JWK } from 'jose';
-
 import type {
   RequestErrorFeedback,
   ServiceRequestConfig,
 } from '#/api/request-types';
 import type { UIPreferences } from '#/store/ui-preferences-contract';
 
-import { $t } from '@vben/locales';
+import type { CredentialPurpose } from './jwe';
 
-import { CompactEncrypt, importJWK } from 'jose';
+import { $t } from '@vben/locales';
 
 import {
   authInlineVerificationRequestClient,
@@ -20,6 +18,11 @@ import {
   authVerificationRequestClient,
 } from '#/api/request';
 import { VerificationCancelled } from '#/security/verification-prompt';
+
+import {
+  isAuthenticatedCredentialPurpose,
+  sealChallengeCredential,
+} from './jwe';
 
 export interface SystemProperties {
   registration_enabled: boolean;
@@ -86,7 +89,7 @@ export namespace AuthApi {
     challenge_id: string;
     expired_at: number;
     key_id: string;
-    public_key: JWK;
+    public_key: JsonWebKey;
   }
 
   export interface EncryptedCredentialParams {
@@ -141,41 +144,14 @@ export namespace AuthApi {
   }
 }
 
-type CredentialPurpose =
-  | 'email_bind'
-  | 'email_unbind'
-  | 'login'
-  | 'password_change'
-  | 'password_reset'
-  | 'register'
-  | 'sensitive'
-  | 'totp_setup';
-
-const credentialTypes = {
-  login: 'login+jwe',
-  sensitive: 'sensitive+jwe',
-  email_bind: 'email-bind+jwe',
-  email_unbind: 'email-unbind+jwe',
-  totp_setup: 'totp-setup+jwe',
-  password_change: 'password+jwe',
-  password_reset: 'password-reset+jwe',
-  register: 'register+jwe',
-} as const satisfies Record<CredentialPurpose, string>;
-
 const inlineFeedback: ServiceRequestConfig = { suppressErrorMessage: true };
 
 async function encryptCredential(
   purpose: CredentialPurpose,
   payload: Record<string, unknown>,
   ...requestOptions: [config?: ServiceRequestConfig]
-) {
-  const authenticated =
-    purpose === 'sensitive' ||
-    purpose === 'email_bind' ||
-    purpose === 'email_unbind' ||
-    purpose === 'password_change' ||
-    purpose === 'password_reset' ||
-    purpose === 'totp_setup';
+): Promise<AuthApi.EncryptedCredentialParams> {
+  const authenticated = isAuthenticatedCredentialPurpose(purpose);
   const challengeClient = authenticated
     ? authRequestClient
     : authPublicRequestClient;
@@ -184,22 +160,7 @@ async function encryptCredential(
     { purpose },
     ...requestOptions,
   );
-  const publicKey = await importJWK(challenge.public_key, 'RSA-OAEP-256');
-  const plaintext = new TextEncoder().encode(
-    JSON.stringify({ challenge_id: challenge.challenge_id, ...payload }),
-  );
-  const credential = await new CompactEncrypt(plaintext)
-    .setProtectedHeader({
-      alg: 'RSA-OAEP-256',
-      enc: 'A256GCM',
-      kid: challenge.key_id,
-      typ: credentialTypes[purpose],
-    })
-    .encrypt(publicKey);
-  return {
-    challenge_id: challenge.challenge_id,
-    credential,
-  } satisfies AuthApi.EncryptedCredentialParams;
+  return sealChallengeCredential(challenge, purpose, payload);
 }
 
 /**

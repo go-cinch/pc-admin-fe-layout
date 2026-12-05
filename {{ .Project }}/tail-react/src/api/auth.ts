@@ -8,7 +8,12 @@ import {
   type LoginResult,
 } from "./client";
 import type { TailPreferences } from "./preferences";
-import { compactEncrypt, type CredentialChallenge } from "./jwe";
+import {
+  isAuthenticatedCredentialPurpose,
+  sealChallengeCredential,
+  type CredentialChallenge,
+  type CredentialPurpose,
+} from "./jwe";
 import {
   clearLegacyLoginCredentials,
   recordLoginAccount,
@@ -63,23 +68,17 @@ export interface UserInfo {
 }
 
 export async function encryptedCredential(
-  purpose: Parameters<typeof compactEncrypt>[1],
+  purpose: CredentialPurpose,
   payload: Record<string, unknown>,
 ) {
-  const normalized = { ...payload };
-  if (typeof normalized.username === "string")
-    normalized.username = normalized.username.trim();
-  const authenticated = purpose !== "login" && purpose !== "register";
+  const authenticated = isAuthenticatedCredentialPurpose(purpose);
   const challenge = await jsonRequest<CredentialChallenge>(
     authenticated ? "/challenge" : "/pub/challenge",
     "POST",
     { purpose },
     { auth: authenticated },
   );
-  return {
-    challenge_id: challenge.challenge_id,
-    credential: await compactEncrypt(challenge, purpose, normalized),
-  };
+  return sealChallengeCredential(challenge, purpose, payload);
 }
 
 export async function login(data: {

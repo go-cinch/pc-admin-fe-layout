@@ -41,23 +41,45 @@ const encryption = vi.hoisted(() => ({
   plaintext: undefined as Uint8Array | undefined,
 }));
 
-vi.mock('jose', () => ({
-  CompactEncrypt: class {
-    constructor(plaintext: Uint8Array) {
-      encryption.plaintext = plaintext;
-    }
-
-    encrypt() {
-      return Promise.resolve('encrypted-password-change');
-    }
-
-    setProtectedHeader(header: Record<string, unknown>) {
-      encryption.header = header;
-      return this;
-    }
-  },
-  importJWK: vi.fn().mockResolvedValue({}),
-}));
+vi.mock('./jwe', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./jwe')>();
+  const mockEncrypt = vi.fn(
+    async (
+      challenge: { challenge_id: string; key_id: string },
+      purpose: keyof typeof actual.CREDENTIAL_TYPES,
+      payload: Record<string, unknown>,
+    ) => {
+      const normalized = actual.normalizeCredentialPayload(payload);
+      encryption.header = {
+        alg: 'RSA-OAEP-256',
+        enc: 'A256GCM',
+        kid: challenge.key_id,
+        typ: actual.CREDENTIAL_TYPES[purpose],
+      };
+      encryption.plaintext = new TextEncoder().encode(
+        JSON.stringify({
+          challenge_id: challenge.challenge_id,
+          ...normalized,
+        }),
+      );
+      return 'encrypted-password-change';
+    },
+  );
+  return {
+    ...actual,
+    compactEncrypt: mockEncrypt,
+    sealChallengeCredential: vi.fn(
+      async (
+        challenge: { challenge_id: string; key_id: string },
+        purpose: keyof typeof actual.CREDENTIAL_TYPES,
+        payload: Record<string, unknown>,
+      ) => ({
+        challenge_id: challenge.challenge_id,
+        credential: await mockEncrypt(challenge, purpose, payload),
+      }),
+    ),
+  };
+});
 
 vi.mock('#/api/request', () => ({
   authPublicRequestClient: {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compactEncrypt } from "../src/api/jwe.ts";
+import { CREDENTIAL_TYPES, compactEncrypt } from "../src/api/jwe.ts";
 const decode = (value) => Buffer.from(value, "base64url");
 test("Auth can decrypt the selected credential purpose and the unmodified password", async () => {
   const rsa = await crypto.subtle.generateKey(
@@ -19,15 +19,12 @@ test("Auth can decrypt the selected credential purpose and the unmodified passwo
     challenge_id: "test-id",
     expired_at: 100,
   };
-  for (const [purpose, typ] of [
-    ["login", "login+jwe"],
-    ["totp_setup", "totp-setup+jwe"],
-    ["sensitive", "sensitive+jwe"],
-    ["email_bind", "email-bind+jwe"],
-    ["email_unbind", "email-unbind+jwe"],
-  ]) {
+  for (const [purpose, typ] of Object.entries(CREDENTIAL_TYPES)) {
     const [header, key, iv, data, tag] = (
-      await compactEncrypt(challenge, purpose, { password: " test input " })
+      await compactEncrypt(challenge, purpose, {
+        username: "  admin  ",
+        password: " test input ",
+      })
     ).split(".");
     assert.deepEqual(JSON.parse(decode(header)), {
       alg: "RSA-OAEP-256",
@@ -55,6 +52,7 @@ test("Auth can decrypt the selected credential purpose and the unmodified passwo
     );
     assert.deepEqual(JSON.parse(new TextDecoder().decode(result)), {
       challenge_id: "test-id",
+      username: "admin",
       password: " test input ",
     });
   }

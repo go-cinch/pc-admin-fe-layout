@@ -5,10 +5,13 @@ import {
 } from '@/utils/admin/request-error'
 import { localeTag } from '@/locales/choices'
 import { installSensitiveOperations } from './sensitive-operation'
-import type { JWK } from 'jose'
-
+import {
+  isAuthenticatedCredentialPurpose,
+  sealChallengeCredential,
+  type CredentialChallenge,
+  type CredentialPurpose
+} from './jwe'
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios'
-import { CompactEncrypt, importJWK } from 'jose'
 
 import { i18n } from '@/locales/instance'
 import { useUserStore } from '@/store/modules/user'
@@ -29,12 +32,7 @@ export interface PointCaptchaChallenge {
   width: number
 }
 
-export interface CredentialChallenge {
-  challenge_id: string
-  expired_at: number
-  key_id: string
-  public_key: JWK
-}
+export type { CredentialChallenge, CredentialPurpose } from './jwe'
 
 export interface SessionResult {
   access_token: string
@@ -78,27 +76,6 @@ export interface LoginParams {
   password?: string
   slider_proof?: string
   username: string
-}
-
-export type CredentialPurpose =
-  | 'login'
-  | 'register'
-  | 'password_change'
-  | 'password_reset'
-  | 'totp_setup'
-  | 'email_bind'
-  | 'email_unbind'
-  | 'sensitive'
-
-const credentialTypes: Record<CredentialPurpose, string> = {
-  totp_setup: 'totp-setup+jwe',
-  email_bind: 'email-bind+jwe',
-  email_unbind: 'email-unbind+jwe',
-  sensitive: 'sensitive+jwe',
-  login: 'login+jwe',
-  register: 'register+jwe',
-  password_change: 'password+jwe',
-  password_reset: 'password-reset+jwe'
 }
 
 const authApiURL = import.meta.env.VITE_GLOB_AUTH_API_URL || '/api/auth'
@@ -215,25 +192,11 @@ export async function encryptCredential(
   purpose: CredentialPurpose,
   payload: Record<string, unknown>
 ) {
-  const normalized = { ...payload }
-  if (typeof normalized.username === 'string') normalized.username = normalized.username.trim()
-  const authenticated = purpose !== 'login' && purpose !== 'register'
+  const authenticated = isAuthenticatedCredentialPurpose(purpose)
   const api = authenticated ? client : publicClient
   const path = authenticated ? '/challenge' : '/pub/challenge'
   const { data: challenge } = await api.post<CredentialChallenge>(path, { purpose })
-  const key = await importJWK(challenge.public_key, 'RSA-OAEP-256')
-  const plaintext = new TextEncoder().encode(
-    JSON.stringify({ challenge_id: challenge.challenge_id, ...normalized })
-  )
-  const credential = await new CompactEncrypt(plaintext)
-    .setProtectedHeader({
-      alg: 'RSA-OAEP-256',
-      enc: 'A256GCM',
-      kid: challenge.key_id,
-      typ: credentialTypes[purpose]
-    })
-    .encrypt(key)
-  return { challenge_id: challenge.challenge_id, credential }
+  return sealChallengeCredential(challenge, purpose, payload)
 }
 
 export async function login(data: LoginParams) {

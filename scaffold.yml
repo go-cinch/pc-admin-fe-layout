@@ -9,8 +9,8 @@ messages:
 
     Next steps:
       cd {{ .Scaffold.Project }}
-      install dependencies with the generated project's locked package manager
-      start the generated project's development server
+      pnpm install --frozen-lockfile
+      pnpm run dev
 
     Browser API base: /api/auth
 

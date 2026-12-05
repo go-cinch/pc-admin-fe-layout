@@ -1,4 +1,10 @@
 import { sensitiveTarget, sendSensitiveRequest } from './sensitive';
+import {
+  isAuthenticatedCredentialPurpose,
+  sealChallengeCredential,
+  type CredentialChallenge,
+  type CredentialPurpose
+} from './jwe';
 import type { Settings } from '@/features/preferences/model';
 import { gatewayMessage, notifyRequestFailure } from '@/features/admin/request-error';
 import { clearLegacyLoginCredentials, recordLoginAccount } from './account-history';
@@ -59,38 +65,12 @@ export interface PointCaptcha {
   width: number;
 }
 
-function base64url(value: Uint8Array | string) {
-  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
-  let binary = '';
-  bytes.forEach((byte) => {
-    binary += String.fromCharCode(byte);
-  });
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/g, '');
-}
-
 export async function encryptCredential(
-  purpose:
-    | 'login'
-    | 'register'
-    | 'password_change'
-    | 'password_reset'
-    | 'totp_setup'
-    | 'email_bind'
-    | 'email_unbind'
-    | 'sensitive',
+  purpose: CredentialPurpose,
   payload: Record<string, unknown>
 ) {
-  const normalized = { ...payload };
-  for (const key of ['username', 'password', 'old_password', 'new_password']) {
-    const value = normalized[key];
-    if (typeof value === 'string') normalized[key] = value.trim();
-  }
-  const authenticated = purpose !== 'login' && purpose !== 'register';
-  const challenge = await request<{
-    challenge_id: string;
-    key_id: string;
-    public_key: JsonWebKey;
-  }>(
+  const authenticated = isAuthenticatedCredentialPurpose(purpose);
+  const challenge = await request<CredentialChallenge>(
     authenticated ? '/challenge' : '/pub/challenge',
     {
       method: 'POST',
@@ -98,62 +78,7 @@ export async function encryptCredential(
     },
     authenticated
   );
-  const header = base64url(
-    JSON.stringify({
-      alg: 'RSA-OAEP-256',
-      enc: 'A256GCM',
-      kid: challenge.key_id,
-      typ: {
-        login: 'login+jwe',
-        register: 'register+jwe',
-        password_change: 'password+jwe',
-        password_reset: 'password-reset+jwe',
-        email_bind: 'email-bind+jwe',
-        email_unbind: 'email-unbind+jwe',
-        totp_setup: 'totp-setup+jwe',
-        sensitive: 'sensitive+jwe'
-      }[purpose]
-    })
-  );
-  const cek = crypto.getRandomValues(new Uint8Array(32));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const rsaKey = await crypto.subtle.importKey(
-    'jwk',
-    challenge.public_key,
-    { name: 'RSA-OAEP', hash: 'SHA-256' },
-    false,
-    ['encrypt']
-  );
-  const encryptedKey = new Uint8Array(
-    await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, rsaKey, cek)
-  );
-  const aesKey = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
-  const sealed = new Uint8Array(
-    await crypto.subtle.encrypt(
-      {
-        name: 'AES-GCM',
-        iv,
-        additionalData: new TextEncoder().encode(header),
-        tagLength: 128
-      },
-      aesKey,
-      new TextEncoder().encode(
-        JSON.stringify({ challenge_id: challenge.challenge_id, ...normalized })
-      )
-    )
-  );
-  const ciphertext = sealed.slice(0, -16);
-  const tag = sealed.slice(-16);
-  return {
-    challenge_id: challenge.challenge_id,
-    credential: [
-      header,
-      base64url(encryptedKey),
-      base64url(iv),
-      base64url(ciphertext),
-      base64url(tag)
-    ].join('.')
-  };
+  return sealChallengeCredential(challenge, purpose, payload);
 }
 
 async function parseError(response: Response) {

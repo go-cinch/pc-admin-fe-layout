@@ -50,10 +50,10 @@ src/
 - **React Router v8** (`react-router`) for client-side routing via `BrowserRouter`.
 - **react-i18next v17** + **i18next v26** for English and Chinese localization.
 - **Tailwind CSS v4** — configured entirely through `src/index.css`; **no `tailwind.config` file exists**.
-- **react-apexcharts** for charts, **@fullcalendar/react** for the calendar, **Swiper** for carousels.
+- **react-apexcharts** for charts.
 - **react-helmet-async** (`PageMeta`) for per-page `<title>` and `<meta description>`.
 - Path alias: `@/*` → `src/*` (configured in `tsconfig.app.json` + `vite.config.ts`).
-- Scripts: `npm run dev` (Vite dev server), `npm run build` (tsc + Vite), `npm run lint`.
+- Scripts: `pnpm run dev` (Vite dev server), `pnpm run build` (tsc + Vite), `pnpm run lint`, `pnpm test`.
 - Node >= 20.19.0 || >= 22.12.0 required (Vite 8 requirement).
 
 ## Routing Conventions

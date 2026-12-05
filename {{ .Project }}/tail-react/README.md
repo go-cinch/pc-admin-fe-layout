@@ -8,8 +8,6 @@ With TailAdmin, you get access to all the necessary dashboard UI components, ele
 feature-rich and complete dashboard or admin panel. Whether you're building dashboard or admin panel for a complex web
 application or a simple website, TailAdmin is the perfect solution to help you get up and running quickly.
 
-![TailAdmin React.js Dashboard Preview](./banner.png)
-
 ## Overview
 
 TailAdmin provides essential UI components and layouts for building feature-rich, data-driven admin dashboards and
@@ -45,10 +43,10 @@ control panels. It's built on:
 The generated Tail React app uses port `[[scaffold .Computed.http_port scaffold]]` and targets Auth at `http://127.0.0.1:8080` by default. Set `AUTH_PROXY_TARGET` in `.env.development.local` to the Auth deployment that owns the test data. Public options and effective account preferences select `ui=tail_pc`; sparse settings updates and resets use `metadata.ui_preferences.tail_pc`. Authenticator QR codes are rendered locally.
 
 ```sh
-npm ci
-npm test
-npm run build
-npm run dev -- --host 127.0.0.1 --strictPort
+pnpm install --frozen-lockfile
+pnpm test
+pnpm run build
+pnpm run dev -- --host 127.0.0.1 --strictPort
 ```
 
 The independent Playwright suite is named `tail-react`. From the E2E repository, set `E2E_BASE_URL` to the frontend address and configure the deployment's test flags, then run `make -C tests/tail-react concurrency E2E_WORKERS=3`.
@@ -74,16 +72,12 @@ git clone https://github.com/TailAdmin/free-react-tailwind-admin-dashboard.git
 1. Install dependencies:
 
     ```bash
-    npm install
-    # or
-    yarn install
+    pnpm install
     ```
 
 2. Start the development server:
     ```bash
-    npm run dev
-    # or
-    yarn dev
+    pnpm run dev
     ```
 
 ## Components

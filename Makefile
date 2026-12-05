@@ -128,7 +128,7 @@ local:
 	if [ ! -e "$$local_env_file" ]; then \
 		local_port='$(subst ','"'"',$(strip $(HTTP_PORT)))'; \
 		if [ "$$selected_ui" = 'shadcn-react' ]; then \
-			printf 'AUTH_PROXY_TARGET=%s\nPORT=%s\nNEXT_PUBLIC_APP_URL=http://localhost:%s\nNEXT_PUBLIC_SENTRY_DISABLED=true\n' '$(subst ','"'"',$(AUTH_PROXY_TARGET))' "$$local_port" "$$local_port" > "$$local_env_file"; \
+			printf 'AUTH_PROXY_TARGET=%s\nPORT=%s\nNEXT_PUBLIC_APP_URL=http://localhost:%s\n' '$(subst ','"'"',$(AUTH_PROXY_TARGET))' "$$local_port" "$$local_port" > "$$local_env_file"; \
 		else \
 			printf 'AUTH_PROXY_TARGET=%s\nVITE_PORT=%s\n__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=preview-local.go-cinch.top\n' '$(subst ','"'"',$(AUTH_PROXY_TARGET))' "$$local_port" > "$$local_env_file"; \
 		fi; \

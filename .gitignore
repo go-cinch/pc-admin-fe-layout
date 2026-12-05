@@ -20,3 +20,7 @@ dist.war
 coverage/
 .eslintcache
 .stylelintcache
+.next/
+out/
+build/
+*.tsbuildinfo
