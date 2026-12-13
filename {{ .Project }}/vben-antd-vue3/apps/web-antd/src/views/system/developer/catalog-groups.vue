@@ -6,7 +6,15 @@ import type { Catalog } from './catalog-model';
 import type { LoadFailure } from '#/api/request-error';
 import type { SystemSummaryGroup } from '#/api/system/insights';
 
-import { computed, onActivated, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 import { i18n } from '@vben/locales';
@@ -49,6 +57,27 @@ const { ui } = useCatalogEditor();
 const loading = ref(false);
 const failed = ref<LoadFailure>(false);
 const counts = ref<SystemSummaryGroup[]>([]);
+const workspaceContainer = ref<HTMLElement>();
+const detailContainer = ref<HTMLElement>();
+const detailMinHeight = ref<number>();
+let scrollSettleTimer: ReturnType<typeof setTimeout> | undefined;
+let activeScrollParent: HTMLElement | undefined;
+let activeScrollEndListener: (() => void) | undefined;
+
+function clearDetailMinHeight() {
+  clearTimeout(scrollSettleTimer);
+  scrollSettleTimer = undefined;
+  if (activeScrollParent && activeScrollEndListener) {
+    activeScrollParent.removeEventListener(
+      'scrollend',
+      activeScrollEndListener,
+    );
+  }
+  activeScrollParent = undefined;
+  activeScrollEndListener = undefined;
+  detailMinHeight.value = undefined;
+}
+onBeforeUnmount(clearDetailMinHeight);
 const selected = computed({
   get: () => ui.value.group || undefined,
   set: (word: string | undefined) => {
@@ -216,10 +245,63 @@ function remove(word: string) {
   });
 }
 onMounted(refreshCounts);
+watch(
+  () => [selected.value, editing.value],
+  async () => {
+    const workspace = workspaceContainer.value;
+    const scrollParent = workspace?.closest<HTMLElement>(
+      '[data-layout-region="scroll"]',
+    );
+    const previousHeight = detailContainer.value?.offsetHeight ?? 0;
+    const workspaceTop =
+      workspace && scrollParent
+        ? workspace.getBoundingClientRect().top -
+          scrollParent.getBoundingClientRect().top
+        : 0;
+    const prefersReducedMotion =
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+    clearDetailMinHeight();
+    if (
+      scrollParent &&
+      workspaceTop < 0 &&
+      !prefersReducedMotion &&
+      previousHeight > 0
+    ) {
+      detailMinHeight.value = previousHeight;
+    }
+
+    await nextTick();
+    if (!workspace || !scrollParent) return;
+    const currentTop =
+      workspace.getBoundingClientRect().top -
+      scrollParent.getBoundingClientRect().top;
+    if (currentTop >= 0) {
+      clearDetailMinHeight();
+      return;
+    }
+    const targetTop = Math.max(0, scrollParent.scrollTop + currentTop - 12);
+    if (typeof scrollParent.scrollTo === 'function') {
+      scrollParent.scrollTo({
+        top: targetTop,
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
+    } else {
+      scrollParent.scrollTop = targetTop;
+    }
+    if (detailMinHeight.value) {
+      const release = () => clearDetailMinHeight();
+      activeScrollParent = scrollParent;
+      activeScrollEndListener = release;
+      scrollParent.addEventListener('scrollend', release, { once: true });
+      scrollSettleTimer = setTimeout(release, 450);
+    }
+  },
+);
 </script>
 
 <template>
-  <div class="catalog-group-workspace">
+  <div ref="workspaceContainer" class="catalog-group-workspace">
     <ActionGroupNav
       :counts-unavailable="loading || !!failed"
       :groups="groups"
@@ -234,7 +316,21 @@ onMounted(refreshCounts);
       @select="selected = $event"
       @create="edit()"
     />
-    <section class="catalog-group-detail">
+    <section
+      ref="detailContainer"
+      class="catalog-group-detail"
+      :style="
+        detailMinHeight ? { minHeight: `${detailMinHeight}px` } : undefined
+      "
+    >
+      <div
+        :key="
+          editing
+            ? `edit:${original ?? 'new'}`
+            : (current?.name ?? 'empty')
+        "
+        class="catalog-resource-body"
+      >
       <Alert
         v-if="failed"
         type="warning"
@@ -343,6 +439,7 @@ onMounted(refreshCounts);
         :image="Empty.PRESENTED_IMAGE_SIMPLE"
         :description="$t('action-editor.selectGroup')"
       />
+      </div>
     </section>
   </div>
 </template>
@@ -352,10 +449,34 @@ onMounted(refreshCounts);
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
   gap: 20px;
+  align-items: start;
+}
+
+.catalog-group-workspace > :first-child {
+  position: sticky;
+  top: 16px;
+}
+
+.catalog-group-workspace :deep(.group-items) {
+  max-height: max(
+    460px,
+    calc(
+      var(--vben-viewport-height, 100dvh) - var(--vben-header-height, 88px) -
+        var(--vben-footer-height, 0px) - 180px
+    )
+  );
 }
 
 .catalog-group-detail {
+  align-self: stretch;
   min-width: 0;
+  min-height: max(
+    540px,
+    calc(
+      var(--vben-viewport-height, 100dvh) - var(--vben-header-height, 88px) -
+        var(--vben-footer-height, 0px) - 240px
+    )
+  );
   padding: 22px;
   background: hsl(var(--card));
   border: 1px solid hsl(var(--border));
@@ -409,6 +530,14 @@ dd {
 @media (max-width: 900px) {
   .catalog-group-workspace {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .catalog-group-workspace > :first-child {
+    position: static;
+  }
+
+  .catalog-group-detail {
+    min-height: 0;
   }
 }
 

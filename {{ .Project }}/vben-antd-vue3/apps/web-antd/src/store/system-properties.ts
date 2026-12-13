@@ -6,12 +6,18 @@ import { setSupportLanguages } from '@vben/constants';
 
 import { getSystemPropertiesApi } from '#/api/core/auth';
 
+const DEFAULT_MSG_BROADCAST_EXPIRY_DAYS = 90;
 const properties = shallowRef<SystemProperties>();
 export const emailEnabled = computed(
   () => properties.value?.email_enabled === true,
 );
 export const totpEnabled = computed(
   () => properties.value?.totp_enabled === true,
+);
+export const msgBroadcastExpiryDays = computed(
+  () =>
+    properties.value?.msg_broadcast_expiry_days ??
+    DEFAULT_MSG_BROADCAST_EXPIRY_DAYS,
 );
 let snapshot: Promise<SystemProperties | undefined> | undefined;
 let loading = false;
@@ -41,6 +47,12 @@ async function refreshProperties() {
         setSupportLanguages(
           locales.map((item) => ({ label: item.name, value: item.tag })),
         );
+      const msgBroadcastExpiryDaysValue =
+        typeof result.msg_broadcast_expiry_days === 'number' &&
+        Number.isInteger(result.msg_broadcast_expiry_days) &&
+        result.msg_broadcast_expiry_days > 0
+          ? result.msg_broadcast_expiry_days
+          : undefined;
       next = {
         ...(result.ui_preferences?.vben_pc
           ? { ui_preferences: result.ui_preferences }
@@ -48,6 +60,9 @@ async function refreshProperties() {
         ...(validLanguages
           ? { locales, default_locale: result.default_locale }
           : {}),
+        ...(msgBroadcastExpiryDaysValue === undefined
+          ? {}
+          : { msg_broadcast_expiry_days: msgBroadcastExpiryDaysValue }),
         registration_enabled: result.registration_enabled === true,
         email_enabled: result.email_enabled === true,
         totp_enabled: result.totp_enabled === true,

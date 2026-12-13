@@ -40,7 +40,7 @@ const {
   canCreate,
   canDetail,
   canAssignPermissions,
-  canManageDefinitionRecord,
+  canManageRecord,
   buttonLabel,
 } = props.permissions;
 const config = useManagementResource(() => props.resource);
@@ -248,18 +248,16 @@ defineExpose({
           {{ $t('system-cards.backToList') }}
         </Button>
         <Button
-          v-if="canResetTOTP && selectedRecord"
+          v-if="
+            canResetTOTP && selectedRecord && canManageRecord(selectedRecord)
+          "
           :disabled="Boolean(detailLoading || detailError)"
           @click="confirmResetTOTP(selectedRecord)"
         >
           {{ buttonLabel('reset-totp', 'verification.reset') }}
         </Button>
         <Button
-          v-if="
-            canUpdate &&
-            selectedRecord &&
-            canManageDefinitionRecord(selectedRecord)
-          "
+          v-if="canUpdate && selectedRecord && canManageRecord(selectedRecord)"
           type="primary"
           :disabled="Boolean(detailLoading || detailError)"
           @click="editDetail(selectedRecord)"

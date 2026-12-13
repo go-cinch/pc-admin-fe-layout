@@ -44,6 +44,7 @@ const formSchema = computed((): VbenFormSchema[] => {
       label: $t('page.profile.password.oldPassword'),
       component: 'VbenInputPassword',
       componentProps: {
+        class: 'h-11',
         placeholder: $placeholder(
           'page.profile.password.oldPasswordPlaceholder',
         ),
@@ -57,6 +58,7 @@ const formSchema = computed((): VbenFormSchema[] => {
       label: $t('page.profile.password.newPassword'),
       component: 'VbenInputPassword',
       componentProps: {
+        class: 'h-11',
         placeholder: $placeholder(
           'page.profile.password.newPasswordPlaceholder',
         ),
@@ -76,6 +78,7 @@ const formSchema = computed((): VbenFormSchema[] => {
       label: $t('page.profile.password.confirmPassword'),
       component: 'VbenInputPassword',
       componentProps: {
+        class: 'h-11',
         placeholder: $placeholder(
           'page.profile.password.confirmPasswordPlaceholder',
         ),

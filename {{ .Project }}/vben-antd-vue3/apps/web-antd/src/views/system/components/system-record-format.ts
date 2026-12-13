@@ -78,13 +78,26 @@ export function actionMapping(
   record: Partial<ActionRecord>,
   field: 'button' | 'menu' | 'resource',
 ) {
-  if (
-    record.config?.permission_scope === '*' ||
-    record.config?.builtin === 'all'
-  ) {
+  if (record.config?.permission_scope === '*') {
     return '*';
   }
-  return record[field] ?? '';
+  const config = record.config;
+  if (!config) return '';
+  if (field === 'resource') {
+    return (config.endpoints ?? [])
+      .map((endpoint) => `${endpoint.method}|${endpoint.path}`)
+      .join('\n');
+  }
+  if (field === 'menu') {
+    return [
+      ...new Set(
+        (config.ui ?? []).map((entry) => entry.menu_path).filter(Boolean),
+      ),
+    ].join('\n');
+  }
+  return [
+    ...new Set((config.ui ?? []).flatMap((entry) => entry.button_keys ?? [])),
+  ].join('\n');
 }
 
 export function resourceRules(value = ''): ResourceRule[] {
@@ -100,8 +113,7 @@ export function resourceRules(value = ''): ResourceRule[] {
   });
 }
 
-export function ruleColor(rule: ResourceRule, category?: number) {
-  if (category !== undefined) return category === 0 ? 'blue' : 'green';
+export function ruleColor(rule: ResourceRule) {
   return (
     (
       {
@@ -186,9 +198,6 @@ export function skeletonRecord(resource: ResourceKind, id = -1): SystemRecord {
         ...named,
         code: '────────',
         group: '────────',
-        resource: 'GET /────────',
-        menu: '',
-        button: '',
       };
     }
     case 'user': {

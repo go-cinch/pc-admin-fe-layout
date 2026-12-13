@@ -4,7 +4,7 @@ const routes: RouteRecordRaw[] = [
     name: 'Audit',
     path: '/audit',
     meta: {
-      title: 'menus.admin:menu:audit',
+      title: 'resources.admin:audit',
       icon: 'lucide:scan-search',
       order: 110,
       authority: ['/audit/login', '/audit/operation'],
@@ -15,7 +15,7 @@ const routes: RouteRecordRaw[] = [
         path: 'login',
         component: () => import('#/views/audit/login.vue'),
         meta: {
-          title: 'menus.admin:menu:audit:login',
+          title: 'resources.admin:audit:login',
           icon: 'lucide:log-in',
           authority: ['/audit/login'],
           keepAlive: true,
@@ -27,7 +27,7 @@ const routes: RouteRecordRaw[] = [
         path: 'operation',
         component: () => import('#/views/audit/operation.vue'),
         meta: {
-          title: 'menus.admin:menu:audit:operation',
+          title: 'resources.admin:audit:operation',
           icon: 'lucide:activity',
           authority: ['/audit/operation'],
           reloadOnTimezoneChange: false,

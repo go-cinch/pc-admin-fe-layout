@@ -68,6 +68,10 @@ const loading = ref(true);
 const saving = ref(false);
 const failed = ref('');
 const duplicate = ref(false);
+function updateWord(value: string) {
+  model.value.word = value;
+  duplicate.value = false;
+}
 const renaming = computed(
   () =>
     !!props.originalWord &&
@@ -181,7 +185,8 @@ defineExpose({ save });
 </script>
 
 <template>
-  <Spin :spinning="loading">
+  <div class="action-group-form">
+    <Spin :spinning="loading">
     <Form
       layout="vertical"
       :disabled="disabled || saving || loading"
@@ -198,7 +203,7 @@ defineExpose({ save });
       >
         <Input
           :id="`${formId}-word`"
-          v-model:value="model.word"
+          :value="model.word"
           :aria-describedby="originalWord ? `${formId}-word-hint` : undefined"
           :maxlength="128"
           :placeholder="
@@ -206,7 +211,7 @@ defineExpose({ save });
               scope: scope || 'admin',
             })
           "
-          @update:value="duplicate = false"
+          @update:value="updateWord"
           @press-enter="save"
         />
         <template v-if="originalWord" #extra>
@@ -325,10 +330,20 @@ defineExpose({ save });
         >
       </div>
     </Form>
-  </Spin>
+    </Spin>
+  </div>
 </template>
 
 <style scoped>
+.action-group-form :deep(.ant-input:not(textarea)),
+.action-group-form :deep(.ant-input-affix-wrapper) {
+  min-height: var(--vben-input-height, 2.75rem);
+}
+
+.action-group-form :deep(.ant-input-affix-wrapper .ant-input) {
+  min-height: 0;
+}
+
 .group-type-options {
   width: fit-content;
   max-width: 100%;

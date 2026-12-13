@@ -128,7 +128,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: clamp(420px, 68dvh, 760px);
+  height: clamp(540px, 74dvh, 880px);
   overflow: hidden;
   background: hsl(var(--card));
   border: 1px solid hsl(var(--border));
@@ -354,4 +354,66 @@
   background: hsl(var(--muted) / 50%);
   border: 1px solid hsl(var(--border));
   border-radius: calc(var(--radius) * 0.75);
+}
+
+.catalog-ide-status-skeleton {
+  display: inline-block;
+  min-width: 140px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.catalog-ide-skeleton-line {
+  display: inline-block;
+  max-width: calc(100% - 16px);
+  height: 18px;
+  vertical-align: middle;
+}
+
+.catalog-ide-skeleton-number {
+  display: inline-block;
+  width: 22px;
+  height: 18px;
+  vertical-align: middle;
+}
+
+.catalog-ide-spacer {
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.catalog-diff-skeleton-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.catalog-diff-skeleton-tag {
+  display: inline-block;
+  width: 56px;
+  height: 22px;
+}
+
+.catalog-diff-skeleton-path {
+  display: inline-block;
+  width: 78%;
+  height: 18px;
+}
+
+.catalog-diff-skeleton-code {
+  height: 44px;
+}
+
+.catalog-diff-skeleton-action {
+  display: inline-block;
+  align-self: center;
+  width: 72px;
+  height: 22px;
+}
+
+.catalog-validation-skeleton-text {
+  display: inline-block;
+  width: 55%;
+  height: 20px;
 }

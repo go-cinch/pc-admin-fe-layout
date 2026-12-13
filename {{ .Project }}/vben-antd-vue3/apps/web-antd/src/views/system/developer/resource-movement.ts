@@ -133,7 +133,6 @@ export function moveResource(
         } else if (node.parent)
           node.parent = resourceKeys[node.parent] ?? node.parent;
         if (node.parent) {
-          delete node.frontend_visible;
           delete node.permission_group;
         }
         if (node.child_order)

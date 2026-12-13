@@ -18,10 +18,7 @@ export function resourceNavigationRoutes(
         ? route.path
         : `${parent}/${route.path}`;
       if (route.children?.length) {
-        const key = String(route.meta?.title ?? '').replace(
-          /^menus\.([^:]+):menu:/,
-          '$1:',
-        );
+        const key = String(route.meta?.title ?? '').replace(/^resources\./, '');
         directories.set(key, { ...route, path });
         index(route.children, path);
       } else pages.set(path, { ...route, path });
@@ -86,7 +83,9 @@ export function resourceNavigationRoutes(
         ...page.meta,
         authority: [menu.menu_path],
         hideInMenu: true,
-        title: `menus.${menu.menu_key}`,
+        title:
+          page.meta?.title ??
+          `resources.${menu.menu_key.replace(/^([^:]+):menu:/, '$1:')}`,
       },
     });
   }

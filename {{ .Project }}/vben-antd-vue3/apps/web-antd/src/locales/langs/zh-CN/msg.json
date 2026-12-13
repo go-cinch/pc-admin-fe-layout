@@ -23,6 +23,8 @@
   "recipients": "收件人",
   "expiry": "过期时间",
   "noExpiry": "永不过期",
+  "broadcastExpiryPlaceholder": "默认 {days} 天后过期",
+  "broadcastExpiryError": "请选择未来 {days} 天内的时间",
   "published": "发布时间",
   "read": "已读",
   "unread": "未读",

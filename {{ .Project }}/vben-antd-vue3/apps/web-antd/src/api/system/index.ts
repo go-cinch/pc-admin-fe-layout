@@ -53,36 +53,27 @@ export interface ActionResourceBinding {
   feature_keys?: null | string[];
 }
 export interface ActionConfig {
-  permission_scopes?: string[];
   permission_scope?: '*';
   bindings?: ActionResourceBinding[];
-  resource_key?: string;
-  operation?: string;
   resource_keys?: string[];
   feature_keys?: string[];
-  builtin?: 'all' | 'default';
-  ui: ActionUI[];
-  endpoints: { protocol: 'grpc' | 'http'; method: string; path: string }[];
+  builtin?: 'default';
+  ui?: ActionUI[];
+  endpoints?: { protocol: 'grpc' | 'http'; method: string; path: string }[];
 }
 
 export interface ActionRecord {
   names?: Record<string, string>;
   scope?: string;
   config?: ActionConfig;
-  button: string;
   code: string;
   created_at: number;
   group: string;
   id: number;
-  menu: string;
   name: string;
-  resource: string;
   updated_at: number;
   word: string;
-}
-
-export interface ActionGroupResult {
-  items: string[];
+  manageable?: boolean;
 }
 
 export type ActionSummary = Pick<ActionRecord, 'code' | 'group' | 'name'>;
@@ -96,6 +87,7 @@ export interface RoleRecord {
   name: string;
   updated_at: number;
   word: string;
+  manageable?: boolean;
 }
 
 export interface UserRecord {
@@ -116,6 +108,7 @@ export interface UserRecord {
   updated_at: number;
   username: string;
   wrong: number;
+  manageable?: boolean;
 }
 
 export interface UserPermissionSource {
@@ -144,6 +137,7 @@ export interface UserGroupRecord {
   member_count?: number;
   member_preview?: UserSummary[];
   word: string;
+  manageable?: boolean;
 }
 
 export interface DictionaryRecord {
@@ -153,6 +147,8 @@ export interface DictionaryRecord {
   id: number;
   key: string;
   name: string;
+  revision?: number;
+  revisions?: Record<string, number>;
   updated_at: number;
   value: unknown;
 }
@@ -160,11 +156,7 @@ export interface DictionaryRecord {
 export interface ActionPayload {
   names?: Record<string, string>;
   config?: ActionConfig;
-  button?: string;
   group?: string;
-  menu?: string;
-  name?: string;
-  resource?: string;
   word?: string;
 }
 
@@ -208,10 +200,7 @@ export interface UserGroupPayload {
 }
 
 export interface DictionaryPayload {
-  expected_value?: unknown;
-  group_renames?: Record<string, string>;
-  resource_renames?: Record<string, string>;
-  feature_renames?: Record<string, string>;
+  expected_revision?: number;
   description?: string;
   enabled?: boolean;
   key?: string;
@@ -316,21 +305,24 @@ export function reorderActionGroups(order: string[], expectedOrder: string[]) {
   });
 }
 
-export const listActionGroups = (keyword = '') =>
-  authRequestClient.get<ActionGroupResult>('/action/group', {
-    params: keyword ? { keyword } : {},
-  });
+function sanitizeActionPayload(data: ActionPayload): ActionPayload {
+  if (!data.config) return data;
+  const { endpoints: _endpoints, ui: _ui, ...config } = data.config;
+  return { ...data, config };
+}
+
 export const createAction = async (
   idempotencyKey: string,
   data: ActionPayload,
   feedback?: RequestErrorFeedback,
 ) => {
-  const { names, ...fields } = data;
+  const sanitized = sanitizeActionPayload(data);
+  const { names, ...fields } = sanitized;
   const hasNames = names && Object.keys(names).length > 0;
   const record = await create<ActionRecord, ActionPayload>(
     'action',
     idempotencyKey,
-    hasNames ? data : fields,
+    hasNames ? sanitized : fields,
     feedback,
   );
   if (hasNames) await refreshI18nCatalog();
@@ -344,7 +336,7 @@ export const updateAction = async (
   const record = await update<ActionRecord, ActionPayload>(
     'action',
     id,
-    data,
+    sanitizeActionPayload(data),
     feedback,
   );
   if (data.names !== undefined || data.word !== undefined)
@@ -437,7 +429,8 @@ export async function resetUserPassword(id: number, newPassword: string) {
 }
 export const deleteUsers = (ids: number[]) => remove('user', ids);
 
-const groupFields = 'actions,member_count,member_preview';
+const groupFields =
+  'id,created_at,updated_at,name,word,action_codes,actions,member_count,member_preview,manageable';
 export const listUserGroups: ListApi<UserGroupRecord> = (
   params: PageParams = {},
 ) => list<UserGroupRecord>('user-group', { f: groupFields, ...params });
@@ -489,23 +482,65 @@ export const updateDictionary = (
 ) =>
   update<DictionaryRecord, DictionaryPayload>('dictionary', id, data, feedback);
 
-export async function publishDictionaryCatalog(
-  data: Pick<
-    DictionaryPayload,
-    'feature_renames' | 'group_renames' | 'resource_renames'
-  > & {
-    expected_value: unknown;
-    value: unknown;
-  },
-) {
-  const result = await authRequestClient.request<DictionaryRecord>(
-    '/dictionary/catalog',
-    {
-      ...quietRequest,
-      method: 'PATCH',
-      data,
-    },
-  );
+export interface MetadataScope {
+  key: string;
+  enabled: boolean;
+}
+export interface MetadataRevisions {
+  core: number;
+  scopes: Record<string, number>;
+  locales: Record<string, number>;
+}
+export interface MetadataDocument {
+  schema_version: number;
+  default_locale: string;
+  scopes: MetadataScope[];
+  operations: string[];
+  group_order?: string[];
+  group_defaults?: Record<string, boolean>;
+  resource_catalog: ResourceCatalog;
+  locales: { enabled: boolean; name: string; tag: string }[];
+  messages: Record<string, Record<string, unknown>>;
+  metadata?: Record<string, unknown>;
+}
+export interface MetadataScopeAccess {
+  all: boolean;
+  scopes: string[];
+}
+export interface MetadataRecord {
+  revisions: MetadataRevisions;
+  updated_at: number;
+  value: MetadataDocument;
+  scope_access?: MetadataScopeAccess;
+}
+export interface ResourceCatalogPatch {
+  resources?: Record<string, null | ResourceNode>;
+  buttons?: Record<string, null | ResourceFeature>;
+}
+export interface PublishMetadataPayload {
+  expected_revisions?: MetadataRevisions;
+  default_locale?: string;
+  scopes?: MetadataScope[];
+  group_order?: string[];
+  group_defaults_patch?: Record<string, boolean | null>;
+  resource_catalog_patch?: ResourceCatalogPatch;
+  locales?: { enabled: boolean; name: string; tag: string }[];
+  messages_patch?: Record<string, unknown>;
+  metadata_patch?: Record<string, unknown>;
+  group_renames?: Record<string, string>;
+  resource_renames?: Record<string, string>;
+  feature_renames?: Record<string, string>;
+}
+
+export const getSystemMetadata = () =>
+  authRequestClient.get<MetadataRecord>('/metadata');
+
+export async function publishSystemMetadata(data: PublishMetadataPayload) {
+  const result = await authRequestClient.request<MetadataRecord>('/metadata', {
+    ...quietRequest,
+    method: 'PATCH',
+    data,
+  });
   await refreshI18nCatalog(() =>
     message.warning($t('developer.translationRefreshFailed')),
   );
@@ -516,9 +551,9 @@ export const deleteDictionaries = (ids: number[]) => remove('dictionary', ids);
 // Details and editors hydrate independently of a sparse list row.
 export const systemDetailFields: Record<string, string> = {
   action:
-    'id,created_at,updated_at,code,name,names,group,word,scope,config,resource,menu,button',
-  role: 'id,created_at,updated_at,name,word,action_codes,actions',
-  user: 'id,created_at,updated_at,username,code,role_id,role_summary,last_logged_in_at,login_count,status,metadata,wrong,action_codes,actions,permission_sources',
+    'id,created_at,updated_at,code,name,names,group,word,scope,config,manageable',
+  role: 'id,created_at,updated_at,name,word,action_codes,actions,manageable',
+  user: 'id,created_at,updated_at,username,code,role_id,role_summary,last_logged_in_at,login_count,status,metadata,wrong,action_codes,actions,permission_sources,manageable',
   'user-group': groupFields,
 };
 
@@ -555,7 +590,6 @@ export interface ResourceNode {
   operations?: Record<string, ResourceOperation>;
 }
 export interface ResourceFeature {
-  permission_resource?: string;
   entry_keys?: string[];
   btn: string[];
   http: { method: string; path: string }[];
@@ -565,11 +599,18 @@ export interface ResourceCatalog {
   resources: Record<string, ResourceNode>;
   buttons: Record<string, ResourceFeature>;
 }
+export interface GrantableCatalog {
+  super?: boolean;
+  catalog_admin_scopes?: string[];
+  bindings: ActionResourceBinding[];
+}
 export interface PermissionCatalog {
   defined_actions?: { id: number; word: string }[];
   scopes: string[];
+  enabled_scopes?: string[];
   operations: string[];
   resource_catalog: ResourceCatalog;
+  grantable?: GrantableCatalog;
 }
 export interface EffectivePermissionPaths {
   scope: string;
@@ -578,7 +619,7 @@ export interface EffectivePermissionPaths {
   grpc: string[];
 }
 export const getPermissionCatalog = (
-  fields = 'scopes,operations,resource_catalog,defined_actions',
+  fields = 'scopes,enabled_scopes,operations,resource_catalog,defined_actions,grantable',
 ) =>
   authRequestClient.get<PermissionCatalog>('/action/catalog', {
     params: { f: fields },

@@ -4,7 +4,7 @@ import { computed, reactive } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { authRequestClient } from '#/api/request';
-import { publishDictionaryCatalog } from '#/api/system';
+import { publishSystemMetadata } from '#/api/system';
 
 import { fixture } from './__fixtures__/catalog';
 import { catalogEditorKey } from './catalog-editor-context';
@@ -21,7 +21,7 @@ vi.mock('@vben/locales', () => ({
 vi.mock('#/api/request', () => ({ authRequestClient: { get: vi.fn() } }));
 vi.mock('#/api/system', () => ({
   listDictionaries: vi.fn(),
-  publishDictionaryCatalog: vi.fn(),
+  publishSystemMetadata: vi.fn(),
 }));
 vi.mock('#/locales', () => ({ $t: (key: string) => key }));
 vi.mock('#/locales/catalog', () => ({
@@ -83,5 +83,5 @@ it('creates and reorders permission groups in the developer draft', async () => 
   const reordered =
     wrapper.emitted<[typeof catalog]>('update:catalog')?.[1]?.[0];
   expect(reordered?.group_order).toEqual([added, existing]);
-  expect(publishDictionaryCatalog).not.toHaveBeenCalled();
+  expect(publishSystemMetadata).not.toHaveBeenCalled();
 });

@@ -19,7 +19,7 @@ function fixture(): Catalog {
   return {
     schema_version: 2,
     default_locale: 'zh-CN',
-    scopes: ['admin'],
+    scopes: [{ key: 'admin', enabled: true }],
     operations: ['read', 'create', 'update', 'delete'],
     locales: [
       { tag: 'zh-CN', name: '中文', enabled: true },

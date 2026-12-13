@@ -1,6 +1,33 @@
 .catalog-resource {
+  align-self: stretch;
   min-width: 0;
   padding: 24px;
+  border-left: 1px solid hsl(var(--border));
+}
+
+.catalog-resource-body,
+.catalog-node-editor {
+  animation: catalog-resource-enter 220ms cubic-bezier(0.22, 1, 0.36, 1)
+    backwards;
+}
+
+@keyframes catalog-resource-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .catalog-resource-body,
+  .catalog-node-editor {
+    animation: none;
+  }
 }
 
 .catalog-resource h2 {
@@ -239,4 +266,77 @@
   flex: 1;
   width: 0;
   min-width: 100px;
+}
+
+.catalog-node-editor .ant-input:not(textarea),
+.catalog-node-editor .ant-input-affix-wrapper,
+.catalog-feature-form .ant-input:not(textarea),
+.catalog-feature-form .ant-input-affix-wrapper,
+.catalog-scopes .ant-input:not(textarea),
+.catalog-scopes .ant-input-affix-wrapper,
+.catalog-languages .ant-input:not(textarea),
+.catalog-languages .ant-input-affix-wrapper,
+.catalog-editor .ant-input:not(textarea),
+.catalog-editor .ant-input-affix-wrapper {
+  min-height: var(--vben-input-height, 2.75rem);
+}
+
+.catalog-node-editor .ant-input-affix-wrapper .ant-input,
+.catalog-feature-form .ant-input-affix-wrapper .ant-input,
+.catalog-scopes .ant-input-affix-wrapper .ant-input,
+.catalog-languages .ant-input-affix-wrapper .ant-input,
+.catalog-editor .ant-input-affix-wrapper .ant-input {
+  min-height: 0;
+}
+
+.catalog-node-editor .ant-input-number,
+.catalog-feature-form .ant-input-number,
+.catalog-editor .ant-input-number {
+  min-height: var(--vben-input-height, 2.75rem);
+}
+
+.catalog-node-editor .ant-input-number-input,
+.catalog-feature-form .ant-input-number-input,
+.catalog-editor .ant-input-number-input {
+  height: calc(var(--vben-input-height, 2.75rem) - 2px);
+}
+
+.catalog-node-editor
+  .ant-select-single:not(.ant-select-customize-input)
+  .ant-select-selector,
+.catalog-feature-form
+  .ant-select-single:not(.ant-select-customize-input)
+  .ant-select-selector,
+.catalog-languages
+  .ant-select-single:not(.ant-select-customize-input)
+  .ant-select-selector {
+  align-items: center;
+  height: var(--vben-input-height, 2.75rem);
+}
+
+.catalog-node-editor
+  .ant-select-single:not(.ant-select-customize-input)
+  .ant-select-selection-search-input,
+.catalog-feature-form
+  .ant-select-single:not(.ant-select-customize-input)
+  .ant-select-selection-search-input,
+.catalog-languages
+  .ant-select-single:not(.ant-select-customize-input)
+  .ant-select-selection-search-input {
+  height: 100%;
+}
+
+.catalog-feature-form .ant-select-multiple .ant-select-selector {
+  min-height: var(--vben-input-height, 2.75rem);
+  padding-block: 4px;
+}
+
+.catalog-messages-table textarea.ant-input {
+  min-height: var(--vben-input-height, 2.75rem);
+  padding-block: 0.625rem;
+}
+
+/* Keep resource directory / reference picker search inputs at the compact 2rem search height. */
+.catalog-node-editor .catalog-reference-picker .ant-input-affix-wrapper {
+  min-height: var(--vben-input-height-sm, 2rem);
 }

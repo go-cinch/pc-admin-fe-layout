@@ -51,6 +51,18 @@ const search = ref('');
 const workspace = ref<HTMLElement>();
 const label = (kind: string, key: string) =>
   $te(`${kind}.${key}`) ? $t(`${kind}.${key}`) : key;
+function isNodeHidden(key: string) {
+  const seen = new Set<string>();
+  for (let current: string | undefined = key; current && !seen.has(current); ) {
+    seen.add(current);
+    const node: ResourceCatalog['resources'][string] | undefined =
+      props.catalog.resources[current];
+    if (!node) return false;
+    if (node.frontend_visible === false) return true;
+    current = node.parent;
+  }
+  return false;
+}
 const breadcrumb = (key: string) =>
   resourceBreadcrumb(props.catalog, key, (id) => label('resources', id));
 const operationKeys = (key: string) =>
@@ -441,6 +453,7 @@ function updateFeatures(
       </div>
       <Input
         v-model:value="search"
+        class="resource-search-input"
         allow-clear
         :disabled="disabled"
         :placeholder="$t('action-editor.searchResources')"
@@ -464,6 +477,9 @@ function updateFeatures(
           <template #title="node">
             <span
               class="resource-title"
+              :class="{
+                'is-hidden': !node.referenceTarget && isNodeHidden(node.key),
+              }"
               :data-permission-resource-key="
                 node.referenceTarget ? undefined : node.key
               "
@@ -731,6 +747,10 @@ function updateFeatures(
   border-right: 1px solid hsl(var(--border));
 }
 
+.resource-directory :deep(.resource-search-input) {
+  min-height: var(--vben-input-height-sm, 2rem);
+}
+
 .panel-heading {
   display: flex;
   gap: 8px;
@@ -752,18 +772,71 @@ function updateFeatures(
   overflow: auto;
 }
 
-.resource-title {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px 6px;
+.resource-tree-area :deep(.ant-tree .ant-tree-treenode) {
   align-items: center;
+  padding: 0 0 4px;
+}
+
+.resource-tree-area :deep(.ant-tree .ant-tree-switcher) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  line-height: 28px;
+}
+
+.resource-tree-area :deep(.ant-tree .ant-tree-node-content-wrapper) {
+  width: 100%;
   min-width: 0;
-  padding-block: 2px;
-  overflow-wrap: anywhere;
+  min-height: 28px;
+  padding: 0;
+  line-height: 26px;
+  border-radius: calc(var(--radius) * 0.625);
+}
+
+.resource-tree-area :deep(.ant-tree .ant-tree-title) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.resource-title {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) * 0.625);
+}
+
+.resource-title > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resource-title.is-hidden {
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted) / 20%);
+  border-style: dashed;
+  border-color: hsl(var(--muted-foreground) / 55%);
+  opacity: 0.72;
+}
+
+.resource-title.is-hidden:hover {
+  border-color: hsl(var(--primary));
+  opacity: 1;
 }
 
 .reference-tag {
   display: inline-flex;
+  flex-shrink: 0;
   gap: 3px;
   align-items: center;
   margin: 0;

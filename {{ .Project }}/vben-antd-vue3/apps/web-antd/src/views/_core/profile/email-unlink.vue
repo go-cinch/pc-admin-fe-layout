@@ -5,17 +5,16 @@ import {
   computed,
   nextTick,
   onBeforeUnmount,
-  onMounted,
   ref,
   watch,
 } from 'vue';
 
+import { VbenInputPassword } from '@vben/common-ui';
 import { Info, LockKeyhole, Mail, ShieldCheck, Unlink2 } from '@vben/icons';
 
-import { Alert, Button, Input, message, Modal, Skeleton } from 'ant-design-vue';
+import { Alert, Button, message, Modal, Skeleton } from 'ant-design-vue';
 
 import {
-  getEmailUnlinkProgressApi,
   getEmailUnlinkStatusApi,
   requestEmailUnlinkApi,
   verifyEmailUnlinkApi,
@@ -52,8 +51,10 @@ const proof = ref('');
 const failure = ref<unknown>();
 const fieldError = ref('');
 const codeFailures = ref(0);
+const codeVerified = ref(false);
 watch(proof, () => {
   codeFailures.value = 0;
+  codeVerified.value = false;
 });
 watch([canSendLink, canUseFallback], ([mail, fallback]) => {
   if (
@@ -75,15 +76,22 @@ const statusError = computed(() =>
     ? requestErrorMessage(failure.value, $t('email-auth.requestFailed'))
     : '',
 );
-const pending = computed(
-  () => !!clock.state.value?.verification_id && !clock.expired.value,
-);
-const passwordInput = ref<{ focus: () => void }>();
+const passwordInput = ref<{ $el?: HTMLElement; focus?: () => void }>();
 const codeInput = ref<{ focus: () => void }>();
+const SUCCESS_CUE_MS = 720;
 let alive = true;
 let sequence = 0;
-let progressFailed = false;
-let poll: ReturnType<typeof setInterval>;
+let successTimer: ReturnType<typeof setTimeout> | undefined;
+function waitSuccessCue(): Promise<void> {
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  if (reducedMotion) return Promise.resolve();
+  return new Promise((resolve) => {
+    clearTimeout(successTimer);
+    successTimer = setTimeout(resolve, SUCCESS_CUE_MS);
+  });
+}
 function captureOperation() {
   const sameSession = auth.captureSession();
   return () => alive && sameSession();
@@ -96,22 +104,15 @@ async function refreshProfile() {
   if (sameSession() && info.emailBindingRequired)
     await auth.requireEmailBinding();
 }
-async function load(progressOnly = false) {
+async function load() {
   const current = captureOperation();
   const request = ++sequence;
   loading.value = true;
   try {
-    const result =
-      progressOnly && state.value
-        ? {
-            ...state.value,
-            ...(await getEmailUnlinkProgressApi(emailBrowserUUID())),
-          }
-        : await getEmailUnlinkStatusApi(emailBrowserUUID());
+    const result = await getEmailUnlinkStatusApi(emailBrowserUUID());
     if (!current() || sequence !== request) return;
     state.value = result;
     clock.accept(result);
-    progressFailed = false;
     failure.value = undefined;
     if (!result.bound) {
       justUnlinked.value = true;
@@ -122,56 +123,46 @@ async function load(progressOnly = false) {
     if (!current() || sequence !== request) return;
     if (justUnlinked.value) {
       failure.value = error;
-    } else if (
-      open.value ||
-      (progressOnly && pending.value && !progressFailed)
-    ) {
-      // Surface a polling outage once until a status read succeeds.
-      progressFailed = progressOnly;
+    } else if (open.value) {
       showFailure(error);
     }
   } finally {
     if (alive && sequence === request) loading.value = false;
   }
 }
-function syncOnFocus() {
-  if (!document.hidden && !busy.value && !open.value && !loading.value)
-    void load(true);
-}
-onMounted(() => {
-  void load();
-  window.addEventListener('focus', syncOnFocus);
-  document.addEventListener('visibilitychange', syncOnFocus);
-  poll = setInterval(() => {
-    if (clock.state.value?.verification_id) syncOnFocus();
-  }, 5000);
-});
 onBeforeUnmount(() => {
   alive = false;
-  clearInterval(poll);
-  window.removeEventListener('focus', syncOnFocus);
-  document.removeEventListener('visibilitychange', syncOnFocus);
+  clearTimeout(successTimer);
 });
 function close() {
   if (busy.value) return;
+  clearTimeout(successTimer);
   open.value = false;
   proof.value = '';
   fieldError.value = '';
   failure.value = undefined;
+  codeVerified.value = false;
 }
-async function start(initial: 'identity' | 'method' = 'method') {
+async function start() {
   open.value = true;
-  step.value = initial;
+  step.value = 'method';
   fieldError.value = '';
   failure.value = undefined;
   proof.value = '';
   state.value = undefined;
   await load();
-  if (open.value && initial === 'identity') await focusField();
 }
 async function focusField() {
   await nextTick();
-  (state.value?.fallback === 'totp' ? codeInput : passwordInput).value?.focus();
+  if (state.value?.fallback === 'totp') {
+    codeInput.value?.focus();
+    return;
+  }
+  if (typeof passwordInput.value?.focus === 'function') {
+    passwordInput.value.focus();
+    return;
+  }
+  passwordInput.value?.$el?.querySelector?.('input')?.focus?.();
 }
 async function chooseEmail() {
   failure.value = undefined;
@@ -203,6 +194,7 @@ async function send() {
     if (current()) {
       clock.accept(result);
       open.value = false;
+      message.success($t('email-auth.unlinkMailSent'));
     }
   } catch (error) {
     if (current() && !clock.acceptError(error)) showFailure(error);
@@ -238,6 +230,12 @@ async function confirm() {
       current,
     );
     if (!current()) return;
+    if (method === 'totp') {
+      codeVerified.value = true;
+      await waitSuccessCue();
+      if (!current()) return;
+    }
+    codeVerified.value = false;
     justUnlinked.value = true;
     open.value = false;
     proof.value = '';
@@ -257,8 +255,7 @@ function back() {
   proof.value = '';
   failure.value = undefined;
   fieldError.value = '';
-  if (pending.value) close();
-  else step.value = 'method';
+  step.value = 'method';
 }
 const hint = computed(() => {
   if (state.value?.fallback === 'totp') {
@@ -273,7 +270,7 @@ const hint = computed(() => {
 <template>
   <TipHolder />
   <Button
-    v-if="!justUnlinked && !pending && (canSendLink || canUseFallback)"
+    v-if="!justUnlinked && (canSendLink || canUseFallback)"
     type="link"
     danger
     @click="start()"
@@ -292,40 +289,6 @@ const hint = computed(() => {
       <Button type="link" @click="load()">
         {{ $t('email-auth.retryUnlink') }}
       </Button>
-    </template>
-  </Alert>
-  <Alert
-    v-else-if="pending"
-    type="info"
-    class="wide"
-    show-icon
-    :message="$t('email-auth.waitingLink')"
-  >
-    <template #description>
-      {{ $t('email-auth.pendingHelp') }}
-      <div class="links">
-        <Button
-          type="link"
-          :loading="busy"
-          v-if="canSendLink"
-          :disabled="!state?.can_send || clock.remaining.value > 0"
-          @click="send"
-        >
-          {{
-            clock.remaining.value
-              ? $t('email-auth.countdown', { seconds: clock.remaining.value })
-              : $t('email-auth.resend')
-          }}
-        </Button>
-        <Button
-          v-if="canUseFallback"
-          type="link"
-          :disabled="busy"
-          @click="start('identity')"
-        >
-          {{ $t('email-auth.otherMethod') }}
-        </Button>
-      </div>
     </template>
   </Alert>
   <Modal
@@ -457,25 +420,34 @@ const hint = computed(() => {
           :described-by="fieldError || statusError ? 'unlink-error' : undefined"
           :label="$t('verification.code')"
           :disabled="busy"
-          :feedback="fieldError || statusError ? 'failure' : 'idle'"
-          :animation="codeFailures ? 'failure' : 'idle'"
+          :feedback="
+            codeVerified
+              ? 'success'
+              : fieldError || statusError
+                ? 'failure'
+                : 'idle'
+          "
+          :animation="
+            codeVerified ? 'success' : codeFailures ? 'failure' : 'idle'
+          "
           :animation-attempt="codeFailures"
           @update:model-value="
             fieldError = '';
             failure = undefined;
           "
         />
-        <Input.Password
+        <VbenInputPassword
           v-else
           id="unlink-proof"
           ref="passwordInput"
-          v-model:value="proof"
+          v-model="proof"
+          class="h-11"
           autocomplete="current-password"
+          :placeholder="$t('email-auth.currentPassword')"
           :aria-describedby="
             fieldError || statusError ? 'unlink-error' : undefined
           "
           :aria-invalid="!!(fieldError || statusError)"
-          :status="fieldError || statusError ? 'error' : undefined"
           :disabled="busy"
           @input="
             fieldError = '';
@@ -533,17 +505,8 @@ const hint = computed(() => {
   grid-column: 1/-1;
 }
 
-.links,
 .choices {
   display: flex;
-  gap: 12px;
-}
-
-.links :deep(button) {
-  padding-inline: 0;
-}
-
-.choices {
   flex-direction: column;
   gap: 9px;
 }
@@ -608,6 +571,10 @@ const hint = computed(() => {
 label {
   display: block;
   margin: 16px 0 8px;
+}
+
+:deep(input[aria-invalid='true']) {
+  border-color: hsl(var(--destructive));
 }
 
 :global(.profile-email-unlink-modal .ant-modal-content) {

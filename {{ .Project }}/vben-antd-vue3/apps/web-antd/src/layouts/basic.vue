@@ -147,6 +147,7 @@ watch(
 <template>
   <BasicLayout
     :avatar
+    logo-text="[[scaffold (fromJSON .Computed.brand).admin_title scaffold]]"
     :text="userStore.userInfo?.realName"
     @clear-preferences-and-logout="handleLogout"
     @logout="handleLogout"

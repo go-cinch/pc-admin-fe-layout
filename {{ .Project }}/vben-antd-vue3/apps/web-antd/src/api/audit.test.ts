@@ -22,6 +22,17 @@ describe('audit API', () => {
       get.mockResolvedValue(page);
       await expect(auditApi.list(kind, params)).resolves.toBe(page);
       expect(get).toHaveBeenLastCalledWith(`/audit/${kind}`, { params });
+      const selfParams = {
+        from: 100,
+        to: 200,
+        p: 1,
+        s: 6,
+        f: auditProfileFields[kind],
+      };
+      await expect(auditApi.listSelf(kind, selfParams)).resolves.toBe(page);
+      expect(get).toHaveBeenLastCalledWith(`/audit/self/${kind}`, {
+        params: selfParams,
+      });
       await auditApi.summary(kind, {
         from: 100,
         to: 200,

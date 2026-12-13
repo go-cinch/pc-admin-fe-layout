@@ -214,9 +214,6 @@ onMounted(load);
           }}</Button></template
         ></Alert
       >
-      <p v-else-if="status?.bound && !savingRecovery">
-        {{ $t('verification.enabledHelp') }}
-      </p>
     </template>
     <template
       v-if="status?.bound && !error && !loading && !savingRecovery"

@@ -82,7 +82,7 @@
     "wheelableTip": "开启后，标签栏区域可以响应滚轮的纵向滚动事件。\n关闭时，只能响应系统的横向滚动事件（需要按下Shift再滚动滚轮）",
     "styleType": {
       "title": "标签页风格",
-      "chrome": "谷歌",
+      "chrome": "Chrome",
       "card": "卡片",
       "plain": "朴素",
       "brisk": "轻快"
@@ -119,7 +119,7 @@
   },
   "animation": {
     "title": "动画",
-    "loading": "页面切换 Loading",
+    "loading": "页面切换加载",
     "transition": "页面切换动画",
     "progress": "页面切换进度条"
   },
@@ -131,7 +131,7 @@
     "light": "浅色",
     "dark": "深色",
     "darkSidebar": "深色侧边栏",
-    "darkSidebarTip": "当主题为浅色，布局不为水平菜单或不为内容全屏时可开启",
+    "darkSidebarTip": "当主题为浅色，且布局既非水平菜单也非内容全屏时可开启",
     "darkSidebarSub": "深色侧边栏子栏",
     "darkSidebarSubTip": "当主题为浅色，开启深色侧边栏且布局使用双列菜单模式时可开启",
     "darkHeader": "深色顶栏",

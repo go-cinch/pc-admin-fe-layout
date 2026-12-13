@@ -7,6 +7,7 @@ import {
   authPublicRequestClient,
   authRequestClient,
   authSessionRequestClient,
+  authSilentPublicRequestClient,
   authVerificationRequestClient,
 } from '#/api/request';
 
@@ -18,9 +19,11 @@ import {
   bindEmailApi,
   changePasswordApi,
   completeTOTPLoginApi,
+  confirmEmailRecoveryApi,
   confirmTOTPEnrollmentApi,
   createSliderCaptchaChallengeApi,
   getLoginVerificationApi,
+  inspectEmailRecoveryApi,
   loginApi,
   logoutApi,
   recoverTOTPLoginApi,
@@ -94,6 +97,9 @@ vi.mock('#/api/request', () => ({
   },
   authInlineVerificationRequestClient: { post: vi.fn() },
   authSessionRequestClient: {
+    post: vi.fn(),
+  },
+  authSilentPublicRequestClient: {
     post: vi.fn(),
   },
   authVerificationRequestClient: {
@@ -690,4 +696,79 @@ it('regenerates binding credentials after step-up and refuses a cancelled replay
   expect(encryption.header?.typ).toBe('email-bind+jwe');
   active = false;
   await expect(retry()).rejects.toThrow('Verification cancelled');
+});
+
+describe('email recovery transport', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    encryption.header = undefined;
+    encryption.plaintext = undefined;
+  });
+
+  it('inspects the recovery link over the public endpoint', async () => {
+    vi.mocked(authSilentPublicRequestClient.post).mockResolvedValueOnce({
+      status: 'active',
+    });
+    await expect(inspectEmailRecoveryApi('raw-token')).resolves.toEqual({
+      status: 'active',
+    });
+    expect(
+      authSilentPublicRequestClient.post,
+    ).toHaveBeenCalledExactlyOnceWith(
+      '/pub/email/recovery/inspect',
+      { token: 'raw-token' },
+      { params: { ui: 'vben_pc' } },
+    );
+  });
+
+  it('encrypts the recovery token and new password with a public challenge', async () => {
+    vi.mocked(authPublicRequestClient.post).mockResolvedValueOnce({
+      challenge_id: 'recovery-challenge',
+      key_id: 'recovery-key',
+      public_key: { kty: 'RSA' },
+    });
+    const result = {
+      account: 'alice',
+      frozen_until: 1_700_000_000_000,
+      restored_email: 'alice@example.com',
+      totp_reset: true,
+    };
+    vi.mocked(authVerificationRequestClient.post).mockResolvedValueOnce(result);
+
+    await expect(
+      confirmEmailRecoveryApi({
+        new_password: '  NewPass123!  ',
+        token: 'raw-token',
+      }),
+    ).resolves.toEqual(result);
+
+    expect(authPublicRequestClient.post).toHaveBeenCalledExactlyOnceWith(
+      '/pub/challenge',
+      { purpose: 'email_recovery' },
+      { suppressErrorMessage: true },
+    );
+    expect(encryption.header).toEqual({
+      alg: 'RSA-OAEP-256',
+      enc: 'A256GCM',
+      kid: 'recovery-key',
+      typ: 'email-recovery+jwe',
+    });
+    expect(
+      JSON.parse(new TextDecoder().decode(required(encryption.plaintext))),
+    ).toEqual({
+      challenge_id: 'recovery-challenge',
+      new_password: '  NewPass123!  ',
+      token: 'raw-token',
+    });
+    expect(
+      authVerificationRequestClient.post,
+    ).toHaveBeenCalledExactlyOnceWith(
+      '/pub/email/recovery/confirm',
+      {
+        challenge_id: 'recovery-challenge',
+        credential: 'encrypted-password-change',
+      },
+      { suppressErrorMessage: true },
+    );
+  });
 });

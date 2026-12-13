@@ -17,13 +17,13 @@ import {
   message,
   Modal,
   Result,
-  Skeleton,
   TabPane,
   Tabs,
   Tag,
 } from 'ant-design-vue';
 
 import { showRequestErrorToast } from '#/api/request-feedback';
+import { vSkeleton } from '#/directives/skeleton';
 import { $t } from '#/locales';
 import { refreshI18nCatalog } from '#/locales/catalog';
 import { useAuthStore } from '#/store';
@@ -57,6 +57,27 @@ const {
   problems,
 } = draft;
 const content = ref<HTMLElement>();
+let scrollContainer: HTMLElement | null = null;
+function handlePageScroll() {
+  if (state.draft && scrollContainer) {
+    state.draft.ui.scroll = scrollContainer.scrollTop;
+  }
+}
+function bindScrollContainer() {
+  const next =
+    content.value?.closest<HTMLElement>('[data-layout-region="scroll"]') ??
+    null;
+  if (next === scrollContainer) return;
+  scrollContainer?.removeEventListener('scroll', handlePageScroll);
+  scrollContainer = next;
+  scrollContainer?.addEventListener('scroll', handlePageScroll, {
+    passive: true,
+  });
+}
+onBeforeUnmount(() => {
+  scrollContainer?.removeEventListener('scroll', handlePageScroll);
+  scrollContainer = null;
+});
 async function refreshGroupCatalog() {
   if (
     !canEdit.value ||
@@ -126,8 +147,33 @@ watch(
   async (ready) => {
     if (ready) {
       await nextTick();
-      if (content.value && state.draft)
-        content.value.scrollTop = state.draft.ui.scroll;
+      bindScrollContainer();
+      if (scrollContainer && state.draft) {
+        scrollContainer.scrollTop = state.draft.ui.scroll;
+      }
+    }
+  },
+);
+watch(
+  () => state.draft?.ui.tab,
+  async () => {
+    await nextTick();
+    bindScrollContainer();
+    if (!content.value || !scrollContainer) return;
+    const contentTop =
+      content.value.getBoundingClientRect().top -
+      scrollContainer.getBoundingClientRect().top;
+    if (contentTop >= 0) return;
+    const targetTop = Math.max(0, scrollContainer.scrollTop + contentTop - 12);
+    const prefersReducedMotion =
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    if (typeof scrollContainer.scrollTo === 'function') {
+      scrollContainer.scrollTo({
+        top: targetTop,
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
+    } else {
+      scrollContainer.scrollTop = targetTop;
     }
   },
 );
@@ -268,7 +314,7 @@ async function useExternal() {
 }
 </script>
 <template>
-  <Page content-class="developer-page">
+  <Page class="developer-page-shell" content-class="developer-page">
     <Result
       v-if="!canReadDeveloper"
       status="403"
@@ -278,36 +324,46 @@ async function useExternal() {
     <template v-else>
       <div class="catalog-toolbar">
         <div class="catalog-draft-state">
-          <span
-            v-if="state.draft || state.storageError"
-            role="status"
-            aria-live="polite"
-            data-testid="draft-status"
-            :class="
-              state.storageError || state.external
-                ? 'catalog-error'
-                : 'catalog-success'
-            "
-          >
-            <IconifyIcon
-              :icon="
+          <template v-if="state.draft || state.storageError">
+            <span
+              role="status"
+              aria-live="polite"
+              data-testid="draft-status"
+              :class="
                 state.storageError || state.external
-                  ? 'lucide:circle-alert'
-                  : 'lucide:circle-check'
+                  ? 'catalog-error'
+                  : 'catalog-success'
               "
-            />{{
-              t(
-                state.external
-                  ? 'externalDraft'
-                  : state.storageError
-                    ? 'saveFailed'
-                    : 'savedLocally',
-              )
-            }}
-          </span>
-          <small v-if="state.draft?.savedAt">
-            {{ t('lastSaved') }} {{ formatDateTime(state.draft.savedAt) }}
-          </small>
+            >
+              <IconifyIcon
+                :icon="
+                  state.storageError || state.external
+                    ? 'lucide:circle-alert'
+                    : 'lucide:circle-check'
+                "
+              />{{
+                t(
+                  state.external
+                    ? 'externalDraft'
+                    : state.storageError
+                      ? 'saveFailed'
+                      : 'savedLocally',
+                )
+              }}
+            </span>
+            <small v-if="state.draft?.savedAt">
+              {{ t('lastSaved') }} {{ formatDateTime(state.draft.savedAt) }}
+            </small>
+          </template>
+          <div
+            v-else-if="state.loading"
+            v-skeleton="true"
+            class="catalog-draft-state-skeleton"
+            aria-hidden="true"
+          >
+            <span class="catalog-skeleton-status">&nbsp;</span>
+            <small class="catalog-skeleton-timestamp">&nbsp;</small>
+          </div>
         </div>
         <div class="catalog-actions">
           <Button :disabled="!state.draft" @click="draftInfo = true">
@@ -326,7 +382,11 @@ async function useExternal() {
               <IconifyIcon icon="lucide:git-compare-arrows" />
             </template>
             {{ t('compareOnline') }}
-            <span class="catalog-change-count">{{ changes.length }}</span>
+            <span
+              v-skeleton="state.loading && !state.online"
+              class="catalog-change-count"
+              >{{ changes.length }}</span
+            >
           </Button>
           <Button
             type="primary"
@@ -349,14 +409,6 @@ async function useExternal() {
           </Button>
         </div>
       </div>
-      <Alert
-        v-if="state.restored"
-        type="success"
-        show-icon
-        closable
-        :message="t('restored')"
-        @close="state.restored = false"
-      />
       <Alert
         v-if="state.publicationCheck"
         type="warning"
@@ -424,19 +476,70 @@ async function useExternal() {
           </Button>
         </template>
       </Alert>
-      <Skeleton
-        v-if="state.loading && !state.draft"
-        active
-        :paragraph="{ rows: 12 }"
-      />
+      <template v-if="state.loading && !state.draft">
+        <div
+          v-skeleton="{
+            loading: true,
+            targets:
+              '.catalog-skeleton-tab,.catalog-skeleton-heading,.catalog-skeleton-subtext,.catalog-skeleton-button,.catalog-skeleton-panel-line',
+          }"
+          class="catalog-content catalog-page-skeleton"
+          data-testid="catalog-page-skeleton"
+          aria-hidden="true"
+        >
+          <div class="catalog-skeleton-tabs">
+            <span v-for="index in 6" :key="index" class="catalog-skeleton-tab"
+              >&nbsp;</span
+            >
+          </div>
+          <div class="catalog-skeleton-body">
+            <div class="catalog-card">
+              <div class="catalog-row">
+                <div class="catalog-skeleton-title-group">
+                  <span class="catalog-skeleton-heading">&nbsp;</span>
+                  <span class="catalog-skeleton-subtext">&nbsp;</span>
+                </div>
+                <span class="catalog-skeleton-button">&nbsp;</span>
+              </div>
+              <div class="catalog-skeleton-panel-rows">
+                <span
+                  v-for="width in [86, 62, 74, 54, 80, 68]"
+                  :key="width"
+                  class="catalog-skeleton-panel-line"
+                  :style="{ width: `${width}%` }"
+                  >&nbsp;</span
+                >
+              </div>
+            </div>
+            <div class="catalog-card">
+              <div class="catalog-skeleton-panel-rows">
+                <span
+                  v-for="width in [42, 92, 78, 84, 66]"
+                  :key="width"
+                  class="catalog-skeleton-panel-line"
+                  :style="{ width: `${width}%` }"
+                  >&nbsp;</span
+                >
+              </div>
+            </div>
+          </div>
+        </div>
+        <div v-skeleton="true" class="catalog-bottom" aria-hidden="true">
+          <span class="catalog-local-hint">{{ t('localOnlyHint') }}</span>
+          <div class="catalog-health">
+            <span>{{ t('pending') }} <strong>0</strong></span>
+            <span>{{ t('errors') }} <strong>0</strong></span>
+            <span>{{ t('conflicts') }} <strong>0</strong></span>
+          </div>
+        </div>
+      </template>
       <div
         v-if="state.draft"
         ref="content"
         class="catalog-content"
-        @scroll="
-          (event) =>
-            (state.draft!.ui.scroll = (event.target as HTMLElement).scrollTop)
-        "
+        :class="{
+          'catalog-content--resources': state.draft.ui.tab === 'resources',
+        }"
       >
         <CatalogDraftScope :draft="state.draft">
           <Tabs
@@ -461,7 +564,10 @@ async function useExternal() {
                   <IconifyIcon icon="lucide:layers" />{{ t('scopes') }}
                 </span>
               </template>
-              <CatalogScopes :disabled="!canEdit" />
+              <CatalogScopes
+                :disabled="!canEdit"
+                :scope-access="state.record?.scope_access"
+              />
             </TabPane>
             <TabPane key="resources">
               <template #tab>
@@ -513,7 +619,7 @@ async function useExternal() {
                 >
               </template>
               <CatalogDiff
-                v-if="state.online"
+                v-if="state.online || state.loading"
                 :base="state.draft.base"
                 :document="state.draft.document"
                 :online="state.online"
@@ -523,6 +629,7 @@ async function useExternal() {
                 :fetched-at="state.fetchedAt"
                 :disabled="!canEdit"
                 :loading="state.loading"
+                :active="state.draft.ui.tab === 'diff'"
                 @refresh="draft.refresh"
                 @rebase="draft.rebase"
                 @export="draft.exportDraft"
@@ -564,7 +671,7 @@ async function useExternal() {
       >
         <div class="catalog-editor">
           <div class="catalog-actions">
-            <Tag>I18N_CATALOG</Tag><Tag>schema v2</Tag>
+            <Tag>METADATA</Tag><Tag>schema v2</Tag>
           </div>
           <Alert
             :type="state.storageError ? 'error' : 'success'"

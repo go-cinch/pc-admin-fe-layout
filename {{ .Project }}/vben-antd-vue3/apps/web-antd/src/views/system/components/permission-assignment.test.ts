@@ -192,6 +192,27 @@ describe('resource based permission assignment', () => {
     expect(wrapper.findComponent(PermissionResourceEditor).exists()).toBe(true);
   });
 
+  it('preserves disabled-scope permissions untouched when saving changes in an enabled scope', async () => {
+    api.getPermissionCatalog.mockResolvedValueOnce({
+      ...catalog,
+      enabled_scopes: ['admin'],
+    });
+    api.listActions.mockResolvedValue({
+      items: [definition('B', 'mini'), definition('A', 'admin')],
+      p: 1,
+      s: 100,
+      t: 2,
+    });
+    await start(['B', 'A']);
+    expect(wrapper.getComponent(PermissionResourceEditor).props('scope')).toBe(
+      'admin',
+    );
+    await update([]);
+    expect(wrapper.emitted('update:bindings')?.at(-1)).toEqual([
+      [binding('mini')],
+    ]);
+  });
+
   it('discards a late definition response after the association changes', async () => {
     let finish!: (value: unknown) => void;
     api.listActions.mockImplementationOnce(

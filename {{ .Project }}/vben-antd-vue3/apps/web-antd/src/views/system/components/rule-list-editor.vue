@@ -139,6 +139,8 @@ function remove(id: number) {
 
 .rule-entry :deep(textarea) {
   min-width: 0;
+  min-height: var(--vben-input-height, 2.75rem);
+  padding-block: 0.625rem;
   font:
     13px/1.7 ui-monospace,
     monospace;

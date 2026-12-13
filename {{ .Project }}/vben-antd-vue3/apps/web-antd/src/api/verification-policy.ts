@@ -29,6 +29,7 @@ export function needsSensitivePreflight(
     '/user-group',
     '/action',
     '/dictionary',
+    '/metadata',
     '/mail-template',
   ].some((root) => path === root || path.startsWith(`${root}/`));
 }

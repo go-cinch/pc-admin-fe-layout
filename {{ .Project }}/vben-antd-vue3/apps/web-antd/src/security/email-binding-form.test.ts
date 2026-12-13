@@ -2,6 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { AuthApi } from '#/api/core/auth';
+
 import {
   bindEmailApi,
   getBindEmailCodeStatusApi,
@@ -23,9 +25,22 @@ const state = {
   expired_at: 301_000,
   verification_id: 'first',
 };
-function openForm(inline = true) {
+function openForm(
+  inline = true,
+  overrides: {
+    acceptSession?: (result: AuthApi.LoginResult) => Promise<void>;
+    complete?: (result: AuthApi.LoginResult, address: string) => Promise<void>;
+  } = {},
+) {
   return mount(EmailBindingForm, {
-    props: { inline, complete: vi.fn(), currentSession: () => true },
+    props: {
+      inline,
+      acceptSession: overrides.acceptSession,
+      complete:
+        overrides.complete ??
+        vi.fn<(result: AuthApi.LoginResult, address: string) => Promise<void>>(),
+      currentSession: () => true,
+    },
   });
 }
 beforeEach(() => {
@@ -73,9 +88,7 @@ describe.each([true, false])('email binding (inline=%s)', (inline) => {
     const page = openForm(inline);
     try {
       await page.get('#binding-email').setValue('first@example.test');
-      await (inline
-        ? page.get('button[type=button]').trigger('click')
-        : page.get('form').trigger('submit'));
+      await page.get('form').trigger('submit');
       await flushPromises();
       expect(page.find('#binding-code-error').exists()).toBe(false);
       await vi.advanceTimersByTimeAsync(1000);
@@ -91,21 +104,46 @@ describe.each([true, false])('email binding (inline=%s)', (inline) => {
 });
 
 describe('profile email binding', () => {
-  it('discards the previous challenge on address change and waits for explicit confirmation', async () => {
+  it('uses two-step address-then-code flow and discards previous challenge when changing address', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     vi.mocked(sendBindEmailCodeApi)
       .mockResolvedValueOnce(state)
       .mockResolvedValueOnce({ ...state, verification_id: 'second' });
-    const page = openForm();
+    const boundSession: AuthApi.LoginResult = {
+      access_token: 'rotated-access',
+      refresh_token: 'rotated-refresh',
+      expired_at: 2_000_000_000_000,
+    };
+    vi.mocked(bindEmailApi).mockResolvedValueOnce(boundSession);
+    const acceptSession = vi
+      .fn<(result: AuthApi.LoginResult) => Promise<void>>()
+      .mockResolvedValue(undefined);
+    const complete = vi
+      .fn<(result: AuthApi.LoginResult, address: string) => Promise<void>>()
+      .mockResolvedValue(undefined);
+    const page = openForm(true, { acceptSession, complete });
     try {
+      expect(page.find('#binding-code').exists()).toBe(false);
       await page.get('#binding-email').setValue('first@example.test');
-      await page.get('button[type=button]').trigger('click');
+      await page.get('form').trigger('submit');
       await flushPromises();
+
+      expect(page.find('#binding-email').exists()).toBe(false);
+      expect(page.text()).toContain('first@example.test');
+      expect(page.text()).toContain('email-auth.resend');
       await page.get('#binding-code').setValue('123456');
-      expect(page.get('#binding-email').attributes('disabled')).toBeUndefined();
-      await page.get('#binding-email').setValue('Second@Example.Test');
-      expect(page.get('#binding-code').attributes('disabled')).toBeDefined();
-      await page.get('button[type=button]').trigger('click');
+
+      const changeBtn = page
+        .findAll('button')
+        .find((b) => b.text().includes('email-auth.change'));
+      await required(changeBtn).trigger('click');
       await flushPromises();
+
+      expect(page.find('#binding-code').exists()).toBe(false);
+      await page.get('#binding-email').setValue('Second@Example.Test');
+      await page.get('form').trigger('submit');
+      await flushPromises();
+
       expect(
         (page.get('#binding-code').element as HTMLInputElement).value,
       ).toBe('');
@@ -113,6 +151,12 @@ describe('profile email binding', () => {
       await page.get('#binding-code').setValue('234567');
       await page.get('form').trigger('submit');
       await flushPromises();
+      expect(page.find('[data-feedback="success"]').exists()).toBe(true);
+      expect(acceptSession).toHaveBeenCalledWith(boundSession);
+      expect(complete).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(720);
+      await flushPromises();
+      expect(complete).toHaveBeenCalledWith(boundSession, 'second@example.test');
       expect(bindEmailApi).toHaveBeenCalledWith(
         expect.objectContaining({
           email: 'second@example.test',
@@ -139,7 +183,7 @@ describe('profile email binding', () => {
       const page = openForm();
       try {
         await page.get('#binding-email').setValue('user@example.test');
-        await page.get('button[type=button]').trigger('click');
+        await page.get('form').trigger('submit');
         await flushPromises();
         expect(sendBindEmailCodeApi).toHaveBeenCalledOnce();
         expect(getBindEmailCodeStatusApi).toHaveBeenCalledWith(
@@ -149,13 +193,17 @@ describe('profile email binding', () => {
             suppressErrorMessage: true,
           },
         );
-        expect(
-          page.get('#binding-code').attributes('disabled') === undefined,
-        ).toBe(accepted);
+        expect(page.find('#binding-code').exists()).toBe(accepted);
+        if (accepted) {
+          expect(
+            page.get('#binding-code').attributes('disabled'),
+          ).toBeUndefined();
+        } else {
+          expect(page.get('#binding-email').attributes('aria-invalid')).toBe(
+            'false',
+          );
+        }
         expect(page.text()).not.toContain('email-auth.requestFailed');
-        expect(page.get('#binding-email').attributes('aria-invalid')).toBe(
-          'false',
-        );
         expect(
           document.body.querySelector('.ant-message-info [role="status"]')
             ?.textContent,
@@ -179,7 +227,7 @@ describe('profile email binding', () => {
       throw new Error('A dismissed form must not submit');
     });
     await page.get('#binding-email').setValue('first@example.test');
-    await page.get('button[type=button]').trigger('click');
+    await page.get('form').trigger('submit');
     await flushPromises();
     await page.get('#binding-code').setValue('123456');
     await page.get('form').trigger('submit');
@@ -209,7 +257,7 @@ it('reads the shared cooldown on entry before an email address is entered', asyn
       { suppressErrorMessage: true },
     );
     expect(
-      page.get('button[type=button]').attributes('disabled'),
+      page.get('button[type=submit]').attributes('disabled'),
     ).toBeDefined();
     expect(page.text()).toContain('email-auth.countdown');
     expect(page.find('[role=alert]').exists()).toBe(false);
@@ -249,7 +297,7 @@ it.each([
       expect(page.find('[role=alert]').exists()).toBe(false);
       expect(address.attributes('aria-invalid')).toBe('false');
       expect(
-        page.get('button[type=button]').attributes('disabled'),
+        page.get('button[type=submit]').attributes('disabled'),
       ).toBeUndefined();
       expect(sendBindEmailCodeApi).not.toHaveBeenCalled();
       await address.setValue('invalid-email');

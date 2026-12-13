@@ -258,7 +258,14 @@ describe('management page request and editor flows', () => {
       mock.emailEnabled = emailEnabled;
       await start('user');
 
-      const requiredFields = ['id', 'username', 'code', 'status', 'metadata'];
+      const requiredFields = [
+        'id',
+        'username',
+        'code',
+        'status',
+        'metadata',
+        'manageable',
+      ];
       const columnFields = [
         ['system.fields.id', 'id', false],
         ['system.fields.username', 'username', true],

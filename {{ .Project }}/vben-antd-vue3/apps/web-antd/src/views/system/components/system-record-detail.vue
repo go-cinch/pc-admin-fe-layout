@@ -208,12 +208,8 @@ const facts = computed(() => {
         </template>
       </section>
       <section v-if="resource === 'action'" class="detail-section">
-        <template v-if="editing"
-          ><slot name="field-resource"></slot><slot name="field-menu"></slot
-          ><slot name="field-button"></slot
-        ></template>
         <PermissionDetail
-          v-else-if="record && !loading"
+          v-if="!editing && record && !loading"
           :key="`${record.id}:${record.updated_at}`"
           :actions="detailActions"
           :focus-field="focusField"

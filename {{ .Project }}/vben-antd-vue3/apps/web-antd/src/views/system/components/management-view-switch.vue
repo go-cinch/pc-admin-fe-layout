@@ -45,6 +45,10 @@ const segmentedOptions = computed(() =>
   color: hsl(var(--primary));
 }
 
+.dark .management-view-switch :deep(.ant-segmented-item-selected) {
+  color: hsl(var(--primary-400));
+}
+
 .management-view-switch :deep(.ant-segmented-item:has(input:focus-visible)) {
   outline: 2px solid hsl(var(--primary));
   outline-offset: 2px;

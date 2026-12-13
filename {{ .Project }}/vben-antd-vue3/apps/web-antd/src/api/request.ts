@@ -24,6 +24,7 @@ import {
   VerificationCancelled,
 } from '#/security/verification-prompt';
 import { useAuthStore } from '#/store';
+import { rememberLoginPagePreferences } from '#/store/login-page-preferences';
 import { releaseSessionCache } from '#/store/session-cache';
 
 import { responseHeader } from './auth-headers';
@@ -115,6 +116,7 @@ function createRequestClient(
       accessStore.isAccessChecked
     ) {
       accessStore.setRefreshToken(null);
+      if (userCache.account !== undefined) rememberLoginPagePreferences();
       if (userCache.account) authStore.rememberExpiredPage();
       browserSession.end();
       releaseSessionCache();

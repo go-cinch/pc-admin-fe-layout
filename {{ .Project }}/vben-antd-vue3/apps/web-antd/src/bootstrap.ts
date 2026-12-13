@@ -139,11 +139,16 @@ async function bootstrap(namespace: string) {
   app.use(MotionPlugin);
 
   // 动态更新标题
+  const appAdminTitle = '[[scaffold (fromJSON .Computed.brand).admin_title scaffold]]';
   watchEffect(() => {
     if (preferences.app.dynamicTitle) {
-      const routeTitle = router.currentRoute.value.meta?.title;
+      const currentRoute = router.currentRoute.value;
+      const routeTitle = currentRoute.meta?.title;
+      const brandTitle = currentRoute.path.startsWith('/auth/')
+        ? preferences.app.name
+        : appAdminTitle;
       const pageTitle =
-        (routeTitle ? `${$t(routeTitle)} - ` : '') + preferences.app.name;
+        (routeTitle ? `${$t(routeTitle)} - ` : '') + brandTitle;
       useTitle(pageTitle);
     }
   });

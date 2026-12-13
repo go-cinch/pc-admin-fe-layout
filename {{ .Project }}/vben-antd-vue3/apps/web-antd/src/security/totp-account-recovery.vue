@@ -3,13 +3,13 @@ import type { AuthApi } from '#/api/core/auth';
 
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 
+import { VbenInputPassword } from '@vben/common-ui';
 import { Mail, ShieldCheck } from '@vben/icons';
 
 import {
   Button,
   Form,
   Input,
-  InputPassword,
   Modal,
   Skeleton,
 } from 'ant-design-vue';
@@ -73,6 +73,21 @@ const passwordError = ref(false);
 const recoveryControl = ref<HTMLDivElement>();
 const recoveryAttempts = ref(0);
 const emailAttempts = ref(0);
+const emailVerified = ref(false);
+const resending = ref(false);
+const SUCCESS_CUE_MS = 720;
+let alive = true;
+let successTimer: ReturnType<typeof setTimeout> | undefined;
+function waitSuccessCue(): Promise<void> {
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  if (reducedMotion) return Promise.resolve();
+  return new Promise((resolve) => {
+    clearTimeout(successTimer);
+    successTimer = setTimeout(resolve, SUCCESS_CUE_MS);
+  });
+}
 watch(
   recoveryAttempts,
   (attempt) => {
@@ -107,6 +122,7 @@ function clearFeedback() {
   passwordError.value = false;
   recoveryAttempts.value = 0;
   emailAttempts.value = 0;
+  emailVerified.value = false;
 }
 
 let optionsRequest = 0;
@@ -178,15 +194,49 @@ watch(
   },
 );
 onBeforeUnmount(() => {
+  alive = false;
+  clearTimeout(successTimer);
   optionsRequest++;
   cooldownRequest++;
 });
 
 function select(next: typeof step.value) {
+  clearTimeout(successTimer);
   clearFeedback();
   code.value = '';
   password.value = '';
   step.value = next;
+}
+
+async function resendCode() {
+  if (busy.value || resending.value || props.expired || mailbox.remaining.value > 0)
+    return;
+  const login = props.login;
+  if (login && !login.password) {
+    select('send');
+    return;
+  }
+  resending.value = true;
+  clearFeedback();
+  try {
+    const uuid = emailBrowserUUID();
+    const ticket = login
+      ? await requestVerificationResetEmailApi(
+          login.ticket,
+          login.identifier,
+          login.password!,
+          uuid,
+        )
+      : await sendAccountResetEmailApi(uuid);
+    if (!alive || props.expired) return;
+    mailbox.accept(ticket);
+    code.value = '';
+  } catch (error) {
+    if (!alive || props.expired) return;
+    if (!mailbox.acceptError(error)) showFailure(error);
+  } finally {
+    if (alive) resending.value = false;
+  }
 }
 
 async function submit() {
@@ -270,7 +320,12 @@ async function submit() {
           proof.verification_id,
           proof.verification_code,
         );
+        if (alive && !props.expired) {
+          emailVerified.value = true;
+          await waitSuccessCue();
+        }
       }
+      if (!alive || props.expired) return;
       setTOTPEnrollmentSource('recovery');
       emit('verified', login.id, session);
       return;
@@ -278,9 +333,13 @@ async function submit() {
     const session = await confirmAccountResetApi(proof);
     if (auth && isCurrent?.()) {
       setTOTPEnrollmentSource('recovery');
-      await auth.acceptSession(session);
+      if (step.value === 'code' && alive) emailVerified.value = true;
+      await Promise.all([
+        auth.acceptSession(session),
+        step.value === 'code' && alive ? waitSuccessCue() : Promise.resolve(),
+      ]);
       await auth.requireTOTPEnrollment();
-      emit('close');
+      if (alive) emit('close');
     }
   } catch (error) {
     if (props.expired) return;
@@ -355,14 +414,16 @@ async function submit() {
         :html-for="passwordId"
         :validate-status="passwordError ? 'error' : undefined"
       >
-        <InputPassword
+        <VbenInputPassword
           :id="passwordId"
-          v-model:value="password"
+          v-model="password"
+          class="h-11"
+          :placeholder="$t('email-auth.currentPassword')"
           :aria-invalid="passwordError"
           :aria-describedby="passwordError ? `${passwordId}-error` : undefined"
           autocomplete="current-password"
           :disabled="busy || expired"
-          @change="clearFeedback"
+          @input="clearFeedback"
         />
         <span
           v-if="passwordError"
@@ -381,18 +442,12 @@ async function submit() {
       </SecurityMethodCard>
       <template v-else>
         <Form.Item
-          :label="
-            $t(
-              step === 'recovery'
-                ? 'verification.recoveryCode'
-                : 'verification.emailCode',
-            )
-          "
+          v-if="step === 'recovery'"
+          :label="$t('verification.recoveryCode')"
           :html-for="fieldId"
           :validate-status="fieldError && !passwordError ? 'error' : undefined"
         >
           <div
-            v-if="step === 'recovery'"
             ref="recoveryControl"
             class="recovery-control"
             :class="{ 'is-shaking': fieldError && !passwordError }"
@@ -409,14 +464,39 @@ async function submit() {
               @change="clearFeedback"
             />
           </div>
+          <span
+            v-if="fieldError && !passwordError"
+            class="sr-only"
+            role="alert"
+            >{{ fieldError }}</span
+          >
+        </Form.Item>
+        <template v-else>
+          <div class="recovery-code-header">
+            <label :for="fieldId">{{ $t('verification.emailCode') }}</label>
+            <span v-if="address" class="recovery-email-address">{{
+              address
+            }}</span>
+          </div>
           <VerificationCodeInput
-            v-else
             :id="fieldId"
             v-model="code"
             :label="$t('verification.emailCode')"
-            :disabled="busy"
-            :feedback="fieldError && !passwordError ? 'failure' : 'idle'"
-            :animation="emailAttempts ? 'failure' : 'idle'"
+            :disabled="busy || resending || emailVerified"
+            :feedback="
+              emailVerified
+                ? 'success'
+                : fieldError && !passwordError
+                  ? 'failure'
+                  : 'idle'
+            "
+            :animation="
+              emailVerified
+                ? 'success'
+                : emailAttempts
+                  ? 'failure'
+                  : 'idle'
+            "
             :animation-attempt="emailAttempts"
             autofocus
             @update:model-value="clearFeedback"
@@ -427,29 +507,26 @@ async function submit() {
             role="alert"
             >{{ fieldError }}</span
           >
-        </Form.Item>
-        <div v-if="step === 'code'" class="delivery">
-          <span>{{
-            address
-              ? $t('verification.sentTo', { email: address })
-              : $t('verification.sentToBoundEmail')
-          }}</span>
-          <Button
-            type="link"
-            :disabled="busy || mailbox.remaining.value > 0"
-            @click="select('send')"
-            >{{
-              mailbox.remaining.value
-                ? $t('verification.resendAfter', {
-                    seconds: mailbox.remaining.value,
-                  })
-                : $t('verification.resend')
-            }}</Button
-          >
-        </div>
-        <p v-if="step === 'code'" class="warning">
-          {{ $t('email-auth.resetWarning') }}
-        </p>
+          <div class="delivery">
+            <Button
+              type="link"
+              size="small"
+              :loading="resending"
+              :disabled="busy || resending || emailVerified || mailbox.remaining.value > 0"
+              @click="resendCode"
+              >{{
+                mailbox.remaining.value
+                  ? $t('verification.resendAfter', {
+                      seconds: mailbox.remaining.value,
+                    })
+                  : $t('verification.resend')
+              }}</Button
+            >
+          </div>
+          <p class="warning">
+            {{ $t('email-auth.resetWarning') }}
+          </p>
+        </template>
       </template>
     </Form>
     <template #footer>
@@ -562,21 +639,45 @@ async function submit() {
 }
 
 .recovery-input {
-  height: 49px;
+  height: var(--vben-input-height, 2.75rem);
   font:
     14px ui-monospace,
     monospace;
 }
 
-.delivery {
+.recovery-code-header {
+  display: flex;
+  gap: 16px;
+  align-items: baseline;
   justify-content: space-between;
-  margin-top: -16px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.recovery-code-header label {
+  flex: none;
+}
+
+.recovery-email-address {
+  min-width: 0;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  overflow-wrap: anywhere;
+}
+
+.delivery {
+  justify-content: flex-end;
+  margin-top: 8px;
   font-size: 13px;
   color: hsl(var(--muted-foreground));
 }
 
-.delivery button {
+.delivery :deep(button) {
   padding-inline: 0;
+}
+
+:deep(input[aria-invalid='true']) {
+  border-color: hsl(var(--destructive));
 }
 
 .warning {

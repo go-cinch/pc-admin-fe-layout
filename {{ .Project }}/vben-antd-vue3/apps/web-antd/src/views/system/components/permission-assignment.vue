@@ -13,6 +13,7 @@ import { getPermissionCatalog, listActions } from '#/api/system';
 import LoadWarning from '#/components/load-warning.vue';
 import { $t } from '#/locales';
 
+import { filterGrantablePermissionCatalog } from './grantable-catalog';
 import PermissionResourceEditor from './permission-resource-editor.vue';
 import {
   actionSelection,
@@ -47,6 +48,14 @@ const scope = ref('admin');
 const selection = ref<ActionResourceBinding[]>([]);
 let original = '';
 let generation = 0;
+const editorCatalog = computed(() =>
+  catalog.value
+    ? filterGrantablePermissionCatalog(catalog.value, {
+        mode: 'assignment',
+        keepBindings: selection.value,
+      })
+    : undefined,
+);
 const scopeConfig = computed(() => {
   const bindings = selection.value.filter((binding) =>
     binding.resource_key.startsWith(`${scope.value}:`),
@@ -77,7 +86,7 @@ async function load() {
   forbidden.value = false;
   try {
     const document = await getPermissionCatalog(
-      'scopes,operations,resource_catalog',
+      'scopes,enabled_scopes,operations,resource_catalog,grantable',
     );
     const codes = [...new Set(props.value)];
     const actions = new Map<string, AssignmentAction>();
@@ -117,9 +126,19 @@ async function load() {
     missingCodes.value = missing;
     // Existing orphan references are removed only when the user saves the form.
     if (missing.length > 0) emit('update:bindings', selection.value);
+    const filteredDocument = filterGrantablePermissionCatalog(document, {
+      mode: 'assignment',
+      keepBindings: selection.value,
+    });
+    const enabledScopes = filteredDocument.enabled_scopes?.length
+      ? filteredDocument.enabled_scopes
+      : filteredDocument.scopes;
+    const enabledScopeSet = new Set(enabledScopes);
     scope.value =
-      selection.value[0]?.resource_key.split(':')[0] ??
-      document.scopes[0] ??
+      selection.value
+        .map((binding) => binding.resource_key.split(':')[0] ?? '')
+        .find((key) => enabledScopeSet.has(key)) ??
+      enabledScopes[0] ??
       'admin';
   } catch (requestError) {
     if (request !== generation) return;
@@ -201,8 +220,8 @@ onBeforeUnmount(() => {
         :tip="$t('action-editor.catalogLoading')"
       >
         <PermissionResourceEditor
-          v-if="catalog"
-          :catalog="catalog"
+          v-if="editorCatalog"
+          :catalog="editorCatalog"
           :scope="scope"
           :config="scopeConfig"
           :disabled="Boolean(disabled || loading || failed)"

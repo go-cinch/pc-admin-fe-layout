@@ -19,7 +19,80 @@ export interface JsonComparisonBlock {
   end: number;
   paths: string[][];
 }
+export interface JsonComparisonResult {
+  rows: JsonComparisonRow[];
+  blocks: JsonComparisonBlock[];
+  localText: string;
+  onlineText: string;
+}
+export interface CompareJsonAsyncOptions {
+  signal?: AbortSignal;
+  sliceMs?: number;
+}
 type Edit = { local?: number; online?: number };
+
+function createAbortError() {
+  const error = new Error('JSON comparison aborted');
+  error.name = 'AbortError';
+  return error;
+}
+
+export function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw createAbortError();
+}
+
+function yieldToMain(signal?: AbortSignal) {
+  throwIfAborted(signal);
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, 0);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function createSlicer(sliceMs = 8, signal?: AbortSignal) {
+  let started = performance.now();
+  let operations = 0;
+  return async (force = false) => {
+    throwIfAborted(signal);
+    operations += 1;
+    if (!force && operations % 64 !== 0) return;
+    if (force || performance.now() - started >= sliceMs) {
+      await yieldToMain(signal);
+      started = performance.now();
+    }
+  };
+}
+
+function isJsonSerializableValue(value: unknown): boolean {
+  return (
+    value !== undefined &&
+    typeof value !== 'function' &&
+    typeof value !== 'symbol'
+  );
+}
+
+function resolveJsonValue(value: unknown): unknown {
+  if (
+    value !== null &&
+    typeof value === 'object' &&
+    'toJSON' in value &&
+    typeof (value as { toJSON?: unknown }).toJSON === 'function'
+  ) {
+    return (value as { toJSON: () => unknown }).toJSON();
+  }
+  return value;
+}
 
 function tokens(text: string): JsonCodeLine['tokens'] {
   const result: JsonCodeLine['tokens'] = [];
@@ -195,7 +268,10 @@ function uniqueAnchors(
   return anchors.toReversed();
 }
 
-export function compareJson(localValue: unknown, onlineValue: unknown) {
+export function compareJson(
+  localValue: unknown,
+  onlineValue: unknown,
+): JsonComparisonResult {
   const local = jsonLines(localValue);
   const online = jsonLines(onlineValue);
   const edits: Edit[] = [];
@@ -252,7 +328,7 @@ export function compareJson(localValue: unknown, onlineValue: unknown) {
   compare(0, local.length, 0, online.length);
   const rows: JsonComparisonRow[] = [];
   const blocks: JsonComparisonBlock[] = [];
-  for (let i = 0; i < edits.length;) {
+  for (let i = 0; i < edits.length; ) {
     const edit = requiredEntry(edits[i], 'diff entry');
     if (edit.local !== undefined && edit.online !== undefined) {
       rows.push({
@@ -284,6 +360,243 @@ export function compareJson(localValue: unknown, onlineValue: unknown) {
       rows.push({ local: left[index], online: right[index], block: block.id });
     blocks.push(block);
   }
+  return {
+    rows,
+    blocks,
+    localText: local.map((line) => line.text).join('\n'),
+    onlineText: online.map((line) => line.text).join('\n'),
+  };
+}
+
+type LineFrame =
+  | {
+      comma: string;
+      depth: number;
+      kind: 'value';
+      label: string;
+      path: string[];
+      value: unknown;
+    }
+  | {
+      kind: 'close';
+      path: string[];
+      text: string;
+    };
+
+async function jsonLinesAsync(
+  rootValue: unknown,
+  maybeYield: (force?: boolean) => Promise<void>,
+): Promise<JsonCodeLine[]> {
+  const lines: JsonCodeLine[] = [];
+  const stack: LineFrame[] = [
+    {
+      kind: 'value',
+      value: rootValue,
+      path: [],
+      depth: 0,
+      label: '',
+      comma: '',
+    },
+  ];
+  const pushLine = (text: string, path: string[]) => {
+    lines.push({ text, path, number: lines.length + 1, tokens: tokens(text) });
+  };
+  while (stack.length > 0) {
+    await maybeYield();
+    const frame = stack.pop();
+    if (!frame) break;
+    if (frame.kind === 'close') {
+      pushLine(frame.text, frame.path);
+      continue;
+    }
+    const indent = ' '.repeat(frame.depth);
+    const resolved = resolveJsonValue(frame.value);
+    if (Array.isArray(resolved)) {
+      if (resolved.length === 0) {
+        pushLine(`${indent}${frame.label}[]${frame.comma}`, frame.path);
+        continue;
+      }
+      pushLine(`${indent}${frame.label}[`, frame.path);
+      stack.push({
+        kind: 'close',
+        text: `${indent}]${frame.comma}`,
+        path: frame.path,
+      });
+      for (let index = resolved.length - 1; index >= 0; index--) {
+        const rawItem = resolved[index];
+        stack.push({
+          kind: 'value',
+          value: isJsonSerializableValue(rawItem) ? rawItem : null,
+          path: [...frame.path, String(index)],
+          depth: frame.depth + 2,
+          label: '',
+          comma: index < resolved.length - 1 ? ',' : '',
+        });
+      }
+      continue;
+    }
+    if (isObject(resolved)) {
+      const entries = Object.keys(resolved)
+        .toSorted()
+        .flatMap((key) => {
+          const entryValue = resolved[key];
+          return isJsonSerializableValue(entryValue)
+            ? ([[key, entryValue]] as const)
+            : [];
+        });
+      if (entries.length === 0) {
+        pushLine(`${indent}${frame.label}{}${frame.comma}`, frame.path);
+        continue;
+      }
+      pushLine(`${indent}${frame.label}{`, frame.path);
+      stack.push({
+        kind: 'close',
+        text: `${indent}}${frame.comma}`,
+        path: frame.path,
+      });
+      for (let index = entries.length - 1; index >= 0; index--) {
+        const entry = entries[index];
+        if (!entry) continue;
+        const [key, item] = entry;
+        stack.push({
+          kind: 'value',
+          value: item,
+          path: [...frame.path, key],
+          depth: frame.depth + 2,
+          label: `${JSON.stringify(key)}: `,
+          comma: index < entries.length - 1 ? ',' : '',
+        });
+      }
+      continue;
+    }
+    const serialized = JSON.stringify(resolved) ?? 'null';
+    pushLine(`${indent}${frame.label}${serialized}${frame.comma}`, frame.path);
+  }
+  return lines;
+}
+
+export async function compareJsonAsync(
+  localValue: unknown,
+  onlineValue: unknown,
+  options: CompareJsonAsyncOptions = {},
+): Promise<JsonComparisonResult> {
+  const maybeYield = createSlicer(options.sliceMs ?? 8, options.signal);
+  const local = await jsonLinesAsync(localValue, maybeYield);
+  await maybeYield(true);
+  const online = await jsonLinesAsync(onlineValue, maybeYield);
+  await maybeYield(true);
+
+  const edits: Edit[] = [];
+  async function compare(a: number, b: number, c: number, d: number) {
+    while (
+      a < b &&
+      c < d &&
+      requiredEntry(local[a], 'diff entry').text ===
+        requiredEntry(online[c], 'diff entry').text
+    ) {
+      edits.push({ local: a++, online: c++ });
+      await maybeYield();
+    }
+    let suffix = 0;
+    while (
+      a < b - suffix &&
+      c < d - suffix &&
+      requiredEntry(local[b - suffix - 1], 'diff entry').text ===
+        requiredEntry(online[d - suffix - 1], 'diff entry').text
+    ) {
+      suffix += 1;
+      await maybeYield();
+    }
+    const leftEnd = b - suffix;
+    const rightEnd = d - suffix;
+    if (a === leftEnd || c === rightEnd) {
+      for (let i = a; i < leftEnd; i++) {
+        edits.push({ local: i });
+        await maybeYield();
+      }
+      for (let i = c; i < rightEnd; i++) {
+        edits.push({ online: i });
+        await maybeYield();
+      }
+    } else {
+      await maybeYield();
+      const anchors = uniqueAnchors(local, online, a, leftEnd, c, rightEnd);
+      if (anchors.length > 0) {
+        for (const [left, right] of anchors) {
+          await compare(a, left, c, right);
+          edits.push({ local: left, online: right });
+          a = left + 1;
+          c = right + 1;
+          await maybeYield();
+        }
+        await compare(a, leftEnd, c, rightEnd);
+      } else {
+        const repeated = repeatedLineEdits(
+          local,
+          online,
+          a,
+          leftEnd,
+          c,
+          rightEnd,
+        );
+        if (repeated) edits.push(...repeated);
+        else {
+          for (let i = a; i < leftEnd; i++) {
+            edits.push({ local: i });
+            await maybeYield();
+          }
+          for (let i = c; i < rightEnd; i++) {
+            edits.push({ online: i });
+            await maybeYield();
+          }
+        }
+      }
+    }
+    for (let i = 0; i < suffix; i++) {
+      edits.push({ local: leftEnd + i, online: rightEnd + i });
+      await maybeYield();
+    }
+  }
+
+  await compare(0, local.length, 0, online.length);
+  await maybeYield();
+
+  const rows: JsonComparisonRow[] = [];
+  const blocks: JsonComparisonBlock[] = [];
+  for (let i = 0; i < edits.length; ) {
+    await maybeYield();
+    const edit = requiredEntry(edits[i], 'diff entry');
+    if (edit.local !== undefined && edit.online !== undefined) {
+      rows.push({
+        local: local[edit.local],
+        online: online[edit.online],
+        block: null,
+      });
+      i += 1;
+      continue;
+    }
+    const left: JsonCodeLine[] = [];
+    const right: JsonCodeLine[] = [];
+    while (i < edits.length) {
+      const entry = requiredEntry(edits[i], 'diff entry');
+      if (entry.local !== undefined && entry.online !== undefined) break;
+      if (entry.local !== undefined)
+        left.push(requiredEntry(local[entry.local], 'diff entry'));
+      if (entry.online !== undefined)
+        right.push(requiredEntry(online[entry.online], 'diff entry'));
+      i += 1;
+    }
+    const block: JsonComparisonBlock = {
+      id: blocks.length,
+      start: rows.length,
+      end: rows.length + Math.max(left.length, right.length) - 1,
+      paths: [...left, ...right].map((line) => line.path),
+    };
+    for (let index = 0; index < Math.max(left.length, right.length); index++)
+      rows.push({ local: left[index], online: right[index], block: block.id });
+    blocks.push(block);
+  }
+  await maybeYield();
   return {
     rows,
     blocks,

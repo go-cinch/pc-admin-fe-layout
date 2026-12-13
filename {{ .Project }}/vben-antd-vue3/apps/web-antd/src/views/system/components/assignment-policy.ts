@@ -56,15 +56,10 @@ export function authorizedEditorPayload(
 
 export function isHighRiskAction(
   _word: string,
-  builtin?: string,
+  _builtin?: string,
   permissionScope?: string,
-  permissionScopes?: string[],
 ) {
-  return (
-    Boolean(permissionScopes?.length) ||
-    builtin === 'all' ||
-    permissionScope === '*'
-  );
+  return permissionScope === '*';
 }
 
 export function canManageDefinition(
@@ -74,7 +69,7 @@ export function canManageDefinition(
   canPublishCatalog: boolean,
   permissionScope?: string,
 ) {
-  if (builtin === 'all' || builtin === 'default' || permissionScope === '*')
+  if (builtin === 'default' || permissionScope === '*')
     return hasAllPermissions || canPublishCatalog;
   return true;
 }

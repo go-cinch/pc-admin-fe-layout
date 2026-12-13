@@ -120,7 +120,7 @@ const {
           v-for="(rule, index) in resourceRules(columnValue(record, column))"
           :key="`${rule}-${index}`"
           class="system-resource-rule-tag m-0 max-w-full"
-          :color="resourceRuleColor(rule, record.category)"
+          :color="resourceRuleColor(rule)"
         >
           {{ rule }}
         </Tag>
@@ -223,15 +223,6 @@ const {
         columnValue(record, column)
           ? $t('system.enabled.yes')
           : $t('system.enabled.no')
-      }}
-    </Tag>
-  </template>
-  <template v-else-if="columnDisplay(column) === 'category'">
-    <Tag :color="record.category === 0 ? 'blue' : 'green'">
-      {{
-        record.category === 0
-          ? $t('system.category.permission')
-          : $t('system.category.jwt')
       }}
     </Tag>
   </template>

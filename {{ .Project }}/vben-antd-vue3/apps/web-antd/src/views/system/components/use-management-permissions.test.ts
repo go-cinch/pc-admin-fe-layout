@@ -62,6 +62,12 @@ describe.each(['role', 'user', 'user-group'] as const)(
       menu.btns = [`admin:btn:system:${resource}:delete-selected`];
       expect(permissions.canRemoveRecord(assigned)).toBe(false);
       expect(permissions.canSelectRecord(assigned)).toBe(true);
+
+      const unmanageable = { ...assigned, manageable: false };
+      expect(permissions.canManageRecord(unmanageable)).toBe(false);
+      expect(permissions.canSelectRecord(unmanageable)).toBe(false);
+      menu.btns = [`admin:btn:system:${resource}:delete`];
+      expect(permissions.canRemoveRecord(unmanageable)).toBe(false);
     });
   },
 );

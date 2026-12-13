@@ -136,7 +136,7 @@ async function load() {
   loading.value = true;
   try {
     const document = await getPermissionCatalog(
-      'scopes,operations,resource_catalog',
+      'scopes,enabled_scopes,operations,resource_catalog',
     );
     if (current !== request) return;
     const definitions = new Map(
@@ -194,9 +194,15 @@ async function load() {
       ),
     }));
     unresolvedCodes.value = unknown;
+    const enabledScopes = document.enabled_scopes?.length
+      ? document.enabled_scopes
+      : document.scopes;
+    const enabledScopeSet = new Set(enabledScopes);
     scope.value =
-      selections.value[0]?.resource_key.split(':')[0] ??
-      document.scopes[0] ??
+      selections.value
+        .map((item) => item.resource_key.split(':')[0] ?? '')
+        .find((key) => enabledScopeSet.has(key)) ??
+      enabledScopes[0] ??
       'admin';
     catalog.value = document;
   } catch (requestError) {
@@ -367,6 +373,10 @@ onBeforeUnmount(() => {
 
 .permission-provenance :deep(.ant-segmented-item-selected) {
   color: hsl(var(--primary));
+}
+
+.dark .permission-provenance :deep(.ant-segmented-item-selected) {
+  color: hsl(var(--primary-400));
 }
 
 .permission-provenance :deep(.ant-segmented-item:has(input:focus-visible)) {

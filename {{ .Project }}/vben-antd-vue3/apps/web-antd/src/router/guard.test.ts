@@ -256,6 +256,9 @@ describe('route authorization', () => {
       await expect(access('/auth/unbind-email#token=example')).resolves.toEqual(
         enabled ? true : { path: '/auth/login', replace: true },
       );
+      await expect(access('/auth/recover-email#token=example')).resolves.toEqual(
+        enabled ? true : { path: '/auth/login', replace: true },
+      );
       expect(state.auth.restoreSession).not.toHaveBeenCalled();
     },
   );

@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   getBindEmailCodeStatusApi,
-  getEmailUnlinkProgressApi,
   getEmailUnlinkStatusApi,
   getLoginEmailCodeStatusApi,
   getLoginRecoveryOptionsApi,
@@ -185,7 +184,7 @@ describe('verification status contracts', () => {
     });
   });
 
-  it('polls unlink progress without reloading methods', async () => {
+  it('reads unlink methods and mailbox status on demand', async () => {
     clients.verificationGet.mockResolvedValueOnce({
       server_time: 100,
       methods: { email: true, totp: true, fallback: 'verification' },
@@ -200,21 +199,6 @@ describe('verification status contracts', () => {
       params: {
         purpose: 'email_unbind',
         f: 'methods,email_code',
-        browser_uuid: 'browser',
-      },
-      suppressErrorMessage: true,
-    });
-    clients.verificationGet.mockResolvedValueOnce({
-      server_time: 200,
-      email_code: { retry_at: 0, completed: true },
-    });
-    expect(await getEmailUnlinkProgressApi('browser')).toMatchObject({
-      bound: false,
-    });
-    expect(clients.verificationGet).toHaveBeenLastCalledWith('/status', {
-      params: {
-        purpose: 'email_unbind',
-        f: 'email_code',
         browser_uuid: 'browser',
       },
       suppressErrorMessage: true,

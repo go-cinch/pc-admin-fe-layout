@@ -2,7 +2,6 @@
   "editTitle": "Edit permission",
   "names": "Permission names (all languages)",
   "wordPlaceholder": "e.g. admin:read:system:user",
-  "wordHint": "Changing the identifier preserves the selected resource, operation and features.",
   "wordScopeMismatch": "The identifier’s first segment must match the selected scope",
   "namePlaceholder": "Enter the permission name in this language",
   "namesHint": "Leave blank to use the default language or the resource and operation names.",
@@ -69,7 +68,7 @@
   "invalidGroupWord": "Enter a valid group identifier, such as admin:business:custom, with the same scope as the permission",
   "groupExists": "This group identifier already exists",
   "groupCreated": "Business group created",
-  "groupCatalogUnavailable": "The language catalog is unavailable. Check the language configuration in I18N_CATALOG",
+  "groupCatalogUnavailable": "Language metadata is unavailable. Check the language configuration",
   "groupCreateFailed": "Could not create the group. Please retry",
   "groupNames": "Group names (multilingual)",
   "groupNamePlaceholder": "Enter the group name in this language",
@@ -97,5 +96,5 @@
   "groupIsDefault": "Default permissions",
   "groupDefaultYes": "Yes",
   "groupDefaultNo": "No",
-  "groupDefaultHint": "Automatically assign every action in this group when an administrator creates a user or a user registers. Administrators do not need to select these permissions and can remove them in later edits. Changing this switch does not affect existing users."
+  "groupDefaultHint": "Automatically grants this group’s permissions to newly created or registered users without affecting existing users."
 }

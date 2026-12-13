@@ -87,12 +87,9 @@ const sending = ref(false);
 const loadingEmail = ref(false);
 const emailReady = ref(false);
 let emailRequest = 0;
-const confirmResend = ref(false);
 const emailMode = computed(() => sensitive.value && channel.value === 'email');
 const awaitingSend = computed(
-  () =>
-    emailMode.value &&
-    (confirmResend.value || !emailCode.state.value?.verification_id),
+  () => emailMode.value && !emailCode.state.value?.verification_id,
 );
 const showCode = computed(
   () =>
@@ -149,7 +146,6 @@ function focusChannel() {
 
 function selectChannel(value: 'email' | 'totp') {
   channel.value = value;
-  confirmResend.value = false;
   helpOpen.value = false;
   code.value = '';
   clearFeedback();
@@ -174,7 +170,6 @@ async function sendEmail() {
     const status = await sendSensitiveEmailApi(emailBrowserUUID());
     if (!active || verificationPrompt.value?.id !== id) return;
     emailCode.accept(status);
-    confirmResend.value = false;
     code.value = '';
   } catch (error) {
     if (
@@ -225,7 +220,6 @@ watch(
     emailRequest++;
     emailReady.value = false;
     loadingEmail.value = false;
-    confirmResend.value = false;
     methods.value = undefined;
     loadingMethods.value = false;
     sending.value = false;
@@ -490,7 +484,13 @@ async function submit() {
           </SecurityMethodCard>
         </div>
         <template v-else-if="showCode">
-          <label :for="fieldId" class="sensitive-label">{{ codeLabel }}</label>
+          <div v-if="emailMode && methods?.address" class="sensitive-label-row">
+            <label :for="fieldId" class="sensitive-label">{{ codeLabel }}</label>
+            <span class="sensitive-email-address">{{ methods.address }}</span>
+          </div>
+          <label v-else :for="fieldId" class="sensitive-label">{{
+            codeLabel
+          }}</label>
           <VerificationCodeInput
             :id="fieldId"
             ref="codeInput"
@@ -505,18 +505,13 @@ async function submit() {
             :disabled="busyWithRequest || feedback === 'success'"
             @update:model-value="updateCode"
           />
-          <div v-if="emailMode" class="email-code-delivery">
-            <span>{{
-              $t('verification.sentTo', { email: methods?.address })
-            }}</span>
+          <div v-if="emailMode" class="email-code-resend">
             <Button
               type="link"
+              size="small"
+              :loading="sending"
               :disabled="busyWithRequest || emailCode.remaining.value > 0"
-              @click="
-                confirmResend = true;
-                clearFeedback();
-                nextTick(focusChannel);
-              "
+              @click="sendEmail"
             >
               {{
                 emailCode.remaining.value
@@ -755,15 +750,35 @@ async function submit() {
   outline-offset: 2px;
 }
 
-.totp-email-delivery {
+.sensitive-label-row {
   display: flex;
-  gap: 8px;
-  align-items: center;
+  gap: 16px;
+  align-items: baseline;
   justify-content: space-between;
-  margin-top: 8px;
+  margin-bottom: 10px;
+}
+
+.sensitive-label-row .sensitive-label {
+  flex: none;
+  margin-bottom: 0;
+}
+
+.sensitive-email-address {
+  min-width: 0;
   font-size: 13px;
+  font-weight: 500;
   color: var(--sensitive-text-secondary);
   overflow-wrap: anywhere;
+}
+
+.email-code-resend {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.email-code-resend :deep(.ant-btn) {
+  padding-inline: 0;
 }
 
 .sensitive-help :deep(svg) {

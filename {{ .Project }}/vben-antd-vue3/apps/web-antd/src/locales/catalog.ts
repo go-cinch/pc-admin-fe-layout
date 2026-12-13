@@ -14,7 +14,13 @@ let catalog: I18nCatalog | undefined;
 const catalogRevision = ref(0);
 let pending: Promise<boolean> | undefined;
 let lastSnapshot = '';
-const fallbacks = new Map<string, Record<string, unknown>>();
+const fallbacks: Map<string, Record<string, unknown>> =
+  import.meta.hot?.data?.fallbacks ?? new Map<string, Record<string, unknown>>();
+if (import.meta.hot) {
+  import.meta.hot.dispose((data) => {
+    data.fallbacks = fallbacks;
+  });
+}
 export function registerCatalogFallback(
   locale: string,
   messages: Record<string, unknown>,
@@ -97,6 +103,37 @@ export function resolveCatalogLocale(requested: string) {
     catalog.locales.some((item) => item.enabled && item.tag === requested)
     ? requested
     : catalog.default_locale;
+}
+
+const fallbackSupportedLocales = ['en-US', 'zh-CN'];
+
+export function systemLocale(fallback?: string) {
+  const enabledTags = catalog
+    ? catalog.locales
+        .filter((item) => item.enabled && item.tag)
+        .map((item) => item.tag)
+    : fallbackSupportedLocales;
+  const candidates =
+    typeof navigator === 'undefined'
+      ? []
+      : [
+          ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+          navigator.language,
+        ].filter(
+          (tag): tag is string =>
+            typeof tag === 'string' && tag.trim().length > 0,
+        );
+  for (const candidate of candidates) {
+    const normalized = candidate.trim().toLowerCase();
+    const exact = enabledTags.find((tag) => tag.toLowerCase() === normalized);
+    if (exact) return exact;
+    const base = normalized.split('-')[0];
+    const prefix = enabledTags.find(
+      (tag) => tag.toLowerCase().split('-')[0] === base,
+    );
+    if (prefix) return prefix;
+  }
+  return fallback ?? catalogDefaultLocale();
 }
 
 /** Public translation data only; this must also work before a session exists. */

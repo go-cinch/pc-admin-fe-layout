@@ -28,17 +28,19 @@ export interface PermissionNavigation {
 }
 export type ProfileAction =
   | 'bind_email'
+  | 'change_email'
   | 'change_password'
   | 'enroll_totp'
   | 'recover_totp'
   | 'recover_totp_by_email'
+  | 'self_login_audit'
+  | 'self_operation_audit'
   | 'test_totp'
   | 'unlink_by_email'
   | 'unlink_by_factor'
   | 'unlink_by_password';
 export interface AuthPermission {
   profile_actions?: ProfileAction[];
-  permission_scopes?: string[];
   permission_scope?: '*';
   words: string[];
   menus: PermissionMenu[];
@@ -66,6 +68,7 @@ interface AuthUserInfo {
     email_binding_skipped?: boolean;
     totp_enrollment_skipped?: boolean;
     password_reset_skipped?: boolean;
+    security_frozen_until?: number;
   };
 }
 export interface UserInfoWithPermissions extends UserInfo {
@@ -82,6 +85,7 @@ export interface UserInfoWithPermissions extends UserInfo {
   emailBindingSkipped: boolean;
   totpEnrollmentSkipped: boolean;
   passwordResetSkipped: boolean;
+  securityFrozenUntil?: number;
 }
 const distinct = (values: unknown): string[] =>
   Array.isArray(values)
@@ -132,15 +136,9 @@ export async function getUserInfoApi(
       ),
     });
   }
-  const permissionScopes = distinct(user.permission?.permission_scopes).filter(
-    (scope) => /^[a-z][a-z0-9_-]*:(read|create|update|delete)$/.test(scope),
-  );
   const permission: AuthPermission = {
     ...(Array.isArray(user.permission?.profile_actions)
       ? { profile_actions: user.permission.profile_actions }
-      : {}),
-    ...(permissionScopes.length > 0
-      ? { permission_scopes: permissionScopes }
       : {}),
     ...(user.permission?.permission_scope === '*'
       ? { permission_scope: '*' as const }
@@ -190,6 +188,11 @@ export async function getUserInfoApi(
     emailBindingSkipped: user.metadata?.email_binding_skipped === true,
     totpEnrollmentSkipped: user.metadata?.totp_enrollment_skipped === true,
     passwordResetSkipped: user.metadata?.password_reset_skipped === true,
+    securityFrozenUntil:
+      typeof user.metadata?.security_frozen_until === 'number' &&
+      user.metadata.security_frozen_until > 0
+        ? user.metadata.security_frozen_until
+        : undefined,
     emailVerifiedAt: emailEnabled
       ? (user.email_verified_at ?? undefined)
       : undefined,

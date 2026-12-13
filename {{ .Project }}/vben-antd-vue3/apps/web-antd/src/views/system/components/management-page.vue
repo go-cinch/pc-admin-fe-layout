@@ -57,6 +57,7 @@ const {
   canRead,
   canResetTOTP,
   canCreate,
+  canManageRecord,
   canRemoveRecord,
   canSelectRecord,
   hasButtonAccess,
@@ -76,10 +77,14 @@ const openDetail = (record: Recordable<any>, field?: string) =>
   recordPanel.value?.openDetail(record, field);
 const selectUserGroup = (group: SystemSummaryGroup) =>
   recordPanel.value?.selectUserGroup(group);
-const openApproval = (record: Recordable<any>) =>
+const openApproval = (record: Recordable<any>) => {
+  if (!canManageRecord(record)) return;
   userDialogs.value?.openApproval(record);
-const openLock = (record: Recordable<any>) =>
+};
+const openLock = (record: Recordable<any>) => {
+  if (!canManageRecord(record)) return;
   userDialogs.value?.openLock(record);
+};
 const filters = reactive<FormModel>({});
 const {
   loading,
@@ -260,7 +265,6 @@ async function clearDay() {
 }
 async function selectPermissionGroup(name?: string) {
   filters.group = undefined;
-  filters.group_exact = undefined;
   if (name === undefined) filters.groups_exact = [];
   else
     filters.groups_exact = selectedExactGroups.value.includes(name)
@@ -305,7 +309,6 @@ watch(
   () => filters.group,
   (value) => {
     if (value && (!Array.isArray(value) || value.length > 0)) {
-      filters.group_exact = undefined;
       filters.groups_exact = undefined;
     }
   },
@@ -330,10 +333,10 @@ const visibleColumnKeys = ref<string[]>([
 ]);
 const listFields = computed(() => {
   const base: Record<ResourceKind, string[]> = {
-    user: ['id', 'username', 'code', 'status', 'metadata'],
+    user: ['id', 'username', 'code', 'status', 'metadata', 'manageable'],
     action: actionListFields,
-    role: ['id', 'name', 'word'],
-    'user-group': ['id', 'name', 'word'],
+    role: ['id', 'name', 'word', 'manageable'],
+    'user-group': ['id', 'name', 'word', 'manageable'],
     dictionary: ['id', 'name', 'key'],
   };
   const cards: Partial<Record<ResourceKind, string[]>> = {
@@ -362,6 +365,12 @@ const listFields = computed(() => {
             ['button', 'menu', 'name', 'resource'].includes(column.key)),
       )
       .flatMap((column) => {
+        if (
+          props.resource === 'action' &&
+          ['button', 'menu', 'resource'].includes(column.dataIndex)
+        ) {
+          return ['config'];
+        }
         if (column.display === 'role') {
           return ['role_summary'];
         }
@@ -437,11 +446,6 @@ function applyRouteFilters() {
   selectedDayKind.value = 'created';
   for (const [field, value] of routeFilters) {
     switch (field.type) {
-      case 'category':
-      case 'status': {
-        filters[field.key] = Number(value);
-        break;
-      }
       case 'enabled': {
         filters[field.key] = value;
         break;
@@ -489,7 +493,12 @@ const unlockingUserIDs = new Set<number>();
 
 async function unlockUser(record: Recordable<any>) {
   const id = Number(record.id);
-  if (!hasButtonAccess('unlock') || unlockingUserIDs.has(id)) return;
+  if (
+    !hasButtonAccess('unlock') ||
+    !canManageRecord(record) ||
+    unlockingUserIDs.has(id)
+  )
+    return;
   unlockingUserIDs.add(id);
   try {
     await unlockUserAccount(id);
@@ -501,7 +510,7 @@ async function unlockUser(record: Recordable<any>) {
 }
 
 function confirmResetTOTP(record: Recordable<any>) {
-  if (!canResetTOTP.value) return;
+  if (!canResetTOTP.value || !canManageRecord(record)) return;
   confirmSensitiveOperation({
     title: `${buttonLabel('reset-totp', 'verification.reset')} · ${record.username}`,
     content: $t('verification.resetConfirm'),
@@ -551,9 +560,8 @@ function removeSelected() {
   )
     return;
   confirmSensitiveOperation({
-    content: $t('system.confirm.deleteDescription', { count: ids.length }),
     onOk: () => removeRecords(ids, 'delete-selected'),
-    title: $t('system.confirm.deleteSelected'),
+    title: $t('system.confirm.deleteSelected', { count: ids.length }),
   });
 }
 
@@ -564,7 +572,10 @@ const recordActions: ManagementRecordActions = {
   openApproval,
   openLock,
   unlockUser,
-  openResetPassword: (record) => userDialogs.value?.openResetPassword(record),
+  openResetPassword: (record) => {
+    if (!canManageRecord(record)) return;
+    userDialogs.value?.openResetPassword(record);
+  },
   confirmResetTOTP,
   confirmRemove,
   removeRecords,

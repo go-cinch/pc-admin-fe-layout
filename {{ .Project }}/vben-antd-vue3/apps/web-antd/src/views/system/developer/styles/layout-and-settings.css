@@ -1,3 +1,9 @@
+.page-route-container:has(> .developer-page-shell),
+.developer-page-shell {
+  height: auto;
+  min-height: 100%;
+}
+
 .developer-page {
   display: flex;
   flex-direction: column;
@@ -81,20 +87,24 @@
 }
 
 .catalog-content {
+  flex: none;
   min-width: 0;
-  min-height: 400px;
-  max-height: calc(100dvh - 320px);
-  overflow: auto;
-  scrollbar-gutter: stable;
+  min-height: max(
+    640px,
+    calc(
+      var(--vben-viewport-height, 100dvh) - var(--vben-header-height, 88px) -
+        var(--vben-footer-height, 0px) - 140px
+    )
+  );
+  max-height: none;
+  overflow: visible;
   background: hsl(var(--card));
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius);
 }
 
 .catalog-tabs > .ant-tabs-nav {
-  position: sticky;
-  top: 0;
-  z-index: 2;
+  position: static;
   padding: 0 24px;
   margin: 0;
   background: hsl(var(--card));
@@ -106,6 +116,42 @@
 
 .catalog-tabs > .ant-tabs-content-holder {
   padding: 24px;
+}
+
+.catalog-tabs
+  > .ant-tabs-content-holder
+  > .ant-tabs-content
+  > .ant-tabs-tabpane-active {
+  animation: catalog-tab-fade 180ms ease-out backwards;
+}
+
+@keyframes catalog-tab-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .catalog-tabs
+    > .ant-tabs-content-holder
+    > .ant-tabs-content
+    > .ant-tabs-tabpane-active {
+    animation: none;
+  }
+}
+
+.catalog-content--resources > .catalog-tabs > .ant-tabs-content-holder {
+  padding: 0;
+}
+
+.catalog-content--resources .catalog-scope {
+  padding: 14px 20px;
+  margin-bottom: 0;
+  border-bottom: 1px solid hsl(var(--border));
 }
 
 .catalog-tab-label {
@@ -282,20 +328,32 @@
 }
 
 .catalog-scope-table {
-  min-width: 680px;
+  min-width: 720px;
+}
+
+.catalog-scope-table th:nth-child(4) {
+  width: 96px;
 }
 
 .catalog-scope-table th:last-child {
   width: 180px;
 }
 
-.catalog-scope-table td {
+.catalog-table.catalog-scope-table td {
+  vertical-align: middle;
+}
+
+.catalog-scope-table .ant-switch {
   vertical-align: middle;
 }
 
 .catalog-scope-code {
+  display: inline-flex;
+  align-items: center;
   padding: 4px 8px;
+  line-height: 1.4;
   white-space: nowrap;
+  vertical-align: middle;
   background: hsl(var(--muted) / 65%);
   border: 1px solid hsl(var(--border));
   border-radius: calc(var(--radius) * 0.5);
@@ -309,16 +367,22 @@
 }
 
 .catalog-add-scope {
-  max-width: 280px;
+  max-width: 20rem;
   margin: 20px 0 0;
 }
 
 .catalog-add-scope .catalog-actions {
   flex-wrap: nowrap;
+  align-items: stretch;
 }
 
 .catalog-add-scope .ant-input {
   min-width: 0;
+}
+
+.catalog-add-scope .ant-btn {
+  height: auto;
+  min-height: var(--vben-input-height, 2.75rem);
 }
 
 .catalog-defaults {
@@ -382,6 +446,7 @@
 
 .catalog-scope {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   gap: 16px;
   align-items: center;
@@ -403,4 +468,77 @@
 
 .catalog-scope-switch .ant-segmented-item-selected {
   color: hsl(var(--primary));
+}
+
+.dark .catalog-scope-switch .ant-segmented-item-selected {
+  color: hsl(var(--primary-400));
+}
+
+.catalog-draft-state-skeleton {
+  display: grid;
+  gap: 4px;
+}
+
+.catalog-skeleton-status {
+  display: inline-block;
+  width: 132px;
+  height: 20px;
+}
+
+.catalog-skeleton-timestamp {
+  display: inline-block;
+  width: 176px;
+  height: 16px;
+}
+
+.catalog-skeleton-tabs {
+  display: flex;
+  gap: 28px;
+  align-items: center;
+  padding: 18px 24px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.catalog-skeleton-tab {
+  display: inline-block;
+  width: 96px;
+  height: 22px;
+}
+
+.catalog-skeleton-body {
+  padding: 24px;
+}
+
+.catalog-skeleton-title-group {
+  display: grid;
+  gap: 8px;
+}
+
+.catalog-skeleton-heading {
+  display: inline-block;
+  width: 180px;
+  height: 22px;
+}
+
+.catalog-skeleton-subtext {
+  display: inline-block;
+  width: 280px;
+  height: 16px;
+}
+
+.catalog-skeleton-button {
+  display: inline-block;
+  width: 128px;
+  height: 32px;
+}
+
+.catalog-skeleton-panel-rows {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.catalog-skeleton-panel-line {
+  display: inline-block;
+  height: 20px;
 }

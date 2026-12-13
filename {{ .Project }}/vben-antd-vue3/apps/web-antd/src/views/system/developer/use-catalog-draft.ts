@@ -1,6 +1,6 @@
 import type { Catalog, Draft } from './catalog-model';
 
-import type { DictionaryRecord } from '#/api/system';
+import type { MetadataRecord } from '#/api/system';
 
 import { computed, nextTick, onBeforeUnmount, reactive, watch } from 'vue';
 
@@ -12,7 +12,7 @@ import {
   isTransportFailure,
 } from '#/api/request-error';
 import { showRequestErrorToast } from '#/api/request-feedback';
-import { listDictionaries, publishDictionaryCatalog } from '#/api/system';
+import { getSystemMetadata, publishSystemMetadata } from '#/api/system';
 import { usePermissions } from '#/composables/use-permissions';
 import { VerificationCancelled } from '#/security/verification-prompt';
 
@@ -21,6 +21,7 @@ import {
   assign,
   clone,
   differences,
+  enabledScopes,
   equal,
   initialUI,
   isCatalog,
@@ -30,6 +31,7 @@ import {
   validate,
 } from './catalog-model';
 import { DraftStorage } from './draft-storage';
+import { buildMetadataPatch } from './metadata-patch';
 import { createResourceEditor } from './resource-editor-model';
 import {
   harmonizeResourceModelDraft,
@@ -38,6 +40,12 @@ import {
   upgradeResourceCatalog,
 } from './resource-preview';
 import { pendingResourceRenames } from './resource-renames';
+import {
+  expandedCacheKey,
+  getUserExpandedCacheStore,
+  readScopeExpandedCache,
+  resolveScopeExpanded,
+} from './resource-tree-expanded-cache';
 
 export function useCatalogDraft() {
   const user = useUserStore();
@@ -48,9 +56,12 @@ export function useCatalogDraft() {
     record: null as
       | null
       | (Pick<
-          DictionaryRecord,
-          'enabled' | 'id' | 'key' | 'updated_at' | 'value'
-        > & { rawValue?: unknown }),
+          MetadataRecord,
+          'revision' | 'revisions' | 'scope_access' | 'updated_at'
+        > & {
+          rawCatalog: Catalog;
+          value: Catalog;
+        }),
     fetchedAt: 0,
     restored: false,
     loading: false,
@@ -101,22 +112,21 @@ export function useCatalogDraft() {
       differences(state.draft.base, state.online).length > 0,
   );
 
-  async function fetchOnline() {
-    // Lists read the authoritative database. The ordinary detail endpoint may
-    // serve the ten-minute dictionary cache and cannot be used for live diff.
-    const result = await listDictionaries({
-      key: 'I18N_CATALOG',
-      p: 1,
-      s: 100,
-      f: 'id,key,value,enabled,updated_at',
-    });
-    const record = result.items.find((item) => item.key === 'I18N_CATALOG');
+  function decodeMetadataRecord(record: MetadataRecord) {
     if (!record || !isCatalog(record.value)) throw new Error('catalogMissing');
+    const rawCatalog = clone(record.value);
     return {
-      ...record,
-      rawValue: clone(record.value),
-      value: normalizeCatalog(record.value),
+      revision: record.revision,
+      revisions: record.revisions,
+      scope_access: record.scope_access,
+      updated_at: record.updated_at,
+      rawCatalog,
+      value: normalizeCatalog(rawCatalog),
     };
+  }
+  async function fetchOnline() {
+    const record = await getSystemMetadata();
+    return decodeMetadataRecord(record);
   }
   function syncUnchangedEditor(previous: Catalog, next: Catalog) {
     const editor = state.draft?.ui.resourceEditor;
@@ -186,16 +196,9 @@ export function useCatalogDraft() {
     if (!owner.value || !canReadDeveloper.value) return;
     state.loading = true;
     try {
-      const environment = `${location.origin}|${
-        import.meta.env.VITE_GLOB_AUTH_API_URL ?? '/api/auth'
-      }`;
-      const legacyKey = `[[scaffold (fromJSON .Computed.brand).slug scaffold]]:catalog-draft:v1:${encodeURIComponent(
-        `${environment}|${owner.value}|I18N_CATALOG`,
-      )}`;
       try {
         const cache = userCache.current();
-        const key = `catalog-draft/${owner.value}`;
-        cache.migrate(key, legacyKey);
+        const key = `metadata-draft/${owner.value}`;
         storageEventKey = cache.key(key);
         repository = new DraftStorage(
           {
@@ -258,6 +261,7 @@ export function useCatalogDraft() {
             .filter(
               ([key, node]) =>
                 node.kind === 'directory' &&
+                !node.parent &&
                 !restoredDraft.base.resource_catalog.resources[key],
             )
             .map(([key]) => key);
@@ -296,14 +300,19 @@ export function useCatalogDraft() {
         ]
           ? 'admin:system:user'
           : '';
-        state.draft.ui.expanded = Object.entries(
+        const expandedStore = getUserExpandedCacheStore();
+        const expandedCache = readScopeExpandedCache(
+          expandedStore,
+          expandedCacheKey(owner.value),
+        );
+        const activeScope = enabledScopes(record.value)[0] ?? 'admin';
+        state.draft.ui.scope = activeScope;
+        const resolved = resolveScopeExpanded(
+          expandedCache,
           record.value.resource_catalog.resources,
-        )
-          .filter(
-            ([key, node]) =>
-              key.startsWith('admin:') && node.kind === 'directory',
-          )
-          .map(([key]) => key);
+          activeScope,
+        );
+        state.draft.ui.expanded = resolved.keys;
       }
       if (import.meta.env.DEV && state.draft.ui.resourcePreviewVersion < 1) {
         const seeded = seedResourceCatalog(state.draft.document);
@@ -313,7 +322,7 @@ export function useCatalogDraft() {
             ...new Set([
               ...state.draft.ui.expanded,
               ...Object.entries(seeded.resource_catalog.resources)
-                .filter(([, node]) => node.kind === 'directory')
+                .filter(([, node]) => node.kind === 'directory' && !node.parent)
                 .map(([key]) => key),
             ]),
           ];
@@ -471,10 +480,6 @@ export function useCatalogDraft() {
       !(await refresh())
     )
       return false;
-    if (!state.record?.enabled) {
-      state.error = 'catalogDisabled';
-      return false;
-    }
     if (conflicts.value.length > 0) {
       state.draft.ui.tab = 'diff';
       return false;
@@ -498,22 +503,32 @@ export function useCatalogDraft() {
         state.draft.ui.resourceRenames,
         state.draft.ui.featureRenames,
       );
-      const response = await publishDictionaryCatalog({
-        value: submitted,
-        expected_value: clone(state.record.rawValue ?? state.draft.base),
-        group_renames: pendingGroupRenames(
-          state.draft.base,
-          state.draft.document,
-          state.draft.ui.groupRenames,
-        ),
-        resource_renames: renames.resources,
-        feature_renames: renames.features,
-      });
+      const patch = buildMetadataPatch(
+        state.record?.rawCatalog ?? state.draft.base,
+        submitted,
+        {
+          ...(state.record?.revision
+            ? { expected_revision: state.record.revision }
+            : {}),
+          ...(state.record?.revisions
+            ? { expected_revisions: state.record.revisions }
+            : {}),
+          group_renames: pendingGroupRenames(
+            state.draft.base,
+            state.draft.document,
+            state.draft.ui.groupRenames,
+          ),
+          resource_renames: renames.resources,
+          feature_renames: renames.features,
+        },
+      );
+      const response = await publishSystemMetadata(patch);
       if (current !== run) return false;
-      state.record = response;
-      state.online = clone(response.value as Catalog);
+      const decoded = decodeMetadataRecord(response);
+      state.record = decoded;
+      state.online = clone(decoded.value);
       state.fetchedAt = Date.now();
-      finishPublication(response.value as Catalog);
+      finishPublication(decoded.value);
       return true;
     } catch (error) {
       if (current === run) {
@@ -552,7 +567,7 @@ export function useCatalogDraft() {
     );
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'I18N_CATALOG-draft.json';
+    link.download = 'metadata-draft.json';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }

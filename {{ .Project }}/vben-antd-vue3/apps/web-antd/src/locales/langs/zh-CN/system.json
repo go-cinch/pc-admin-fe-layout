@@ -138,8 +138,7 @@
     "passwordReset": "密码已重置"
   },
   "confirm": {
-    "deleteSelected": "确认删除选中的记录？",
-    "deleteDescription": "将删除选中的 {count} 条记录。",
+    "deleteSelected": "确认删除选中的 {count} 条记录？",
     "unlock": "确认解锁“{name}”？",
     "delete": "确认删除“{name}”？"
   },

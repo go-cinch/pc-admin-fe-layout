@@ -86,7 +86,7 @@ function setupAccessGuard(router: Router) {
       }
     }
     // The single-use email link identifies its owner independently of this browser session.
-    if (to.name === 'UnbindEmail') {
+    if (to.name === 'UnbindEmail' || to.name === 'RecoverEmail') {
       const properties = await loadSystemProperties();
       return properties?.email_enabled === true
         ? true

@@ -15,6 +15,7 @@ import {
 } from 'ant-design-vue';
 
 import { $t } from '#/locales';
+import { scrollPaginationToTop } from '#/utils/scroll-to-top';
 
 import { useCatalogEditor } from './catalog-editor-context';
 import {
@@ -33,6 +34,8 @@ const { ui, catalog } = useCatalogEditor();
 const t = (key: string) => $t(`developer.${key}`);
 const categoryHint = (category: string) => t(`messageCategoryHint.${category}`);
 const formBody = ref<HTMLElement>();
+const cardRef = ref<HTMLElement>();
+const pageSize = ref(20);
 watch(
   () => ui.value.category,
   (category) => {
@@ -87,12 +90,31 @@ const filtered = computed(() =>
 );
 const rows = computed(() =>
   filtered.value.slice(
-    (ui.value.messagePage - 1) * 20,
-    ui.value.messagePage * 20,
+    (ui.value.messagePage - 1) * pageSize.value,
+    ui.value.messagePage * pageSize.value,
   ),
 );
+watch([filtered, pageSize], ([items, currentSize]) => {
+  ui.value.messagePage = Math.min(
+    ui.value.messagePage,
+    Math.max(1, Math.ceil(items.length / currentSize)),
+  );
+});
+function changePage(nextPage: number, nextSize: number) {
+  if (nextSize && nextSize !== pageSize.value) {
+    pageSize.value = nextSize;
+    ui.value.messagePage = 1;
+  } else {
+    ui.value.messagePage = nextPage;
+  }
+  scrollPaginationToTop(cardRef.value);
+}
 function set(locale: string, path: string[], next: string) {
   assign(catalog.value.messages, [locale, ui.value.category, ...path], next);
+}
+function updateMessageQuery(value: string) {
+  ui.value.messageQuery = value;
+  ui.value.messagePage = 1;
 }
 function create() {
   ui.value.bufferScroll = 0;
@@ -203,11 +225,11 @@ function close() {
     <FormItem :label="t('keyword')" html-for="developer-message-query">
       <Input
         id="developer-message-query"
-        v-model:value="ui.messageQuery"
+        :value="ui.messageQuery"
         :aria-label="t('searchMessages')"
         :placeholder="t('searchMessages')"
         allow-clear
-        @update:value="ui.messagePage = 1"
+        @update:value="updateMessageQuery"
       />
     </FormItem>
     <div class="catalog-actions">
@@ -224,7 +246,7 @@ function close() {
       {{ categoryHint(ui.category) }}
     </p>
   </div>
-  <div class="catalog-card">
+  <div ref="cardRef" class="catalog-card">
     <div class="catalog-row">
       <Button
         type="primary"
@@ -318,11 +340,12 @@ function close() {
       </table>
     </div>
     <Pagination
-      v-model:current="ui.messagePage"
+      :current="ui.messagePage"
       :total="filtered.length"
-      :page-size="20"
-      :show-size-changer="false"
-      :show-total="(total) => `${t('total')} ${total}`"
+      :page-size="pageSize"
+      show-size-changer
+      :show-total="(count: number) => $t('system.table.total', { count })"
+      @change="changePage"
     />
   </div>
   <Drawer

@@ -35,7 +35,7 @@ describe('email template requests', () => {
     await createMailTemplate(
       {
         template_id: 'order.paid',
-        name: 'Paid',
+        names: { 'zh-CN': '已支付', 'en-US': 'Paid' },
         category: 'notification',
         content,
       },
@@ -44,7 +44,7 @@ describe('email template requests', () => {
     await updateMailTemplate(7, {
       revision: 4,
       template_id: 'order.payment_success',
-      name: 'Paid',
+      names: { 'zh-CN': '已支付', 'en-US': 'Paid' },
       category: 'notification',
       content,
     });

@@ -43,6 +43,7 @@ export function useManagementPermissions(resource: () => ResourceKind) {
   const canDetail = computed(() => hasButtonAccess('view-detail'));
   const canManageDefinitionRecord = (record: Recordable<any>) => {
     if (resource() !== 'action') return true;
+    if (record.manageable === false) return false;
     if (!record.config) return false;
     return canManageDefinition(
       record.word,
@@ -52,8 +53,12 @@ export function useManagementPermissions(resource: () => ResourceKind) {
       record.config?.permission_scope,
     );
   };
+  const canManageRecord = (record: Recordable<any>) => {
+    if (record?.manageable === false) return false;
+    return canManageDefinitionRecord(record);
+  };
   const canRemoveRecord = (record: Recordable<any>, control = 'delete') =>
-    hasButtonAccess(control) && canManageDefinitionRecord(record);
+    hasButtonAccess(control) && canManageRecord(record);
   const canSelectRecord = (record: Recordable<any>) =>
     canRemoveRecord(record, 'delete-selected');
 
@@ -71,6 +76,7 @@ export function useManagementPermissions(resource: () => ResourceKind) {
     canUpdate,
     canDetail,
     canManageDefinitionRecord,
+    canManageRecord,
     canRemoveRecord,
     canSelectRecord,
   };

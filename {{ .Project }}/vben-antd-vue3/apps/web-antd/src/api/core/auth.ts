@@ -31,6 +31,7 @@ export interface SystemProperties {
   locales?: { tag: string; name: string; enabled: boolean }[];
   email_enabled: boolean;
   totp_enabled: boolean;
+  msg_broadcast_expiry_days?: number;
 }
 
 export function getSystemPropertiesApi() {
@@ -815,6 +816,177 @@ export async function bindEmailApi(
   );
 }
 
+export interface EmailChangeStatus {
+  address: string;
+  email: boolean;
+  email_code: EmailCodeStatus;
+  fallback: 'password' | 'totp';
+  grant_expired_at: number;
+  server_time: number;
+  totp: boolean;
+}
+
+export interface EmailChangeVerifyResult {
+  change_token: string;
+  expired_at: number;
+}
+
+export type EmailChangeVerifyProof =
+  | { mode: 'email'; ticket: SensitiveEmailTicket; verification_code: string }
+  | { mode: 'grant' }
+  | { mode: 'password'; password: string }
+  | { mode: 'totp'; verification_code: string };
+
+export async function getEmailChangeStatusApi(
+  browser_uuid: string,
+  email?: string,
+  options?: Pick<ServiceRequestConfig, 'suppressErrorMessage'>,
+): Promise<EmailChangeStatus> {
+  const config: ServiceRequestConfig = {
+    params: {
+      purpose: 'email_change',
+      f: 'methods,grant,email_code',
+      browser_uuid,
+      ...(email ? { email } : {}),
+    },
+    ...inlineFeedback,
+    ...options,
+  };
+  const status = await authInlineVerificationRequestClient.get<
+    EmailFlowStatus & {
+      grant?: { expired_at: number };
+      methods: VerificationMethods;
+    }
+  >('/status', config);
+  const totp = status.methods.totp === true;
+  return {
+    address: status.methods.email ? (status.methods.address ?? '') : '',
+    email: status.methods.email === true,
+    email_code: emailFlowStatus(status),
+    fallback:
+      status.methods.fallback === 'totp' || totp ? 'totp' : 'password',
+    grant_expired_at: status.grant?.expired_at ?? 0,
+    server_time: status.server_time,
+    totp,
+  };
+}
+
+export async function getEmailChangeCodeStatusApi(
+  browser_uuid: string,
+  email?: string,
+  options?: Pick<ServiceRequestConfig, 'suppressErrorMessage'>,
+) {
+  const config: ServiceRequestConfig = {
+    params: {
+      purpose: 'email_change',
+      f: 'email_code',
+      browser_uuid,
+      ...(email ? { email } : {}),
+    },
+    ...inlineFeedback,
+    ...options,
+  };
+  return emailFlowStatus(
+    await authInlineVerificationRequestClient.get<EmailFlowStatus>(
+      '/status',
+      config,
+    ),
+  );
+}
+
+export async function verifyEmailChangeApi(
+  proof: EmailChangeVerifyProof,
+  current?: () => boolean,
+): Promise<EmailChangeVerifyResult> {
+  const ensureCurrent = () => {
+    if (current && !current())
+      throw new DOMException('Email change cancelled', 'AbortError');
+  };
+  if (proof.mode === 'grant') {
+    ensureCurrent();
+    return authInlineVerificationRequestClient.post<EmailChangeVerifyResult>(
+      '/email/change/verify',
+      {},
+      inlineFeedback,
+    );
+  }
+  if (proof.mode === 'totp') {
+    ensureCurrent();
+    return authInlineVerificationRequestClient.post<EmailChangeVerifyResult>(
+      '/email/change/verify',
+      {},
+      {
+        ...inlineFeedback,
+        headers: { 'X-TOTP-Code': proof.verification_code },
+      },
+    );
+  }
+  if (proof.mode === 'email') {
+    const encrypted = await encryptSensitiveEmailCode(
+      proof.verification_code,
+      proof.ticket,
+    );
+    ensureCurrent();
+    return authInlineVerificationRequestClient.post<EmailChangeVerifyResult>(
+      '/email/change/verify',
+      {},
+      {
+        ...inlineFeedback,
+        headers: {
+          'X-Step-Up-Challenge': encrypted.challenge_id,
+          'X-Step-Up-Credential': encrypted.credential,
+        },
+      },
+    );
+  }
+  const encrypted = await encryptCredential(
+    'email_change_verify',
+    { password: proof.password },
+    inlineFeedback,
+  );
+  ensureCurrent();
+  return authInlineVerificationRequestClient.post<EmailChangeVerifyResult>(
+    '/email/change/verify',
+    encrypted,
+    inlineFeedback,
+  );
+}
+
+export const sendChangeEmailCodeApi = (data: {
+  browser_uuid: string;
+  change_token: string;
+  email: string;
+}) =>
+  authInlineVerificationRequestClient.post<EmailCodeStatus>(
+    '/email/change/code',
+    data,
+    inlineFeedback,
+  );
+
+export async function changeEmailApi(
+  data: {
+    browser_uuid: string;
+    change_token: string;
+    email: string;
+    verification_code: string;
+    verification_id: string;
+  },
+  stillPending?: () => boolean,
+) {
+  if (stillPending && !stillPending()) throw new VerificationCancelled();
+  const encrypted = await encryptCredential(
+    'email_change',
+    data,
+    inlineFeedback,
+  );
+  if (stillPending && !stillPending()) throw new VerificationCancelled();
+  return authInlineVerificationRequestClient.post<AuthApi.LoginResult>(
+    '/email/change',
+    encrypted,
+    inlineFeedback,
+  );
+}
+
 export interface EmailUnlinkStatus extends EmailCodeStatus {
   bound: boolean;
   can_send: boolean;
@@ -843,18 +1015,6 @@ export async function getEmailUnlinkStatusApi(
         : status.methods.fallback,
   };
 }
-export async function getEmailUnlinkProgressApi(browser_uuid: string) {
-  const config: ServiceRequestConfig = {
-    params: { purpose: 'email_unbind', f: 'email_code', browser_uuid },
-    ...inlineFeedback,
-  };
-  const status = await authInlineVerificationRequestClient.get<EmailFlowStatus>(
-    '/status',
-    config,
-  );
-  return { ...emailFlowStatus(status), bound: !status.email_code.completed };
-}
-
 export const requestEmailUnlinkApi = (browser_uuid: string) =>
   authInlineVerificationRequestClient.post<EmailCodeStatus>(
     '/email/unbind/request',
@@ -886,11 +1046,70 @@ export async function verifyEmailUnlinkApi(
   );
 }
 
+export interface EmailUnlinkInspectResult {
+  status: 'active' | 'expired' | 'invalid' | 'used';
+  account?: string;
+  email?: string;
+  expired_at?: number;
+  language?: string;
+  ui_preferences?: { vben_pc?: UIPreferences };
+}
+
+export const inspectEmailUnlinkApi = (token: string) =>
+  authSilentPublicRequestClient.post<EmailUnlinkInspectResult>(
+    '/pub/email/unbind/inspect',
+    { token },
+    { params: { ui: 'vben_pc' } },
+  );
+
 export const confirmEmailUnlinkApi = (token: string) =>
   authSilentPublicRequestClient.post<{ already_confirmed: boolean }>(
     '/pub/email/unbind',
     { token },
   );
+
+export interface EmailRecoveryInspectResult {
+  status: 'active' | 'expired' | 'invalid' | 'invalidated' | 'reverted';
+  action?: 'change' | 'unbind';
+  account?: string;
+  restore_email?: string;
+  current_email?: string;
+  occurred_at?: number;
+  expired_at?: number;
+  freeze_duration_ms?: number;
+  language?: string;
+  ui_preferences?: { vben_pc?: UIPreferences };
+}
+
+export interface EmailRecoveryConfirmResult {
+  account: string;
+  restored_email: string;
+  frozen_until: number;
+  totp_reset: boolean;
+}
+
+export const inspectEmailRecoveryApi = (token: string) =>
+  authSilentPublicRequestClient.post<EmailRecoveryInspectResult>(
+    '/pub/email/recovery/inspect',
+    { token },
+    { params: { ui: 'vben_pc' } },
+  );
+
+export async function confirmEmailRecoveryApi(data: {
+  new_password: string;
+  token: string;
+}) {
+  const encrypted = await encryptCredential(
+    'email_recovery',
+    data,
+    inlineFeedback,
+  );
+  return authVerificationRequestClient.post<EmailRecoveryConfirmResult>(
+    '/pub/email/recovery/confirm',
+    encrypted,
+    inlineFeedback,
+  );
+}
 
 export function skipOnboardingApi(
   step: 'password' | 'totp',

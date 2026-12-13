@@ -1,4 +1,10 @@
-import type { MailTemplate, MailVersion } from '#/api/mail-template';
+import type {
+  MailLocale,
+  MailTemplate,
+  MailVersion,
+} from '#/api/mail-template';
+
+import { enabledMailLocales } from './content';
 
 export interface DiffLine {
   number: number;
@@ -12,7 +18,7 @@ export interface DiffRow {
 export interface TemplateDifference {
   key: string;
   label: string;
-  locale?: 'en-US' | 'zh-CN';
+  locale?: MailLocale;
   before: string;
   after: string;
   rows: DiffRow[];
@@ -121,13 +127,16 @@ function comparisonFields(
   draft: MailTemplate,
   published?: MailVersion,
 ): Omit<TemplateDifference, 'rows'>[] {
+  const locales = [
+    ...new Set([
+      ...enabledMailLocales(),
+      ...Object.keys(draft.names ?? {}),
+      ...Object.keys(published?.names ?? {}),
+      ...Object.keys(draft.content ?? {}),
+      ...Object.keys(published?.content ?? {}),
+    ]),
+  ];
   const fields: Omit<TemplateDifference, 'rows'>[] = [
-    {
-      key: 'name',
-      label: 'name',
-      before: published?.name ?? '',
-      after: draft.name,
-    },
     {
       key: 'category',
       label: 'category',
@@ -135,23 +144,30 @@ function comparisonFields(
       after: draft.category,
     },
   ];
-  for (const locale of ['zh-CN', 'en-US'] as const) {
-    const before = published?.content[locale];
-    const after = draft.content[locale];
+  for (const locale of locales) {
+    fields.push({
+      key: `${locale}.name`,
+      label: 'name',
+      locale,
+      before: published?.names?.[locale] ?? '',
+      after: draft.names?.[locale] ?? '',
+    });
+    const before = published?.content?.[locale];
+    const after = draft.content?.[locale];
     for (const key of ['subject', 'html', 'text'] as const)
       fields.push({
         key: `${locale}.${key}`,
         label: key,
         locale,
         before: before?.[key] ?? '',
-        after: after[key],
+        after: after?.[key] ?? '',
       });
     fields.push({
       key: `${locale}.preview_values`,
       label: 'previewValues',
       locale,
       before: previewValues(before?.preview_values),
-      after: previewValues(after.preview_values),
+      after: previewValues(after?.preview_values),
     });
   }
   return fields;

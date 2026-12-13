@@ -163,3 +163,24 @@ it('uses enabled developer-configured language names from public options', async
     { label: '中文', value: 'zh-CN' },
   ]);
 });
+
+it('reads msg_broadcast_expiry_days from public options and falls back to 90', async () => {
+  request.mockResolvedValueOnce({
+    email_enabled: false,
+    totp_enabled: false,
+    msg_broadcast_expiry_days: 30,
+  });
+  const load = await newDocument();
+  const options = await load();
+  expect(options?.msg_broadcast_expiry_days).toBe(30);
+  const { msgBroadcastExpiryDays } = await import('./system-properties');
+  expect(msgBroadcastExpiryDays.value).toBe(30);
+
+  request.mockResolvedValueOnce({
+    email_enabled: false,
+    totp_enabled: false,
+    msg_broadcast_expiry_days: 0,
+  });
+  await load({ fresh: true });
+  expect(msgBroadcastExpiryDays.value).toBe(90);
+});

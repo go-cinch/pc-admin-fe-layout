@@ -176,7 +176,7 @@ export function useManagementResource(resource: () => ResourceKind) {
           {
             key: 'config',
             label: $t('action-editor.config'),
-            defaultValue: { ui: [], endpoints: [] },
+            defaultValue: { bindings: [] },
             type: 'json',
           },
         ],
@@ -195,24 +195,6 @@ export function useManagementResource(resource: () => ResourceKind) {
           {
             key: 'code',
             label: $t('system.fields.code'),
-            type: 'input-multi-select',
-          },
-          {
-            key: 'resource',
-            label: $t('system.fields.resource'),
-            splitLines: true,
-            type: 'input-multi-select',
-          },
-          {
-            key: 'menu',
-            label: $t('system.fields.menuPath'),
-            splitLines: true,
-            type: 'input-multi-select',
-          },
-          {
-            key: 'button',
-            label: $t('system.fields.buttonPermission'),
-            splitLines: true,
             type: 'input-multi-select',
           },
         ],

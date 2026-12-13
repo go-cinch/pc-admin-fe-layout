@@ -130,7 +130,35 @@ function featureId(feature: ResourceFeatureDraft) {
 }
 
 onMounted(() => {
-  editorRoot.value?.scrollIntoView({ block: 'start' });
+  const root = editorRoot.value;
+  if (!root) return;
+  const prefersReducedMotion =
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  if (window.matchMedia?.('(max-width: 900px)').matches) {
+    root.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'start',
+    });
+    return;
+  }
+  const scrollParent = root.closest<HTMLElement>(
+    '[data-layout-region="scroll"]',
+  );
+  if (!scrollParent) return;
+  const editorTop =
+    root.getBoundingClientRect().top -
+    scrollParent.getBoundingClientRect().top;
+  if (editorTop < 0) {
+    const targetTop = Math.max(0, scrollParent.scrollTop + editorTop - 12);
+    if (typeof scrollParent.scrollTo === 'function') {
+      scrollParent.scrollTo({
+        top: targetTop,
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
+    } else {
+      scrollParent.scrollTop = targetTop;
+    }
+  }
 });
 onBeforeUnmount(() => clearTimeout(highlightTimeout));
 const section = computed({
@@ -531,7 +559,6 @@ function removeFeature(feature: ResourceFeatureDraft) {
               />
             </FormItem>
             <FormItem
-              v-if="draft.nodeKind === 'directory' && !draft.parent"
               :label="t('frontendVisible')"
               :extra="t('frontendVisibleHint')"
             >

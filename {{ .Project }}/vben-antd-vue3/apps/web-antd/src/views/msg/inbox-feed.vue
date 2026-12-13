@@ -549,7 +549,7 @@ function setViewport(element: unknown) {
 
 .inbox-search :deep(.ant-select-selector) {
   align-items: center;
-  min-height: 38px;
+  min-height: var(--vben-input-height-sm, 2rem);
   border-radius: calc(var(--radius) * 0.875);
 }
 

@@ -1,16 +1,46 @@
 .catalog-workspace {
   display: grid;
   grid-template-columns: 360px minmax(0, 1fr);
-  min-height: 550px;
+  align-items: start;
+  min-height: max(
+    580px,
+    calc(
+      var(--vben-viewport-height, 100dvh) - var(--vben-header-height, 88px) -
+        var(--vben-footer-height, 0px) - 200px
+    )
+  );
+  border: 0;
+  border-radius: 0;
 }
 
 .catalog-tree {
-  padding: 18px;
-  border-right: 1px solid hsl(var(--border));
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: max(
+    540px,
+    calc(
+      var(--vben-viewport-height, 100dvh) - var(--vben-header-height, 88px) -
+        var(--vben-footer-height, 0px) - 48px
+    )
+  );
+  padding: 18px 18px 0;
+  overflow: hidden;
+}
+
+.catalog-tree-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 4px 18px;
+  margin: 12px -4px 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .catalog-tree .ant-tree {
-  margin-top: 16px;
+  margin-top: 0;
   background: transparent;
 }
 
@@ -27,17 +57,42 @@
   font-size: 12px;
 }
 
-.catalog-tree .ant-tree-node-content-wrapper,
-.catalog-tree .ant-tree-title {
+.catalog-tree .ant-tree .ant-tree-treenode {
+  align-items: center;
+  padding: 0 0 4px;
+}
+
+.catalog-tree .ant-tree .ant-tree-switcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  line-height: 28px;
+}
+
+.catalog-tree .ant-tree .ant-tree-node-content-wrapper,
+.catalog-tree .ant-tree .ant-tree-title {
   width: 100%;
   min-width: 0;
 }
 
+.catalog-tree .ant-tree .ant-tree-node-content-wrapper {
+  min-height: 28px;
+  padding: 0;
+  line-height: 26px;
+  border-radius: calc(var(--radius) * 0.625);
+}
+
 .catalog-tree-title {
+  box-sizing: border-box;
   display: flex;
   gap: 7px;
   align-items: center;
   min-width: 0;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) * 0.625);
 }
 
 .catalog-tree-title svg {
@@ -62,16 +117,27 @@
 }
 
 .catalog-tree-reference {
-  padding: 2px 7px;
-  margin: 2px 0;
   background: hsl(var(--muted) / 20%);
-  border: 1px dashed hsl(var(--muted-foreground) / 55%);
-  border-radius: calc(var(--radius) * 0.625);
+  border-style: dashed;
+  border-color: hsl(var(--muted-foreground) / 55%);
 }
 
 .catalog-tree-reference:hover {
   color: hsl(var(--primary));
   border-color: hsl(var(--primary));
+}
+
+.catalog-tree-hidden {
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted) / 20%);
+  border-style: dashed;
+  border-color: hsl(var(--muted-foreground) / 55%);
+  opacity: 0.72;
+}
+
+.catalog-tree-hidden:hover {
+  border-color: hsl(var(--primary));
+  opacity: 1;
 }
 
 .catalog-tree-jump {
@@ -242,7 +308,11 @@
 }
 
 .catalog-resource-empty {
-  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
 }
 
 .catalog-node-heading {

@@ -5,6 +5,7 @@ import type { LoadFailure } from '#/api/request-error';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
+import { preferences } from '@vben/preferences';
 
 import {
   Alert,
@@ -19,9 +20,20 @@ import {
 
 import LoadWarning from '#/components/load-warning.vue';
 import { $t } from '#/locales';
+import { catalogDefaultLocale } from '#/locales/catalog';
 
-import { emptyContent, previewDocument, renderSubject } from './content';
+import {
+  emptyTranslation,
+  mailLanguageLabel,
+  previewDocument,
+  renderSubject,
+  resolveTemplateName,
+} from './content';
 import MailTemplateDiff from './diff.vue';
+import {
+  readMailTemplateEditorViewPreferences,
+  writeMailTemplateEditorViewPreferences,
+} from './editor-view-preferences';
 import SourceEditor from './source-editor.vue';
 import MailTestSend from './test-send.vue';
 import { useMailTemplateDraft } from './use-mail-template-draft';
@@ -47,12 +59,16 @@ const diffOpen = ref(false);
 const testSendOpen = ref(false);
 
 const {
+  languages,
+  locales,
   record,
   loading,
   loadError,
   load,
   busy,
   dirty,
+  canEditTemplateID,
+  publishedTemplateIDChanged,
   saving,
   autoSaved,
   discarding,
@@ -63,6 +79,7 @@ const {
   loadPublication,
   checkPublication,
   failure,
+  nameError,
   templateIDError,
   titleError,
   sourceError,
@@ -83,16 +100,42 @@ function showVersions() {
   if (tab.value === 'versions') void history.value?.refresh();
   else tab.value = 'versions';
 }
-const narrow = ref(false);
+const narrow = ref(
+  readMailTemplateEditorViewPreferences().viewport === 'narrow',
+);
+const languageOptions = computed(() =>
+  languages.value.map((item) => ({
+    label: item.name,
+    value: item.tag,
+  })),
+);
+const currentLanguageLabel = computed(() =>
+  mailLanguageLabel(locale.value, languages.value),
+);
+const headingName = computed(() => {
+  if (!record.value) return '';
+  return (
+    record.value.names[locale.value]?.trim() ||
+    resolveTemplateName(
+      record.value,
+      catalogDefaultLocale(),
+      catalogDefaultLocale(),
+      locales.value,
+    ) ||
+    t('untitled')
+  );
+});
 const translation = computed(
-  () => record.value?.content[locale.value] ?? emptyContent()[locale.value],
+  () => record.value?.content[locale.value] ?? emptyTranslation(),
 );
 const readonly = computed(() => !props.canEdit || busy.value);
 const categoryOptions = computed(() =>
-  ['verification', 'confirmation', 'security', 'notification'].map((value) => ({
-    value,
-    label: t(value),
-  })),
+  ['verification', 'confirmation', 'security', 'recovery', 'notification'].map(
+    (value) => ({
+      value,
+      label: t(value),
+    }),
+  ),
 );
 const sourceOptions = computed(() => [
   { value: 'html', label: t('html') },
@@ -103,10 +146,22 @@ const htmlPreview = computed(() =>
 );
 const subjectPreview = computed(() => renderSubject(translation.value));
 function changeLanguage(value: unknown) {
-  locale.value = value as MailLocale;
+  const next = value as MailLocale;
+  locale.value = next;
+  writeMailTemplateEditorViewPreferences({
+    locale: next,
+    systemLocale: preferences.app.locale,
+  });
+  nameError.value = '';
   titleError.value = '';
   sourceError.value = '';
   selectedParameter.value = '';
+}
+function changeViewport(isNarrow: boolean) {
+  narrow.value = isNarrow;
+  writeMailTemplateEditorViewPreferences({
+    viewport: isNarrow ? 'narrow' : 'desktop',
+  });
 }
 function changeMode(value: unknown) {
   mode.value = value as 'html' | 'text';
@@ -193,14 +248,7 @@ defineExpose({ confirmLeave });
         <section class="editor-panel">
           <div class="panel-heading">
             <strong>{{ t('content') }}</strong>
-            <Segmented
-              :value="locale"
-              :options="[
-                { label: '中文', value: 'zh-CN' },
-                { label: 'English', value: 'en-US' },
-              ]"
-              disabled
-            />
+            <Segmented :value="locale" :options="languageOptions" disabled />
           </div>
           <div class="panel-content">
             <div class="metadata-fields">
@@ -220,10 +268,7 @@ defineExpose({ confirmLeave });
             <Segmented :value="mode" :options="sourceOptions" disabled />
             <div class="source-region">
               <div class="source-label">
-                <span
-                  >{{ locale === 'zh-CN' ? '中文' : 'English' }} ·
-                  {{ t(mode) }}</span
-                >
+                <span>{{ currentLanguageLabel }} · {{ t(mode) }}</span>
                 <Space v-if="canEdit" :size="8">
                   <Button size="small" disabled>{{ t('formatHTML') }}</Button>
                   <Button size="small" disabled>
@@ -242,15 +287,20 @@ defineExpose({ confirmLeave });
         </section>
         <section class="editor-panel">
           <div class="panel-heading">
-            <strong
-              >{{ locale === 'zh-CN' ? '中文' : 'English' }} ·
-              {{ t('preview') }}</strong
-            >
+            <strong>{{ currentLanguageLabel }} · {{ t('preview') }}</strong>
             <Space>
-              <Button size="small" type="primary" disabled>
+              <Button
+                size="small"
+                :type="!narrow ? 'primary' : 'default'"
+                disabled
+              >
                 <IconifyIcon icon="lucide:monitor" />
               </Button>
-              <Button size="small" disabled>
+              <Button
+                size="small"
+                :type="narrow ? 'primary' : 'default'"
+                disabled
+              >
                 <IconifyIcon icon="lucide:smartphone" />
               </Button>
             </Space>
@@ -282,7 +332,7 @@ defineExpose({ confirmLeave });
       <div class="editor-heading">
         <div>
           <div class="flex flex-wrap items-center gap-3">
-            <h1>{{ record.name }}</h1>
+            <h1>{{ headingName }}</h1>
             <Tag :color="dirty || record.has_draft ? 'orange' : 'green'">
               {{
                 t(dirty ? 'dirty' : record.has_draft ? 'draft' : 'published')
@@ -396,21 +446,24 @@ defineExpose({ confirmLeave });
             <strong>{{ t('content') }}</strong
             ><Segmented
               :value="locale"
-              :options="[
-                { label: '中文', value: 'zh-CN' },
-                { label: 'English', value: 'en-US' },
-              ]"
+              :options="languageOptions"
               @change="changeLanguage"
             />
           </div>
           <div class="panel-content">
             <div class="metadata-fields">
-              <FormItem class="aligned-field" :label="t('name')">
+              <FormItem
+                class="aligned-field"
+                :label="t('name')"
+                :validate-status="nameError ? 'error' : undefined"
+                :help="nameError ? t(nameError) : undefined"
+              >
                 <Input
-                  v-model:value="record.name"
+                  v-model:value="record.names[locale]"
                   :aria-label="t('name')"
                   :disabled="readonly"
                   :maxlength="100"
+                  @input="nameError = ''"
                 /> </FormItem
               ><FormItem class="category-field" :label="t('category')">
                 <Select
@@ -426,11 +479,18 @@ defineExpose({ confirmLeave });
               :label="t('templateID')"
               :validate-status="templateIDError ? 'error' : undefined"
               :help="templateIDError ? t(templateIDError) : undefined"
+              :extra="
+                record.published_version && !canPublish
+                  ? t('templateIDPublishRequired')
+                  : publishedTemplateIDChanged
+                    ? t('templateIDPublishedChangeHint')
+                    : undefined
+              "
             >
               <Input
                 v-model:value="record.template_id"
                 :aria-label="t('templateID')"
-                :disabled="readonly"
+                :disabled="readonly || !canEditTemplateID"
                 :maxlength="100"
                 @input="templateIDError = ''"
               />
@@ -467,22 +527,20 @@ defineExpose({ confirmLeave });
         </section>
         <section class="editor-panel">
           <div class="panel-heading">
-            <strong
-              >{{ locale === 'zh-CN' ? '中文' : 'English' }} ·
-              {{ t('preview') }}</strong
+            <strong>{{ currentLanguageLabel }} · {{ t('preview') }}</strong
             ><Space>
               <Button
                 size="small"
                 :type="!narrow ? 'primary' : 'default'"
                 :aria-label="t('desktop')"
-                @click="narrow = false"
+                @click="changeViewport(false)"
               >
                 <IconifyIcon icon="lucide:monitor" /> </Button
               ><Button
                 size="small"
                 :type="narrow ? 'primary' : 'default'"
                 :aria-label="t('narrow')"
-                @click="narrow = true"
+                @click="changeViewport(true)"
               >
                 <IconifyIcon icon="lucide:smartphone" />
               </Button>
@@ -610,6 +668,35 @@ defineExpose({ confirmLeave });
 
 .panel-content {
   padding: 16px;
+}
+
+.panel-content :deep(.ant-input:not(textarea)),
+.panel-content :deep(.ant-input-affix-wrapper) {
+  min-height: var(--vben-input-height, 2.75rem);
+}
+
+.panel-content :deep(.ant-input-affix-wrapper .ant-input) {
+  min-height: 0;
+}
+
+.panel-content :deep(.ant-form-item-label > label) {
+  height: var(--vben-input-height, 2.75rem);
+}
+
+.category-field
+  :deep(
+    .ant-select-single:not(.ant-select-customize-input) .ant-select-selector
+  ) {
+  align-items: center;
+  height: var(--vben-input-height, 2.75rem);
+}
+
+.category-field
+  :deep(
+    .ant-select-single:not(.ant-select-customize-input)
+      .ant-select-selection-search-input
+  ) {
+  height: 100%;
 }
 
 .editor-navigation {

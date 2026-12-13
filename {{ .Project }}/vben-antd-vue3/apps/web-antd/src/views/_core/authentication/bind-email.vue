@@ -80,6 +80,7 @@ async function skip() {
       :draft-user-id="userID"
       :disabled="skipping"
       :current-session="currentSession"
+      :accept-session="auth.acceptSession"
       :complete="(result) => auth.completeEmailBinding(result)"
       @busy="formBusy = $event"
     />
@@ -112,8 +113,9 @@ h1 {
   line-height: 1.4;
 }
 
-.email-binding :deep(.ant-input) {
-  min-height: 44px;
+.email-binding :deep(.ant-input),
+.email-binding :deep(input#binding-email) {
+  height: var(--vben-input-height, 2.75rem);
 }
 
 .email-binding :deep(.ant-btn-primary) {

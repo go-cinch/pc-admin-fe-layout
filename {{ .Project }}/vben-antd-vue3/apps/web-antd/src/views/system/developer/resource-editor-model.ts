@@ -10,7 +10,9 @@ import { referencedOperations } from '../components/resource-references';
 import {
   assign,
   clone,
+  isResourceHidden,
   normalizeCatalog,
+  setResourceVisibility,
   setText,
   text,
   validate,
@@ -40,7 +42,9 @@ export function createResourceEditor(
       ? siblings.findIndex((item) => item.kind === 'node' && item.key === key) +
         1
       : siblings.length + 1,
-    frontendVisible: node?.frontend_visible ?? true,
+    frontendVisible: node
+      ? !isResourceHidden(catalog.resource_catalog.resources, key)
+      : true,
     references: clone(node?.references ?? []),
     referenceOperations: Object.fromEntries(
       (node?.references ?? []).map((target) => [
@@ -237,9 +241,7 @@ export function applyResourceEditor(
     !draft.parent
       ? { permission_group: original.permission_group }
       : {}),
-    ...(draft.nodeKind === 'directory' && !draft.parent
-      ? { frontend_visible: draft.frontendVisible ?? true }
-      : {}),
+    ...(draft.frontendVisible === false ? { frontend_visible: false } : {}),
     ...(draft.nodeKind === 'directory' && original?.child_order
       ? {
           child_order: clone(original.child_order).filter(
@@ -321,7 +323,9 @@ export function applyResourceEditor(
         ...(feature.permissionResource
           ? { permission_resource: feature.permissionResource }
           : {}),
-        entry_keys: clone(feature.entryKeys ?? []),
+        ...(feature.entryKeys?.length
+          ? { entry_keys: clone(feature.entryKeys) }
+          : {}),
         btn: clone(feature.buttons),
         http: clone(feature.http),
         grpc: clone(feature.grpc),
@@ -333,6 +337,17 @@ export function applyResourceEditor(
   if (node.operations && Object.keys(node.operations).length === 0)
     delete node.operations;
   next.resource_catalog.resources[draft.key] = node;
+  const wasVisible = draft.original
+    ? !isResourceHidden(catalog.resource_catalog.resources, draft.original)
+    : true;
+  const nextVisible = draft.frontendVisible ?? true;
+  if (wasVisible !== nextVisible) {
+    setResourceVisibility(
+      next.resource_catalog.resources,
+      draft.key,
+      nextVisible,
+    );
+  }
   if (draft.position !== undefined) {
     const position = draft.position;
     const previousOrder = resourceChildren(

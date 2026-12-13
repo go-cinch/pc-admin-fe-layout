@@ -12,7 +12,7 @@ const routes: RouteRecordRaw[] = [
       authority: ['/profile'],
       icon: 'lucide:user',
       hideInMenu: true,
-      title: 'menus.admin:menu:account:profile',
+      title: 'resources.admin:account:profile',
     },
   },
 ];

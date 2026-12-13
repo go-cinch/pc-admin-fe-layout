@@ -61,6 +61,52 @@ describe('application internationalization', () => {
     expect(document.documentElement.lang).toBe('en-US');
   });
 
+  it('uses the browser system language when no local login-page cache exists, even if backend default_locale differs', async () => {
+    const originalLanguages = Object.getOwnPropertyDescriptor(
+      navigator,
+      'languages',
+    );
+    const originalLanguage = Object.getOwnPropertyDescriptor(
+      navigator,
+      'language',
+    );
+    getCatalog.mockResolvedValue({
+      schema_version: 2,
+      default_locale: 'zh-CN',
+      locales: [
+        { tag: 'zh-CN', name: '简体中文', enabled: true },
+        { tag: 'en-US', name: 'English', enabled: true },
+      ],
+      messages: {
+        'zh-CN': { frontend: {} },
+        'en-US': { frontend: {} },
+      },
+    });
+    try {
+      Object.defineProperty(navigator, 'languages', {
+        configurable: true,
+        value: ['en-US', 'en'],
+      });
+      Object.defineProperty(navigator, 'language', {
+        configurable: true,
+        value: 'en-US',
+      });
+      await setupI18n(createApp({}));
+      expect(document.documentElement.lang).toBe('en-US');
+    } finally {
+      if (originalLanguages) {
+        Object.defineProperty(navigator, 'languages', originalLanguages);
+      } else {
+        Reflect.deleteProperty(navigator, 'languages');
+      }
+      if (originalLanguage) {
+        Object.defineProperty(navigator, 'language', originalLanguage);
+      } else {
+        Reflect.deleteProperty(navigator, 'language');
+      }
+    }
+  });
+
   it('drops catalog-only labels after the actual startup and locale switching sequence', async () => {
     const catalog = {
       schema_version: 2,

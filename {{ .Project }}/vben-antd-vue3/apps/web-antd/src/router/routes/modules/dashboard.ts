@@ -6,7 +6,7 @@ const routes: RouteRecordRaw[] = [
       authority: ['/dashboard/overview', '/dashboard/workspace'],
       icon: 'lucide:layout-dashboard',
       order: -1,
-      title: 'menus.admin:menu:dashboard',
+      title: 'resources.admin:dashboard',
     },
     name: 'Dashboard',
     path: '/dashboard',
@@ -19,7 +19,7 @@ const routes: RouteRecordRaw[] = [
           affixTab: true,
           authority: ['/dashboard/overview'],
           icon: 'lucide:area-chart',
-          title: 'menus.admin:menu:dashboard:overview',
+          title: 'resources.admin:dashboard:overview',
         },
       },
       {
@@ -29,7 +29,7 @@ const routes: RouteRecordRaw[] = [
         meta: {
           authority: ['/dashboard/workspace'],
           icon: 'carbon:workspace',
-          title: 'menus.admin:menu:dashboard:workspace',
+          title: 'resources.admin:dashboard:workspace',
         },
       },
     ],

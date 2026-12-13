@@ -1,9 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { createMemoryHistory, createRouter } from 'vue-router';
 
 import { userCache } from '@vben/utils/cache';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import AuthenticationFormView from '../../../../../../packages/effects/layouts/src/authentication/form.vue';
 import Login from './login.vue';
 
 const mocks = vi.hoisted(() => ({
@@ -385,4 +387,93 @@ describe('password login input matrix', () => {
       }
     },
   );
+});
+
+describe('password login leave transition', () => {
+  it('preserves filled fields and slider verification while navigating away after login', async () => {
+    vi.resetAllMocks();
+    sessionStorage.clear();
+    mocks.properties.mockResolvedValue({ email_enabled: true });
+    mocks.check.mockResolvedValue(undefined);
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/auth/login', component: Login },
+        {
+          path: '/auth/reset-password',
+          component: { template: '<div class="reset-target">reset</div>' },
+        },
+      ],
+    });
+    await router.push('/auth/login');
+    await router.isReady();
+
+    mocks.login.mockImplementationOnce(async () => {
+      await router.replace('/auth/reset-password');
+    });
+
+    const page = mount(AuthenticationFormView, {
+      attachTo: document.body,
+      global: {
+        plugins: [router],
+        stubs: {
+          ServerSliderCaptcha: true,
+          transition: false,
+        },
+      },
+    });
+    try {
+      await flushPromises();
+      await page
+        .get<HTMLInputElement>('input[name="username"]')
+        .setValue('super');
+      await page
+        .get<HTMLInputElement>('#login-password')
+        .setValue('secret-password');
+      await page.get('form').trigger('submit');
+      await flushPromises();
+      expect(page.find('.email-auth-human').exists()).toBe(true);
+
+      // Simulate the 250ms CSS slide-right leave transition so Vue keeps the
+      // leaving Login DOM on screen until transitionend fires.
+      const style = document.createElement('style');
+      style.textContent =
+        '.slide-right-leave-active { transition: opacity 0.25s ease; }';
+      document.head.append(style);
+
+      const leavingEl = page.get('.login-flow').element as HTMLElement;
+      try {
+        page
+          .findComponent({ name: 'ServerSliderCaptcha' })
+          .vm.$emit('update:modelValue', 'slider-proof');
+        await flushPromises();
+
+        expect(mocks.login).toHaveBeenCalledOnce();
+        expect(document.body.contains(leavingEl)).toBe(true);
+        expect(
+          leavingEl.querySelector<HTMLInputElement>('input[name="username"]')
+            ?.value,
+        ).toBe('super');
+        expect(
+          leavingEl.querySelector<HTMLInputElement>('#login-password')?.value,
+        ).toBe('secret-password');
+        expect(leavingEl.querySelector('.email-auth-human')).not.toBeNull();
+        expect(leavingEl.querySelector('.email-auth-primary')).toBeNull();
+
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+        leavingEl.dispatchEvent(new Event('transitionend'));
+        await flushPromises();
+        expect(page.find('.reset-target').exists()).toBe(true);
+      } finally {
+        style.remove();
+      }
+    } finally {
+      page.unmount();
+      sessionStorage.clear();
+      vi.restoreAllMocks();
+    }
+  });
 });

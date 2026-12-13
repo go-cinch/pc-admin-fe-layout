@@ -3,6 +3,7 @@ import type { TOTPEnrollment } from '#/api/core/auth';
 
 import { onBeforeUnmount, ref, useId, watch } from 'vue';
 
+import { VbenInputPassword } from '@vben/common-ui';
 import { Check, ChevronDown, Copy } from '@vben/icons';
 
 import { useClipboard } from '@vueuse/core';
@@ -11,7 +12,6 @@ import {
   Button,
   ConfigProvider,
   Form,
-  Input,
   QRCode,
   theme,
 } from 'ant-design-vue';
@@ -48,6 +48,7 @@ const {
   busy,
   code,
   codeFailures,
+  codeVerified,
   error,
   initializationFailed,
   initialize,
@@ -324,11 +325,12 @@ async function copyRecoveryCodes() {
               }}</span>
             </template>
             <div class="totp-field-control totp-skeleton">
-              <Input.Password
+              <VbenInputPassword
                 v-if="needsPassword"
-                v-model:value="password"
-                class="totp-password-input"
+                v-model="password"
+                class="h-11"
                 name="totp_password"
+                :placeholder="$t('verification.password')"
                 :aria-label="$t('verification.password')"
                 :aria-invalid="!!error"
                 :aria-describedby="error ? inputErrorId : undefined"
@@ -341,8 +343,16 @@ async function copyRecoveryCodes() {
                 name="totp_code"
                 :described-by="codeFailures || error ? inputErrorId : undefined"
                 :label="$t('verification.code')"
-                :feedback="codeFailures || error ? 'failure' : 'idle'"
-                :animation="codeFailures ? 'failure' : 'idle'"
+                :feedback="
+                  codeVerified
+                    ? 'success'
+                    : codeFailures || error
+                      ? 'failure'
+                      : 'idle'
+                "
+                :animation="
+                  codeVerified ? 'success' : codeFailures ? 'failure' : 'idle'
+                "
                 :animation-attempt="codeFailures"
                 :disabled="busy || loadingSetup || setupExpired || !setup"
               />
@@ -391,11 +401,13 @@ async function copyRecoveryCodes() {
               $t(
                 setup && !needsPassword
                   ? 'verification.confirmBinding'
-                  : inline
-                    ? 'profile-center.next'
-                    : mandatory
-                      ? 'verification.beginBinding'
-                      : 'verification.getBindingQR',
+                  : !needsPassword && setupFailed
+                    ? 'verification.retry'
+                    : inline
+                      ? 'profile-center.next'
+                      : mandatory
+                        ? 'verification.beginBinding'
+                        : 'verification.getBindingQR',
               )
             }}
           </Button>
@@ -685,8 +697,8 @@ async function copyRecoveryCodes() {
   display: inline-block;
 }
 
-.totp-password-input {
-  height: 49px;
+.totp-field-control :deep(input[aria-invalid='true']) {
+  border-color: hsl(var(--destructive));
 }
 
 .totp-field-control,
@@ -811,10 +823,6 @@ async function copyRecoveryCodes() {
   min-width: 98px;
 }
 
-.totp-personal .totp-password-input {
-  height: 42px;
-}
-
 .totp-personal .totp-recovery-codes {
   background: var(--totp-border-secondary);
 }
@@ -873,10 +881,6 @@ async function copyRecoveryCodes() {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-}
-
-.totp-inline.totp-personal .totp-password-input {
-  height: 40px;
 }
 
 .totp-inline.totp-personal .totp-recovery-footer {

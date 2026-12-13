@@ -20,6 +20,7 @@ import { vSkeleton } from '#/directives/skeleton';
 import { $t } from '#/locales';
 
 import { templateDifferences } from './comparison';
+import { mailLanguageLabel } from './content';
 import DiffCode from './diff-code.vue';
 import { compareCharacters } from './inline-comparison';
 
@@ -289,13 +290,11 @@ onBeforeUnmount(() => {
           v-for="field in differences"
           :key="field.key"
           class="comparison-field"
-          :aria-label="`${field.locale ? `${field.locale === 'zh-CN' ? '中文' : 'English'} · ` : ''}${t(field.label)}`"
+          :aria-label="`${field.locale ? `${mailLanguageLabel(field.locale)} · ` : ''}${t(field.label)}`"
         >
           <h3>
             {{
-              field.locale
-                ? `${field.locale === 'zh-CN' ? '中文' : 'English'} · `
-                : ''
+              field.locale ? `${mailLanguageLabel(field.locale)} · ` : ''
             }}{{ t(field.label) }}
           </h3>
           <div
@@ -362,7 +361,6 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </section>
-        <p class="comparison-note">{{ t('diffIdExcluded') }}</p>
       </template>
     </div>
   </Modal>

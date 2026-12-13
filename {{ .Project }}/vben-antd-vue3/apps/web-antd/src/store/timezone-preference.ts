@@ -7,7 +7,10 @@ import {
   createGlobalPreferenceSync,
   pendingSelection,
 } from './global-preference';
-import { getLoginPagePreferences } from './login-page-preferences';
+import {
+  getLoginPagePreferences,
+  updateLoginPagePreferences,
+} from './login-page-preferences';
 
 export function isValidTimezone(value: unknown): value is string {
   if (
@@ -47,6 +50,11 @@ export function initializeTimezonePreference() {
 export function createTimezonePreferenceSync() {
   const sync = createGlobalPreferenceSync({
     fallback: systemTimezone,
+    cached: () => getLoginPagePreferences()?.app?.timezone,
+    remember: (timezone) => {
+      if (isValidTimezone(timezone))
+        updateLoginPagePreferences({ app: { timezone } });
+    },
     field: 'timezone',
     current: () => preferences.app.timezone,
     resolve: resolveTimezone,
@@ -56,7 +64,9 @@ export function createTimezonePreferenceSync() {
   return {
     ...sync,
     applyPendingSelection(acceptedAt: number) {
-      const timezone = pendingSelection('timezone', acceptedAt)?.value;
+      const timezone =
+        pendingSelection('timezone', acceptedAt)?.value ??
+        getLoginPagePreferences()?.app?.timezone;
       if (
         timezone &&
         timezone !== preferences.app.timezone &&

@@ -413,9 +413,21 @@ export const useAuthStore = defineStore('auth', () => {
       totpRecoveryRequested.value = true;
   }
 
+  const USER_INFO_REUSE_MS = 1000;
   let userInfoFlight:
     | undefined
-    | { epoch: number; request: ReturnType<typeof getUserInfoApi> };
+    | {
+        epoch: number;
+        invalidated: boolean;
+        request: ReturnType<typeof getUserInfoApi>;
+      };
+  let recentUserInfo:
+    | undefined
+    | {
+        epoch: number;
+        fetchedAt: number;
+        userInfo: Awaited<ReturnType<typeof getUserInfoApi>>;
+      };
   async function fetchUserInfo({
     fresh,
     ...feedback
@@ -423,9 +435,11 @@ export const useAuthStore = defineStore('auth', () => {
     Awaited<ReturnType<typeof getUserInfoApi>>
   > {
     const epoch = sessionEpoch;
+    if (fresh) recentUserInfo = undefined;
     const previousFlight = userInfoFlight;
     if (previousFlight?.epoch === epoch) {
       if (!fresh) return previousFlight.request;
+      previousFlight.invalidated = true;
       // A write/403 can invalidate a request that started before the change.
       // Serialize behind it, then issue (or join) a request started afterwards.
       try {
@@ -437,7 +451,19 @@ export const useAuthStore = defineStore('auth', () => {
         throw new Error('Permission response belongs to an expired session');
       if (userInfoFlight?.request === previousFlight.request)
         userInfoFlight = undefined;
+      recentUserInfo = undefined;
       return fetchUserInfo(feedback);
+    }
+    if (
+      !fresh &&
+      recentUserInfo?.epoch === epoch &&
+      accessStore.accessToken &&
+      languageEpoch === epoch &&
+      timezoneEpoch === epoch &&
+      uiPreferenceEpoch === epoch &&
+      Date.now() - recentUserInfo.fetchedAt < USER_INFO_REUSE_MS
+    ) {
+      return recentUserInfo.userInfo;
     }
     const request = (async () => {
       const previousPaths = JSON.stringify(userStore.userInfo?.roles ?? []);
@@ -533,9 +559,22 @@ export const useAuthStore = defineStore('auth', () => {
       }
       return userInfo;
     })();
-    userInfoFlight = { epoch, request };
+    const flight = { epoch, invalidated: false, request };
+    userInfoFlight = flight;
     try {
-      return await request;
+      const userInfo = await request;
+      if (
+        !flight.invalidated &&
+        sessionEpoch === epoch &&
+        accessStore.accessToken
+      ) {
+        recentUserInfo = {
+          epoch,
+          fetchedAt: Date.now(),
+          userInfo,
+        };
+      }
+      return userInfo;
     } finally {
       if (userInfoFlight?.request === request) userInfoFlight = undefined;
     }

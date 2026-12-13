@@ -136,7 +136,7 @@ const renderDropdown: AutoCompleteProps['dropdownRender'] = (dropdown) =>
         autocomplete="username"
         autocapitalize="none"
         :spellcheck="false"
-        class="h-10"
+        class="h-11"
       />
       <template #option="{ value }">
         <div class="flex min-w-0 items-center justify-between gap-2">

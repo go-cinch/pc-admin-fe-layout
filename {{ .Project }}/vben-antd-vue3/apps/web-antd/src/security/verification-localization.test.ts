@@ -21,7 +21,7 @@ vi.mock('#/locales', () => ({
 vi.mock('#/api/core/auth', () => ({
   beginTOTPEnrollmentApi: state.begin,
   confirmTOTPEnrollmentApi: vi.fn(),
-  getTOTPStatusApi: vi.fn(),
+  getTOTPStatusApi: vi.fn(async () => ({ password_required: true })),
   completeTOTPLoginApi: state.verify,
   recoverTOTPLoginApi: vi.fn(),
 }));
@@ -100,6 +100,7 @@ describe('multi-factor authentication field feedback', () => {
     });
     const form = mount(TOTPEnrollment, { global: { stubs: { QRCode: true } } });
     try {
+      await flushPromises();
       await form.get('input[name="totp_password"]').setValue('wrong');
       await form.get('form').trigger('submit');
       await flushPromises();
@@ -133,6 +134,7 @@ describe('multi-factor authentication field feedback', () => {
     });
     const form = mount(TOTPEnrollment, { global: { stubs: { QRCode: true } } });
     try {
+      await flushPromises();
       await form.get('input[name="totp_password"]').setValue('password');
       await form.get('form').trigger('submit');
       await flushPromises();

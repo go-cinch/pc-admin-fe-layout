@@ -484,13 +484,13 @@ describe('sparse account UI preferences', () => {
     expect(mocks.save).toHaveBeenCalledTimes(1);
     expect(mocks.apply).not.toHaveBeenCalled();
   });
-  it('retries a failed login-page choice only under its original account after a direct switch', async () => {
+  it('retries a failed non-login-page draft only under its original account after a direct switch', async () => {
     const { bindSessionCache, releaseSessionCache } =
       await import('./session-cache');
     const token = (id: string) =>
       new UnsecuredJWT({ code: 'users' }).setSubject(id).encode();
     const sync = await setup();
-    sync.select({ preferences: { theme: { mode: 'light' } } }, false, current);
+    sync.select({ preferences: { theme: { radius: '0.5' } } }, false, current);
     bindSessionCache(token('1'));
     mocks.save.mockRejectedValueOnce(new Error('offline'));
     await expect(sync.sync(base, current, Date.now(), base)).rejects.toThrow(
@@ -504,7 +504,7 @@ describe('sparse account UI preferences', () => {
     expect(mocks.save).not.toHaveBeenCalled();
     expect(mocks.apply).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        theme: expect.objectContaining({ mode: 'auto' }),
+        theme: expect.objectContaining({ radius: '0.25' }),
       }),
     );
     vi.resetModules();
@@ -513,9 +513,101 @@ describe('sparse account UI preferences', () => {
     const preferences = await setup();
     await preferences.sync(base, current, Date.now(), base);
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
-      theme: { mode: 'light' },
+      theme: { radius: '0.5' },
     });
     expect(localStorage.length).toBe(0);
+  });
+  it('keeps cached login-page UI preferences display-only without polluting another account, while explicit anonymous edits override backend', async () => {
+    const defaultsWithLogin: UIPreferences = {
+      ...base,
+      app: { auth_page_layout: 'panel-right' },
+      theme: {
+        ...base.theme,
+        mode: 'dark',
+        builtin_type: 'default',
+        color_primary: 'hsl(212 100% 45%)',
+      },
+    };
+    const sync = await setup();
+    sync.initialize(defaultsWithLogin);
+    // Simulate a previous logged-in session setting layout, color and mode.
+    sync.select(
+      {
+        preferences: {
+          app: { authPageLayout: 'panel-left' },
+          theme: {
+            mode: 'light',
+            builtinType: 'violet',
+            colorPrimary: 'hsl(245 82% 67%)',
+          },
+        },
+      },
+      true,
+      current,
+    );
+    sessionStorage.clear();
+    mocks.save.mockClear();
+    vi.resetModules();
+
+    // After reload: login page reads local display cache first.
+    const reloaded = await setup();
+    reloaded.initialize(defaultsWithLogin);
+    expect(mocks.apply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        app: expect.objectContaining({ authPageLayout: 'panel-left' }),
+        theme: expect.objectContaining({
+          mode: 'light',
+          builtinType: 'violet',
+          colorPrimary: 'hsl(245 82% 67%)',
+        }),
+      }),
+    );
+
+    // Another account with default backend metadata must NOT inherit the previous account's display cache.
+    await reloaded.sync(
+      defaultsWithLogin,
+      current,
+      Date.now(),
+      defaultsWithLogin,
+    );
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.apply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        app: expect.objectContaining({ authPageLayout: 'panel-right' }),
+        theme: expect.objectContaining({
+          mode: 'dark',
+          builtinType: 'default',
+          colorPrimary: 'hsl(212 100% 45%)',
+        }),
+      }),
+    );
+
+    // An explicit manual choice on the login page overrides an existing backend override.
+    reloaded.reset();
+    reloaded.select(
+      { preferences: { app: { authPageLayout: 'panel-center' } } },
+      false,
+      current,
+    );
+    const serverWithLeftLayout: UIPreferences = {
+      ...defaultsWithLogin,
+      app: { auth_page_layout: 'panel-left' },
+    };
+    mocks.save.mockResolvedValueOnce(
+      result({
+        ...serverWithLeftLayout,
+        app: { auth_page_layout: 'panel-center' },
+      }),
+    );
+    await reloaded.sync(
+      serverWithLeftLayout,
+      current,
+      Date.now(),
+      defaultsWithLogin,
+    );
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
+      app: { auth_page_layout: 'panel-center' },
+    });
   });
   it('keeps preferences usable when browser storage is blocked', async () => {
     const sync = await setup();

@@ -11,8 +11,7 @@ export function permissionResult(config?: ActionConfig) {
     ? defaultOperations
     : bindings.map((item) => item.operation);
   return {
-    all: config?.builtin === 'all' || config?.permission_scope === '*',
-    menus: [...new Set((config?.ui ?? []).map((item) => item.menu_key))],
+    all: config?.permission_scope === '*',
     resources: [
       ...new Set(
         defaults
@@ -37,7 +36,6 @@ export function permissionResult(config?: ActionConfig) {
     available: Boolean(
       config &&
       (config.bindings !== undefined ||
-        config.resource_key ||
         config.builtin ||
         config.permission_scope === '*'),
     ),

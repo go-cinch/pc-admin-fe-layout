@@ -27,15 +27,15 @@ vi.mock('#/composables/use-permissions', () => ({
   }),
 }));
 vi.mock('#/api/system', () => ({
-  listDictionaries: mock.load,
-  publishDictionaryCatalog: mock.update,
+  getSystemMetadata: mock.load,
+  publishSystemMetadata: mock.update,
 }));
 
 function catalog(): Catalog {
   return {
     schema_version: 2,
     default_locale: 'en-US',
-    scopes: ['admin'],
+    scopes: [{ key: 'admin', enabled: true }],
     operations: ['read', 'create', 'update', 'delete'],
     locales: [
       { tag: 'en-US', name: 'English', enabled: true },
@@ -49,9 +49,12 @@ function catalog(): Catalog {
   };
 }
 const record = (value = catalog()) => ({
-  id: 3,
-  key: 'I18N_CATALOG',
-  enabled: true,
+  revision: 4,
+  revisions: {
+    core: 1,
+    scopes: Object.fromEntries(value.scopes.map((scope) => [scope.key, 1])),
+    locales: Object.fromEntries(value.locales.map((locale) => [locale.tag, 1])),
+  },
   updated_at: 1,
   value,
 });
@@ -76,8 +79,21 @@ describe('developer draft workflow', () => {
     mock.user = reactive({ userInfo: { userId: '1' } });
     mock.allowed = ref(true);
     mock.canPublish = ref(true);
-    mock.load.mockResolvedValue({ items: [record()] });
-    mock.update.mockImplementation(async (body) => record(body.value));
+    mock.load.mockResolvedValue(record());
+    mock.update.mockImplementation(async (patch) => {
+      const next = clone(catalog());
+      if (patch.messages_patch) {
+        for (const [tag, msgPatch] of Object.entries(
+          patch.messages_patch as Record<string, Record<string, unknown>>,
+        )) {
+          next.messages[tag] = {
+            ...next.messages[tag],
+            ...msgPatch,
+          };
+        }
+      }
+      return record(next);
+    });
   });
   afterEach(() => {
     wrapper?.unmount();
@@ -90,7 +106,7 @@ describe('developer draft workflow', () => {
       sort: 0,
       frontend_visible: false,
     };
-    mock.load.mockResolvedValue({ items: [record(online)] });
+    mock.load.mockResolvedValue(record(online));
     const a = await start();
     const key = 'admin:high-risk:permission-admin';
     expect(
@@ -125,7 +141,7 @@ describe('developer draft workflow', () => {
       sort: 0,
       frontend_visible: false,
     };
-    mock.load.mockResolvedValue({ items: [record(online)] });
+    mock.load.mockResolvedValue(record(online));
     const a = await start();
     const resources = a.state.draft!.document.resource_catalog.resources;
     resources['admin:high-risk:all']!.operations = {
@@ -170,7 +186,7 @@ describe('developer draft workflow', () => {
     wrapper.unmount();
     const online = catalog();
     online.messages['en-US']!.frontend = { label: 'Updated baseline' };
-    mock.load.mockResolvedValue({ items: [record(online)] });
+    mock.load.mockResolvedValue(record(online));
     const b = await start();
     expect(b.state.draft!.document).toEqual(online);
     expect(b.state.draft!.base).toEqual(online);
@@ -207,38 +223,42 @@ describe('developer draft workflow', () => {
     a.state.draft!.document.messages['en-US']!.frontend = { label: 'Local' };
     const online = catalog();
     online.messages['en-US']!.frontend = { label: 'Online' };
-    mock.load.mockResolvedValue({ items: [record(online)] });
+    mock.load.mockResolvedValue(record(online));
     await a.refresh();
     expect(mock.refreshI18n).not.toHaveBeenCalled();
     expect(a.state.draft!.document.messages['en-US']!.frontend).toEqual({
       label: 'Local',
     });
     expect(a.conflicts.value).toHaveLength(1);
-    expect(mock.load).toHaveBeenCalledWith(
-      expect.objectContaining({ f: 'id,key,value,enabled,updated_at' }),
-    );
+    expect(mock.load).toHaveBeenCalled();
   });
-  it('merges unrelated online changes and submits an atomic version condition', async () => {
+  it('merges unrelated online changes and submits a minimal node-level patch without expected_value', async () => {
     const a = await start();
     a.state.draft!.document.messages['en-US']!.frontend = { label: 'Local' };
     const online = catalog();
     online.messages['zh-CN']!.frontend = { label: '线上' };
-    mock.load.mockResolvedValue({ items: [record(online)] });
+    mock.load.mockResolvedValue(record(online));
+    const expectedAfter = clone(online);
+    expectedAfter.messages['en-US']!.frontend = { label: 'Local' };
+    mock.update.mockResolvedValueOnce(record(expectedAfter));
     expect(mock.refreshI18n).not.toHaveBeenCalled();
     expect(await a.publish()).toBe(true);
-    // publishDictionaryCatalog owns the refresh; publishing must not request it again.
+    // publishSystemMetadata owns the refresh; publishing must not request it again.
     expect(mock.refreshI18n).not.toHaveBeenCalled();
-    expect(mock.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        expected_value: online,
-        value: expect.objectContaining({
-          messages: {
-            'en-US': { frontend: { label: 'Local' } },
-            'zh-CN': { frontend: { label: '线上' } },
-          },
-        }),
-      }),
-    );
+    const submittedPatch = mock.update.mock.calls[0]?.[0];
+    expect(submittedPatch).toEqual({
+      expected_revision: 4,
+      expected_revisions: {
+        core: 1,
+        scopes: { admin: 1 },
+        locales: { 'en-US': 1, 'zh-CN': 1 },
+      },
+      messages_patch: {
+        'en-US': { frontend: { label: 'Local' } },
+      },
+    });
+    expect(submittedPatch).not.toHaveProperty('expected_value');
+    expect(submittedPatch).not.toHaveProperty('resource_catalog_patch');
     expect(a.pending.value).toHaveLength(0);
   });
   it('blocks unresolved conflicts and preserves the draft after submission failure', async () => {
@@ -246,7 +266,7 @@ describe('developer draft workflow', () => {
     a.state.draft!.document.messages['en-US']!.frontend = { label: 'Local' };
     const online = catalog();
     online.messages['en-US']!.frontend = { label: 'Online' };
-    mock.load.mockResolvedValue({ items: [record(online)] });
+    mock.load.mockResolvedValue(record(online));
     expect(await a.publish()).toBe(false);
     expect(mock.update).not.toHaveBeenCalled();
     a.rebase(clone(a.state.draft!.document));
@@ -264,7 +284,7 @@ describe('developer draft workflow', () => {
       kind: 'directory',
       sort: 1,
     };
-    mock.load.mockResolvedValue({ items: [record(online)] });
+    mock.load.mockResolvedValue(record(online));
     const a = await start();
     const resource = (menu: string) => ({
       kind: 'resource' as const,
@@ -278,11 +298,11 @@ describe('developer draft workflow', () => {
       const latest = clone(online);
       latest.resource_catalog.resources['admin:system:remote'] =
         resource('admin:menu:remote');
-      mock.load.mockResolvedValue({ items: [record(latest)] });
+      mock.load.mockResolvedValue(record(latest));
       throw Object.assign(new Error('version conflict'), {
         response: {
           status: 409,
-          data: { error_code: 'DICTIONARY_VERSION_CONFLICT' },
+          data: { error_code: 'METADATA_VERSION_CONFLICT' },
         },
       });
     });

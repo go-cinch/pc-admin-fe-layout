@@ -174,12 +174,17 @@ async function load(request: number, append = false) {
             })
           : await listUsers({
               ...params,
-              f: 'id,username,code',
+              f: 'id,username,code,manageable',
               ...(props.groupId
                 ? { exclude_user_group_id: props.groupId }
                 : {}),
             });
-      items = result.items;
+      items =
+        props.kind === 'user'
+          ? result.items.filter(
+              (item) => !('manageable' in item) || item.manageable !== false,
+            )
+          : result.items;
       hasMore = result.p * result.s < result.t;
     }
     if (request !== generation || !open.value) return;

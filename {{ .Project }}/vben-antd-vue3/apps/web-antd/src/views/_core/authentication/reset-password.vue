@@ -16,16 +16,6 @@ import OnboardingSignOut from './onboarding-sign-out.vue';
 const authStore = useAuthStore();
 const pendingAction = ref<'reset' | 'skip' | null>(null);
 const busy = computed(() => pendingAction.value !== null);
-const descriptionKey = computed(() => {
-  if (authStore.passwordResetByAdmin) {
-    return authStore.passwordResetSkipAllowed
-      ? 'app.resetPassword.adminOptional'
-      : 'app.resetPassword.adminRequired';
-  }
-  return authStore.passwordResetSkipAllowed
-    ? 'app.resetPassword.optionalDescription'
-    : 'app.resetPassword.description';
-});
 const errorId = useId();
 const validationErrors = reactive<Record<string, string[]>>({});
 const onValidate: NonNullable<FormProps['onValidate']> = (
@@ -87,7 +77,7 @@ async function skip() {
   <div class="reset-password-page">
     <h1 class="mb-3 text-2xl font-bold">{{ $t('app.resetPassword.title') }}</h1>
     <p class="text-muted-foreground mb-6">
-      {{ $t(descriptionKey) }}
+      {{ $t('app.resetPassword.hint') }}
     </p>
     <Form
       :model="form"
@@ -174,7 +164,7 @@ async function skip() {
 }
 
 .reset-password-page :deep(.ant-input-affix-wrapper) {
-  min-height: 44px;
+  min-height: var(--vben-input-height, 2.75rem);
 }
 
 .reset-password-page :deep(form .ant-btn) {

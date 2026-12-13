@@ -20,7 +20,11 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ replace }),
 }));
 vi.mock('#/api/core/auth', () => ({}));
-vi.mock('@vben/icons', () => ({ IconifyIcon: { render: () => null } }));
+vi.mock('@vben/icons', () => ({
+  ArrowRightLeft: { render: () => null },
+  IconifyIcon: { render: () => null },
+  Unlink2: { render: () => null },
+}));
 vi.mock('#/store/system-properties', () => ({
   get emailEnabled() {
     return enabled;
@@ -44,14 +48,20 @@ it.each(['bound@example.test', ''])(
     enabled.value = false;
     const page = mount(ProfileEmailSetting, {
       props: { user: { email, userId: '1' } as UserInfoWithPermissions },
-      global: { stubs: { EmailBindingForm: true, EmailUnlink: true } },
+      global: {
+      stubs: { EmailBindingForm: true, EmailChange: true, EmailUnlink: true },
+    },
     });
     try {
       expect(page.find('[data-testid="profile-email"]').exists()).toBe(false);
+      expect(page.findComponent({ name: 'EmailChange' }).exists()).toBe(false);
       expect(page.findComponent({ name: 'EmailUnlink' }).exists()).toBe(false);
       enabled.value = true;
       await nextTick();
       expect(page.find('[data-testid="profile-email"]').exists()).toBe(true);
+      expect(page.findComponent({ name: 'EmailChange' }).exists()).toBe(
+        Boolean(email),
+      );
       expect(page.findComponent({ name: 'EmailUnlink' }).exists()).toBe(
         Boolean(email),
       );
@@ -68,7 +78,9 @@ it('starts collapsed and keeps the binding form while toggling the section', asy
   enabled.value = true;
   const page = mount(ProfileEmailSetting, {
     props: { user: { email: '', userId: '1' } as UserInfoWithPermissions },
-    global: { stubs: { EmailBindingForm: true, EmailUnlink: true } },
+    global: {
+      stubs: { EmailBindingForm: true, EmailChange: true, EmailUnlink: true },
+    },
   });
   try {
     const toggle = page.get('.security-section-actions button');
@@ -96,7 +108,9 @@ it('locates and highlights email binding before automatically expanding it', asy
   route.query = { tab: 'security', focus: 'email' };
   const page = mount(ProfileEmailSetting, {
     props: { user: { email: '', userId: '1' } as UserInfoWithPermissions },
-    global: { stubs: { EmailBindingForm: true, EmailUnlink: true } },
+    global: {
+      stubs: { EmailBindingForm: true, EmailChange: true, EmailUnlink: true },
+    },
   });
   try {
     await nextTick();
@@ -118,7 +132,9 @@ it('keeps mailbox status readable and hides binding actions when access is revok
   enabled.value = true;
   const page = mount(ProfileEmailSetting, {
     props: { user: { email: '', userId: '1' } as UserInfoWithPermissions },
-    global: { stubs: { EmailBindingForm: true, EmailUnlink: true } },
+    global: {
+      stubs: { EmailBindingForm: true, EmailChange: true, EmailUnlink: true },
+    },
   });
   try {
     expect(page.find('button').exists()).toBe(true);
@@ -134,5 +150,44 @@ it('keeps mailbox status readable and hides binding actions when access is revok
   } finally {
     page.unmount();
     grants.value = true;
+  }
+});
+
+it('disables change and unlink buttons with tooltips while email changes are frozen after recovery', async () => {
+  enabled.value = true;
+  const page = mount(ProfileEmailSetting, {
+    props: {
+      user: {
+        email: 'owner@example.test',
+        securityFrozenUntil: Date.now() + 86_400_000,
+        userId: '1',
+      } as UserInfoWithPermissions,
+    },
+    global: {
+      stubs: {
+        EmailBindingForm: true,
+        EmailChange: true,
+        EmailUnlink: true,
+        Tooltip: {
+          props: ['title'],
+          template: '<div class="tooltip-stub" :data-tip="title"><slot /></div>',
+        },
+      },
+    },
+  });
+  try {
+    expect(page.findComponent({ name: 'EmailChange' }).exists()).toBe(false);
+    expect(page.findComponent({ name: 'EmailUnlink' }).exists()).toBe(false);
+    const changeBtn = page.get('[data-testid="profile-change-email-frozen"] button');
+    const unlinkBtn = page.get('[data-testid="profile-unlink-email-frozen"] button');
+    expect(changeBtn.attributes('disabled')).toBeDefined();
+    expect(unlinkBtn.attributes('disabled')).toBeDefined();
+    const tooltips = page.findAll('.tooltip-stub');
+    expect(tooltips).toHaveLength(2);
+    for (const tip of tooltips) {
+      expect(tip.attributes('data-tip')).toBe('email-auth.securityFrozenHint');
+    }
+  } finally {
+    page.unmount();
   }
 });

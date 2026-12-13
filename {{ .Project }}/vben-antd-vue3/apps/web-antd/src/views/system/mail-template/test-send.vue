@@ -24,7 +24,12 @@ import { VerificationCancelled } from '#/security/verification-prompt';
 import { useAuthStore } from '#/store';
 import { emailEnabled } from '#/store/system-properties';
 
-import { parameterNames } from './content';
+import {
+  emptyTranslation,
+  enabledMailLanguages,
+  mailLanguageLabel,
+  parameterNames,
+} from './content';
 
 const props = defineProps<{
   id: number;
@@ -38,7 +43,22 @@ const auth = useAuthStore();
 const selectedLocale = ref<MailLocale>(props.locale);
 // Keep both unsaved translations and each language's test edits isolated.
 const snapshot: MailContent = JSON.parse(JSON.stringify(props.content));
-const translation = computed(() => snapshot[selectedLocale.value]);
+const languageOptions = computed(() => {
+  const configured = enabledMailLanguages();
+  const tags = [
+    ...new Set([
+      ...configured.map((item) => item.tag),
+      ...Object.keys(snapshot),
+    ]),
+  ];
+  return tags.map((tag) => ({
+    label: mailLanguageLabel(tag, configured),
+    value: tag,
+  }));
+});
+const translation = computed(
+  () => snapshot[selectedLocale.value] ?? emptyTranslation(),
+);
 const selectedContent = computed(() => ({
   subject: translation.value.subject,
   html: translation.value.html,
@@ -49,11 +69,20 @@ const names = computed(() =>
     `${selectedContent.value.subject}\n${selectedContent.value.html}\n${selectedContent.value.text}`,
   ),
 );
-const samples = reactive({
-  'zh-CN': { ...snapshot['zh-CN'].preview_values },
-  'en-US': { ...snapshot['en-US'].preview_values },
+const samples = reactive<Record<string, Record<string, string>>>(
+  Object.fromEntries(
+    [
+      ...new Set([
+        ...enabledMailLanguages().map((item) => item.tag),
+        ...Object.keys(snapshot),
+      ]),
+    ].map((tag) => [tag, { ...snapshot[tag]?.preview_values }]),
+  ),
+);
+const values = computed(() => {
+  samples[selectedLocale.value] ??= {};
+  return samples[selectedLocale.value]!;
 });
-const values = computed(() => samples[selectedLocale.value]);
 const recipient = ref('');
 const accountLoading = ref(true);
 const accountFailure = ref(false);
@@ -172,16 +201,13 @@ async function send() {
     <Form
       layout="vertical"
       :disabled="sending"
-      class="max-h-[55vh] overflow-y-auto pr-1"
+      class="test-send-form max-h-[55vh] overflow-y-auto pr-1"
       @submit.prevent
     >
       <FormItem :label="t('testLanguage')">
         <Segmented
           :value="selectedLocale"
-          :options="[
-            { label: '中文', value: 'zh-CN' },
-            { label: 'English', value: 'en-US' },
-          ]"
+          :options="languageOptions"
           :disabled="sending"
           @change="changeLanguage"
         />
@@ -231,3 +257,10 @@ async function send() {
     </Form>
   </Modal>
 </template>
+
+<style scoped>
+.test-send-form :deep(textarea.ant-input) {
+  min-height: var(--vben-input-height, 2.75rem);
+  padding-block: 0.625rem;
+}
+</style>

@@ -656,7 +656,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="msg-region flex h-full flex-col gap-4"
+    class="msg-region flex flex-col gap-4"
     :class="{ 'msg-fullscreen': isFullscreen }"
   >
     <SentSummary
@@ -746,7 +746,7 @@ onBeforeUnmount(() => {
         </template>
       </ManagementSearch>
     </ManagementCard>
-    <ManagementCard class="min-h-0 flex-1">
+    <ManagementCard>
       <div
         v-if="sent"
         class="mb-4 flex justify-end"

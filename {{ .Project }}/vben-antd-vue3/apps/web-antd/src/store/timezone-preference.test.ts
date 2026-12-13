@@ -70,7 +70,7 @@ describe('global account timezone', () => {
     expect(sessionStorage.length).toBe(0);
   });
   it.each([0, day - 1, day])(
-    'applies an anonymous manual choice made %i milliseconds before login, including after reload',
+    'merges an anonymous manual choice made %i milliseconds before login into empty metadata, including after reload',
     async (age) => {
       const timezoneModule = await module();
       const sync = timezoneModule.createTimezonePreferenceSync();
@@ -83,12 +83,34 @@ describe('global account timezone', () => {
       vi.resetModules();
       const reloaded = await module();
       reloaded.initializeTimezonePreference();
-      await reloaded.createTimezonePreferenceSync().sync(savedZone, current);
+      await reloaded.createTimezonePreferenceSync().sync('', current);
       expect(mocks.save).toHaveBeenCalledExactlyOnceWith('Asia/Tokyo');
       expect(sessionStorage.length).toBe(0);
       expect(localStorage.getItem('cinch-pending-language')).not.toBeNull();
     },
   );
+  it('prefers saved backend timezone over login-page cache and switches frontend to backend timezone', async () => {
+    const timezoneModule = await module();
+    const sync = timezoneModule.createTimezonePreferenceSync();
+    await sync.select('Asia/Tokyo', false, current);
+    await sync.sync(savedZone, current);
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.preferences.app.timezone).toBe(savedZone);
+    expect(sessionStorage.length).toBe(0);
+  });
+  it('retains local cached timezone after logged-in change and reload, then merges into empty metadata', async () => {
+    const timezoneModule = await module();
+    const sync = timezoneModule.createTimezonePreferenceSync();
+    await sync.select('Asia/Tokyo', true, current);
+    sessionStorage.clear();
+    mocks.save.mockClear();
+    vi.resetModules();
+    const reloaded = await module();
+    reloaded.initializeTimezonePreference();
+    expect(mocks.preferences.app.timezone).toBe('Asia/Tokyo');
+    await reloaded.createTimezonePreferenceSync().sync('', current);
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith('Asia/Tokyo');
+  });
   it('expires manual choices after 24 hours and uses the account timezone', async () => {
     const timezoneModule = await module();
     const sync = timezoneModule.createTimezonePreferenceSync();
@@ -105,7 +127,7 @@ describe('global account timezone', () => {
     await sync.select('Asia/Tokyo', false, current);
     const acceptedAt = Date.now() + day - 1;
     vi.setSystemTime(acceptedAt + 60_000);
-    await sync.sync(savedZone, current, acceptedAt);
+    await sync.sync('', current, acceptedAt);
     expect(mocks.save).toHaveBeenCalledWith('Asia/Tokyo');
   });
   it('keeps the local selection while saving asynchronously and orders rapid signed-in switches', async () => {
@@ -154,9 +176,9 @@ describe('global account timezone', () => {
     const sync = timezoneModule.createTimezonePreferenceSync();
     await sync.select('Asia/Tokyo', false, current);
     mocks.save.mockRejectedValueOnce(new Error('offline'));
-    await expect(sync.sync(savedZone, current)).rejects.toThrow('offline');
+    await expect(sync.sync('', current)).rejects.toThrow('offline');
     expect(sessionStorage.length).toBe(1);
-    await sync.sync(savedZone, current);
+    await sync.sync('', current);
     expect(sessionStorage.length).toBe(0);
   });
   it('does not apply a stale account response after logout', async () => {
@@ -171,7 +193,7 @@ describe('global account timezone', () => {
           finish = resolve;
         }),
     );
-    const response = sync.sync(savedZone, () => active);
+    const response = sync.sync('', () => active);
     await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
     active = false;
     finish();

@@ -2,6 +2,8 @@ import type { Plugin } from 'vite';
 
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import { join } from 'node:path';
 import process from 'node:process';
 
@@ -39,6 +41,11 @@ export default defineConfig(async ({ mode }) => {
     process.cwd(),
     '',
   );
+  const proxyAgent = AUTH_PROXY_TARGET
+    ? AUTH_PROXY_TARGET.startsWith('https:')
+      ? new https.Agent({ keepAlive: true })
+      : new http.Agent({ keepAlive: true })
+    : undefined;
   return {
     application: { nitroMock: false },
     vite: {
@@ -52,6 +59,7 @@ export default defineConfig(async ({ mode }) => {
           ...(AUTH_PROXY_TARGET
             ? {
                 '/api/auth': {
+                  agent: proxyAgent,
                   changeOrigin: true,
                   rewrite: (path: string) =>
                     path.replace(/^\/api\/auth(?=\/|$)/, ''),

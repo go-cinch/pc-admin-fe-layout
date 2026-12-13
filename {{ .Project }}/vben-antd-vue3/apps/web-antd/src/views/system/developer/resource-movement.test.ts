@@ -12,7 +12,7 @@ import {
 
 function catalog() {
   const value = fixture();
-  value.scopes.push('mini');
+  value.scopes.push({ key: 'mini', enabled: true });
   Object.assign(value.resource_catalog.resources, {
     'admin:audit': {
       kind: 'directory',

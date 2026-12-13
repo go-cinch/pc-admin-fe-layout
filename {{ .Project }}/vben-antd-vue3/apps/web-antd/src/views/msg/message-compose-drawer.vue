@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { Dayjs } from 'dayjs';
+
 import type { MsgInput, MsgPreview } from '#/api/msg';
 
 import { computed, reactive, ref, watch } from 'vue';
@@ -24,6 +26,10 @@ import { showRequestErrorToast } from '#/api/request-feedback';
 import { quietRequest } from '#/api/request-types';
 import { $t } from '#/locales';
 import { VerificationCancelled } from '#/security/verification-prompt';
+import {
+  loadSystemProperties,
+  msgBroadcastExpiryDays,
+} from '#/store/system-properties';
 
 import AssociationEditor from '../system/components/association-editor.vue';
 import ManagementDrawer from '../system/components/management-drawer.vue';
@@ -69,6 +75,98 @@ const sendLabel = computed(() => {
   if (confirmingSend.value) return 'msg.confirmSend';
   return pendingSends.size > 0 ? 'msg.sendAsNew' : 'msg.send';
 });
+const DAY_MS = 24 * 60 * 60 * 1000;
+function numberRange(start: number, end: number) {
+  const result: number[] = [];
+  for (let i = start; i < end; i++) result.push(i);
+  return result;
+}
+function maxExpiryTimestamp(now: number) {
+  return form.value.scope === 'all'
+    ? now + msgBroadcastExpiryDays.value * DAY_MS
+    : undefined;
+}
+function wallTime(ms: number) {
+  return dayjs(formatDateTime(ms));
+}
+function disabledExpiryDate(current: Dayjs) {
+  if (!current) return false;
+  const now = Date.now();
+  if (current.isBefore(wallTime(now), 'day')) return true;
+  const max = maxExpiryTimestamp(now);
+  return max !== undefined && current.isAfter(wallTime(max), 'day');
+}
+function disabledExpiryTime(current: Dayjs | null) {
+  if (!current) return {};
+  const now = Date.now();
+  const min = wallTime(now);
+  const maxMs = maxExpiryTimestamp(now);
+  const max = maxMs === undefined ? undefined : wallTime(maxMs);
+  const sameMin = current.isSame(min, 'day');
+  const sameMax = Boolean(max && current.isSame(max, 'day'));
+  return {
+    disabledHours: () => {
+      const hours = new Set<number>();
+      if (sameMin) for (const h of numberRange(0, min.hour())) hours.add(h);
+      if (sameMax && max)
+        for (const h of numberRange(max.hour() + 1, 24)) hours.add(h);
+      return [...hours];
+    },
+    disabledMinutes: (selectedHour: number) => {
+      const minutes = new Set<number>();
+      if (sameMin && selectedHour === min.hour()) {
+        for (const m of numberRange(0, min.minute())) minutes.add(m);
+      }
+      if (sameMax && max && selectedHour === max.hour()) {
+        for (const m of numberRange(max.minute() + 1, 60)) minutes.add(m);
+      }
+      return [...minutes];
+    },
+    disabledSeconds: (selectedHour: number, selectedMinute: number) => {
+      const seconds = new Set<number>();
+      if (
+        sameMin &&
+        selectedHour === min.hour() &&
+        selectedMinute === min.minute()
+      ) {
+        for (const s of numberRange(0, min.second() + 1)) seconds.add(s);
+      }
+      if (
+        sameMax &&
+        max &&
+        selectedHour === max.hour() &&
+        selectedMinute === max.minute()
+      ) {
+        for (const s of numberRange(max.second() + 1, 60)) seconds.add(s);
+      }
+      return [...seconds];
+    },
+  };
+}
+const expiryPlaceholder = computed(() =>
+  form.value.scope === 'all'
+    ? $t('msg.broadcastExpiryPlaceholder', {
+        days: msgBroadcastExpiryDays.value,
+      })
+    : $t('msg.noExpiry'),
+);
+function expiryIssue() {
+  if (confirmingSend.value || form.value.expired_at === null) return '';
+  const now = Date.now();
+  const max = maxExpiryTimestamp(now);
+  if (
+    !Number.isFinite(form.value.expired_at) ||
+    form.value.expired_at <= now ||
+    (max !== undefined && form.value.expired_at > max)
+  ) {
+    return form.value.scope === 'all'
+      ? $t('msg.broadcastExpiryError', {
+          days: msgBroadcastExpiryDays.value,
+        })
+      : $t('msg.expiryError');
+  }
+  return '';
+}
 function recipientIssue() {
   const { scope, recipient_ids: ids } = form.value;
   if (scope !== 'targeted') return '';
@@ -88,18 +186,13 @@ const issues = computed(() => ({
       : '',
   scope: form.value.scope ? '' : $t('msg.chooseAudience'),
   recipients: recipientIssue(),
-  expiry:
-    !confirmingSend.value &&
-    form.value.expired_at !== null &&
-    (!Number.isFinite(form.value.expired_at) ||
-      form.value.expired_at <= Date.now())
-      ? $t('msg.expiryError')
-      : '',
+  expiry: expiryIssue(),
 }));
 watch(
   compose,
   (open) => {
     if (!open) return;
+    void loadSystemProperties();
     form.value = emptyDraft();
     attempted.value = false;
     rejectedRecipientIds.value = '';
@@ -302,7 +395,9 @@ defineExpose({ closeCompose });
               "
               format="YYYY-MM-DD HH:mm:ss"
               show-time
-              :placeholder="$t('msg.noExpiry')"
+              :disabled-date="disabledExpiryDate"
+              :disabled-time="disabledExpiryTime"
+              :placeholder="expiryPlaceholder"
               @change="
                 (v) =>
                   (form.expired_at = v

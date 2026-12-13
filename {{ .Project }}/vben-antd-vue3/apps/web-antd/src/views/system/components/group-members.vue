@@ -14,6 +14,7 @@ import { searchSuggestionGroups } from '#/components/search-suggestions';
 import { usePermissions } from '#/composables/use-permissions';
 import { vSkeleton } from '#/directives/skeleton';
 import { $t } from '#/locales';
+import { scrollPaginationToTop } from '#/utils/scroll-to-top';
 
 import AssociationEditor from './association-editor.vue';
 
@@ -43,6 +44,8 @@ const canRemove = () =>
   hasButton('admin:btn:system:user-group:remove-members', '/system/user-group');
 const members = ref<UserSummary[]>([]);
 const page = ref(1);
+const pageSize = ref(20);
+const memberListRef = ref<HTMLElement>();
 const total = ref(0);
 const query = ref('');
 const history = ref<string[]>([]);
@@ -91,14 +94,14 @@ async function load(request = ++generation) {
   try {
     const result = await listUserGroupMembers(props.groupId, {
       p: page.value,
-      s: 20,
+      s: pageSize.value,
       q: query.value.trim() || undefined,
     });
     if (request !== generation) return;
     members.value = result.items;
     total.value = result.t;
     if (result.items.length === 0 && result.t > 0 && page.value > 1) {
-      page.value = Math.ceil(result.t / 20);
+      page.value = Math.ceil(result.t / pageSize.value);
       await load();
     }
   } catch (requestError) {
@@ -127,10 +130,16 @@ function rememberSearch() {
       ...history.value.filter((item) => item !== text),
     ].slice(0, 5);
 }
-function changePage(value: number) {
+function changePage(value: number, nextSize?: number) {
   if (loading.value || props.disabled) return;
-  page.value = value;
+  if (nextSize && nextSize !== pageSize.value) {
+    pageSize.value = nextSize;
+    page.value = 1;
+  } else {
+    page.value = value;
+  }
   members.value = [];
+  scrollPaginationToTop(memberListRef.value, memberListRef.value);
   void load();
 }
 function segments(text: string) {
@@ -192,7 +201,12 @@ onBeforeUnmount(() => {
           }}</Button></template
         ></LoadWarning
       >
-      <div v-skeleton="loading" class="member-page" :aria-busy="loading">
+      <div
+        ref="memberListRef"
+        v-skeleton="loading"
+        class="member-page"
+        :aria-busy="loading"
+      >
         <article
           v-for="member in members"
           :key="member.id"
@@ -251,13 +265,14 @@ onBeforeUnmount(() => {
         </p>
       </div>
       <Pagination
-        v-if="total > 20"
+        v-if="total > 0"
+        class="group-members-pagination"
         :current="page"
-        :page-size="20"
+        :page-size="pageSize"
         :total="total"
-        :show-size-changer="false"
+        show-size-changer
+        :show-total="(count: number) => $t('system.table.total', { count })"
         :disabled="disabled || loading"
-        size="small"
         @change="changePage"
       />
       <template v-if="editable && canAdd()">
@@ -308,6 +323,13 @@ onBeforeUnmount(() => {
   max-height: 360px;
   overflow: auto;
   scrollbar-gutter: stable;
+}
+
+.group-members-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 8px;
+  justify-content: flex-end;
 }
 
 .member-row {

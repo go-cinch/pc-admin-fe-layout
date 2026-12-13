@@ -181,13 +181,13 @@ defineExpose({ open });
     >
       <div class="relative">
         <SearchIcon
-          class="text-muted-foreground pointer-events-none absolute left-3 top-3 size-4"
+          class="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
         />
         <Input
           v-model="query"
           :aria-label="$t('ui.widgets.timezone.search')"
           :placeholder="$t('ui.widgets.timezone.search')"
-          class="h-10 pl-9"
+          class="h-8 pl-9"
         />
       </div>
       <div

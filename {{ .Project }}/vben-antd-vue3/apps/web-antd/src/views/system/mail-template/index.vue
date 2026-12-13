@@ -12,6 +12,7 @@ import {
 
 import { Page } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
+import { preferences } from '@vben/preferences';
 import { registerTabCloseGuard, useTimezoneStore } from '@vben/stores';
 import { formatDateTime } from '@vben/utils';
 
@@ -33,11 +34,17 @@ import { useDefaultPageSize } from '#/composables/use-default-page-size';
 import { useOperationConfirmation } from '#/composables/use-operation-confirmation';
 import { usePermissions } from '#/composables/use-permissions';
 import { $t } from '#/locales';
+import { catalogDefaultLocale } from '#/locales/catalog';
 
 import ManagementCard from '../components/management-card.vue';
 import ManagementSearch from '../components/management-search.vue';
 import ManagementToolbar from '../components/management-toolbar.vue';
-import { emptyContent } from './content';
+import {
+  emptyContent,
+  enabledMailLocales,
+  resolveTemplateName,
+} from './content';
+import { clearMailTemplateEditorLocalePreference } from './editor-view-preferences';
 import MailEditor from './editor.vue';
 
 const t = (key: string, values?: Record<string, unknown>) =>
@@ -69,10 +76,12 @@ const options = computed(() =>
   searchSuggestionGroups(suggestions.value, history.value),
 );
 const categoryOptions = computed(() =>
-  ['verification', 'confirmation', 'security', 'notification'].map((value) => ({
-    value,
-    label: t(value),
-  })),
+  ['verification', 'confirmation', 'security', 'recovery', 'notification'].map(
+    (value) => ({
+      value,
+      label: t(value),
+    }),
+  ),
 );
 const bordered = ref(true);
 const fullscreen = ref(false);
@@ -118,6 +127,8 @@ const date = (value: number) => {
   void timezone.timezone;
   return formatDateTime(value);
 };
+const displayName = (item: Pick<MailTemplateSummary, 'name' | 'names'>) =>
+  resolveTemplateName(item, preferences.app.locale, catalogDefaultLocale());
 let listSequence = 0;
 let suggestionSequence = 0;
 let blurTimer: ReturnType<typeof setTimeout> | undefined,
@@ -168,7 +179,7 @@ function onSearch(value: string) {
       const result = await listMailTemplates({ p: 1, s: 8, q: value });
       if (sequence === suggestionSequence)
         suggestions.value = result.items
-          .flatMap((item) => [item.name, item.template_id])
+          .flatMap((item) => [displayName(item), item.template_id])
           .filter((item) => item.toLowerCase().includes(value.toLowerCase()));
     } catch {
       if (sequence === suggestionSequence) suggestions.value = [];
@@ -186,9 +197,14 @@ function reset() {
   query();
 }
 function openEditor(id: number) {
+  clearMailTemplateEditorLocalePreference();
+  return router.replace({ path: route.path, query: { template: id } });
+}
+function navigateEditor(id: number) {
   return router.replace({ path: route.path, query: { template: id } });
 }
 function closeEditor() {
+  clearMailTemplateEditorLocalePreference();
   void router.replace({ path: route.path, query: {} });
 }
 function pageChanged(value: { current?: number; pageSize?: number }) {
@@ -226,22 +242,38 @@ function remove(id: number, templateID: string) {
 const createBusy = ref(false);
 let pendingDraft:
   | undefined
-  | { template_id: string; name: string; key: string };
+  | {
+      template_id: string;
+      names: Record<string, string>;
+      content: ReturnType<typeof emptyContent>;
+      key: string;
+    };
 async function create() {
   if (createBusy.value) return;
   createBusy.value = true;
-  pendingDraft ??= {
-    template_id: `draft.${crypto.randomUUID()}`,
-    name: t('untitled'),
-    key: crypto.randomUUID(),
-  };
+  if (!pendingDraft) {
+    const locales = enabledMailLocales();
+    const initialLocale = locales.includes(preferences.app.locale)
+      ? preferences.app.locale
+      : locales.includes(catalogDefaultLocale())
+        ? catalogDefaultLocale()
+        : (locales[0] ?? 'zh-CN');
+    pendingDraft = {
+      template_id: `draft.${crypto.randomUUID()}`,
+      names: Object.fromEntries(
+        locales.map((tag) => [tag, tag === initialLocale ? t('untitled') : '']),
+      ),
+      content: emptyContent(locales),
+      key: crypto.randomUUID(),
+    };
+  }
   try {
     const value = await createMailTemplate(
       {
         template_id: pendingDraft.template_id,
-        name: pendingDraft.name,
+        names: pendingDraft.names,
         category: 'notification',
-        content: emptyContent(),
+        content: pendingDraft.content,
       },
       pendingDraft.key,
     );
@@ -316,6 +348,18 @@ watch(
   },
   { immediate: true },
 );
+watch(
+  () => preferences.app.locale,
+  () => {
+    suggestionSequence++;
+    clearTimeout(suggestionTimer);
+    suggestions.value = [];
+    suggesting.value = false;
+    if (canRead.value && !editingID.value && search.value.trim()) {
+      void load();
+    }
+  },
+);
 onBeforeUnmount(() => {
   unregister();
   navigationSequence++;
@@ -341,7 +385,7 @@ onBeforeUnmount(() => {
       :next-id="nextID"
       :navigation-loading="navigationLoading"
       :navigation-error="navigationError"
-      @navigate="openEditor"
+      @navigate="navigateEditor"
       @retry-navigation="loadNavigation"
       @close="closeEditor"
     />
@@ -450,7 +494,10 @@ onBeforeUnmount(() => {
           @change="pageChanged"
         >
           <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'state'">
+            <template v-if="column.key === 'name'">
+              {{ displayName(record) }}
+            </template>
+            <template v-else-if="column.key === 'state'">
               <Tag :color="record.has_draft ? 'orange' : 'green'">
                 {{
                   t(

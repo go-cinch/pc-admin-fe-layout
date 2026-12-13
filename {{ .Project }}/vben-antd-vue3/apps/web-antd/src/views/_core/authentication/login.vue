@@ -364,6 +364,7 @@ async function afterHuman() {
   }
   const request = ++epoch;
   if (method.value === 'password') {
+    const startPath = router?.currentRoute?.value?.path;
     await auth.authLogin({
       username: username.value.trim(),
       password: password.value,
@@ -371,6 +372,7 @@ async function afterHuman() {
       captchaPoints: captchaPoints.value,
     });
     if (!active || request !== epoch) return;
+    if (startPath && router?.currentRoute?.value?.path !== startPath) return;
     human.value = false;
     sliderProof.value = '';
     captchaPoints.value = [];
@@ -429,6 +431,13 @@ async function afterHuman() {
     if (request === epoch) sending.value = false;
   }
 }
+const codeVerified = computed(
+  () =>
+    method.value === 'email_code' &&
+    stage.value === 'code' &&
+    auth.loginEntering,
+);
+
 function updateCode(value: string) {
   code.value = value;
   codeInvalid.value = false;
@@ -564,8 +573,12 @@ async function submitCode() {
             ref="codeInput"
             :model-value="code"
             :label="$t('email-auth.code')"
-            :feedback="codeInvalid ? 'failure' : 'idle'"
-            :animation="codeInvalid ? 'failure' : 'idle'"
+            :feedback="
+              codeVerified ? 'success' : codeInvalid ? 'failure' : 'idle'
+            "
+            :animation="
+              codeVerified ? 'success' : codeInvalid ? 'failure' : 'idle'
+            "
             :animation-attempt="codeAttempts"
             :disabled="busy || human || !canVerifyCode"
             autofocus
@@ -705,7 +718,7 @@ h1 {
 
 .email-auth-page :deep(.ant-input-affix-wrapper),
 .email-auth-page :deep(.ant-select-selector) {
-  min-height: 44px;
+  min-height: var(--vben-input-height, 2.75rem);
 }
 
 .email-auth-page :deep(.ant-form-item) {

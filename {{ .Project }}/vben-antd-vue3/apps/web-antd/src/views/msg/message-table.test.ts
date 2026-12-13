@@ -1,12 +1,14 @@
 import { flushPromises, mount } from '@vue/test-utils';
 
-import { Select } from 'ant-design-vue';
+import { DatePicker, Select } from 'ant-design-vue';
+import dayjs from 'dayjs';
 import { expect, it, vi } from 'vitest';
 
 import { required } from '../../../../../scripts/test-utils/required';
 import MessageTable from './message-table.vue';
 
 const send = vi.hoisted(() => vi.fn().mockResolvedValue({ id: 1 }));
+const broadcastExpiryDays = vi.hoisted(() => ({ value: 30 }));
 vi.mock('@vben/icons', async (original) => ({
   ...(await original<typeof import('@vben/icons')>()),
   IconifyIcon: { render: () => null },
@@ -14,7 +16,17 @@ vi.mock('@vben/icons', async (original) => ({
 vi.mock('#/api/msg', () => ({ msgApi: { send }, msgChanged: vi.fn() }));
 vi.mock('#/api', () => ({}));
 vi.mock('#/api/system', () => ({}));
-vi.mock('#/locales', () => ({ $t: (key: string) => key }));
+vi.mock('#/store/system-properties', async () => {
+  const { computed } = await import('vue');
+  return {
+    loadSystemProperties: vi.fn().mockResolvedValue(undefined),
+    msgBroadcastExpiryDays: computed(() => broadcastExpiryDays.value),
+  };
+});
+vi.mock('#/locales', () => ({
+  $t: (key: string, values?: Record<string, unknown>) =>
+    values?.days === undefined ? key : `${key}:${values.days}`,
+}));
 vi.mock('#/composables/use-permissions', () => ({
   usePermissions: () => ({ hasButton: () => true, hasPage: () => false }),
 }));
@@ -75,6 +87,14 @@ it('requires an explicit audience for each new message', async () => {
     select.vm.$emit('update:value', 'all');
     await flushPromises();
     expect(dialog.text()).toContain('msg.broadcastHint');
+    const picker = wrapper.findComponent(DatePicker);
+    expect(picker.props('placeholder')).toBe('msg.broadcastExpiryPlaceholder:30');
+    const disabledDate = picker.props('disabledDate') as (
+      current: dayjs.Dayjs,
+    ) => boolean;
+    expect(disabledDate(dayjs().subtract(1, 'day'))).toBe(true);
+    expect(disabledDate(dayjs().add(15, 'day'))).toBe(false);
+    expect(disabledDate(dayjs().add(31, 'day'))).toBe(true);
     await submit.trigger('click');
     await flushPromises();
     expect(send).toHaveBeenCalledExactlyOnceWith(

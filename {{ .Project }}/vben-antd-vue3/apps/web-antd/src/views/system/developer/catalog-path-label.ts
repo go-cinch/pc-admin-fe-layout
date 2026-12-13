@@ -3,7 +3,9 @@ import { requiredEntry } from '#/utils/required-entry';
 
 export function catalogPathLabel(path: string[]) {
   let parts = path;
-  if (path[0] === 'group_order') {
+  if (path[0] === 'scopes') {
+    parts = [$t('developer.scopes'), ...path.slice(1)];
+  } else if (path[0] === 'group_order') {
     parts = [
       $t('developer.permissionGroups'),
       $t('developer.groupOrder'),

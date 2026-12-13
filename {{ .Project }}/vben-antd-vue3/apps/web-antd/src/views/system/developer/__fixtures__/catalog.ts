@@ -4,7 +4,7 @@ export function fixture(): Catalog {
   return {
     schema_version: 2,
     default_locale: 'en-US',
-    scopes: ['admin'],
+    scopes: [{ key: 'admin', enabled: true }],
     operations: ['read', 'create', 'update', 'delete'],
     locales: [
       { tag: 'en-US', name: 'English', enabled: true },

@@ -48,6 +48,7 @@ const [Form, { getFieldComponentRef, getRawValues, setFieldError, validate }] =
         {
           component: 'VbenInputPassword' as const,
           componentProps: {
+            class: 'h-11',
             placeholder: $placeholder('ui.widgets.lockScreen.placeholder'),
           },
           fieldName: 'password',

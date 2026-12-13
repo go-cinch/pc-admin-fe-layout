@@ -89,11 +89,7 @@ it.each([false, true])(
       global: { stubs: { VbenPasswordStrength: true } },
     });
     try {
-      expect(page.text()).toContain(
-        allowed
-          ? 'app.resetPassword.adminOptional'
-          : 'app.resetPassword.adminRequired',
-      );
+      expect(page.text()).toContain('app.resetPassword.hint');
       const skip = page
         .findAll('button')
         .find((button) => button.text() === 'app.onboarding.skip');
@@ -126,6 +122,7 @@ it.each([false, true])(
       expect(page.get('button.ant-btn-link').classes()).toContain(
         'ant-btn-loading',
       );
+      expect(page.text()).toContain('app.resetPassword.hint');
       expect(skip.attributes('aria-busy')).toBe('true');
       expect(reset.classes()).not.toContain('ant-btn-loading');
       expect(reset.attributes('disabled')).toBeDefined();
@@ -151,3 +148,29 @@ it.each([false, true])(
     }
   },
 );
+
+it('keeps the same security hint before and during password reset submission', async () => {
+  allowSkip.value = true;
+  const pending = Promise.withResolvers<void>();
+  state.complete.mockReturnValueOnce(pending.promise);
+  const page = mount(ResetPassword, {
+    global: { stubs: { VbenPasswordStrength: true } },
+  });
+  try {
+    expect(page.get('p').text()).toBe('app.resetPassword.hint');
+    const fields = page.findAll('input[type="password"]');
+    await required(fields[0]).setValue('new-strong-password');
+    await required(fields[1]).setValue('new-strong-password');
+    await page.get('form').trigger('submit');
+    await flushPromises();
+    allowSkip.value = false;
+    await nextTick();
+    expect(page.get('p').text()).toBe('app.resetPassword.hint');
+    pending.resolve();
+    await flushPromises();
+    expect(page.get('p').text()).toBe('app.resetPassword.hint');
+  } finally {
+    pending.resolve();
+    page.unmount();
+  }
+});

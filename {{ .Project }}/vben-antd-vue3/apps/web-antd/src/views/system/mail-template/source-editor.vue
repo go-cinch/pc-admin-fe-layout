@@ -17,7 +17,9 @@ import { $t } from '#/locales';
 
 import {
   correspondingRange,
-  mailLocales,
+  emptyTranslation,
+  enabledMailLanguages,
+  mailLanguageLabel,
   parameterMatches,
   parameterNamePattern,
   parameterNames,
@@ -38,7 +40,14 @@ const sourceError = defineModel<string>('error', { required: true });
 const selectedParameter = defineModel<string>('selected', { required: true });
 const readonly = computed(() => !props.canEdit || props.busy);
 const { record, locale, mode } = toRefs(props);
-const translation = computed(() => record.value.content[locale.value]);
+const languages = computed(enabledMailLanguages);
+const locales = computed(() => languages.value.map((item) => item.tag));
+const currentLanguageLabel = computed(() =>
+  mailLanguageLabel(locale.value, languages.value),
+);
+const translation = computed(
+  () => record.value.content[locale.value] ?? emptyTranslation(),
+);
 const formattingHTML = ref(false);
 const tags = computed(() =>
   parameterNames(translation.value.html).map((name) => ({
@@ -146,9 +155,18 @@ async function selectRange(start: number, end: number, name: string) {
 }
 const parameterEditing = ref(false);
 const parameterOpen = ref(false);
-const parameterForm = reactive({ name: '', 'zh-CN': '', 'en-US': '' });
+const parameterForm = reactive<Record<string, string>>({ name: '' });
 const parameterError = ref('');
-let insertion = { start: 0, end: 0, locale: 'zh-CN' as MailLocale };
+let insertion = { start: 0, end: 0, locale: '' as MailLocale };
+function resetParameterForm(name = '') {
+  for (const key of Object.keys(parameterForm)) {
+    if (key !== 'name') delete parameterForm[key];
+  }
+  parameterForm.name = name;
+  for (const language of locales.value) {
+    parameterForm[language] = '';
+  }
+}
 function insertParameter() {
   const element = textarea();
   if (!element || readonly.value) return;
@@ -158,15 +176,15 @@ function insertParameter() {
     locale: locale.value,
   };
   parameterEditing.value = false;
-  Object.assign(parameterForm, { name: '', 'zh-CN': '', 'en-US': '' });
+  resetParameterForm();
   parameterError.value = '';
   parameterOpen.value = true;
 }
 function existingPreview(value: string) {
-  parameterForm.name = value;
-  for (const language of mailLocales)
+  resetParameterForm(value);
+  for (const language of locales.value)
     parameterForm[language] =
-      record.value?.content[language].preview_values[value.trim()] ?? '';
+      record.value?.content[language]?.preview_values[value.trim()] ?? '';
   parameterError.value = '';
 }
 async function locate(name: string) {
@@ -195,45 +213,63 @@ async function locate(name: string) {
   }
 }
 async function confirmParameter() {
-  const name = parameterForm.name.trim();
+  const name = (parameterForm.name ?? '').trim();
   if (!parameterNamePattern.test(name)) {
     parameterError.value = 'parameterNameInvalid';
     return;
   }
-  if (mailLocales.some((language) => !parameterForm[language].trim())) {
+  if (locales.value.some((language) => !(parameterForm[language] ?? '').trim())) {
     parameterError.value = 'previewValueRequired';
     return;
   }
   if (!record.value) return;
-  const value = record.value.content[insertion.locale];
-  const otherLocale = insertion.locale === 'zh-CN' ? 'en-US' : 'zh-CN';
-  const other = record.value.content[otherLocale];
+  const value = record.value.content[insertion.locale] ?? emptyTranslation();
+  const otherLocales = locales.value.filter(
+    (language) => language !== insertion.locale,
+  );
   let end = insertion.end;
   if (!parameterEditing.value) {
-    const range = correspondingRange(
-      value.html,
-      other.html,
-      insertion.start,
-      insertion.end,
-      parameterForm[insertion.locale],
-      parameterForm[otherLocale],
-    );
-    if (!range) {
-      parameterError.value = 'parameterPositionMismatch';
-      return;
+    const ranges: {
+      locale: MailLocale;
+      range: { start: number; end: number };
+    }[] = [];
+    for (const otherLocale of otherLocales) {
+      const other = record.value.content[otherLocale] ?? emptyTranslation();
+      const range = correspondingRange(
+        value.html,
+        other.html,
+        insertion.start,
+        insertion.end,
+        parameterForm[insertion.locale] ?? '',
+        parameterForm[otherLocale] ?? '',
+      );
+      if (!range) {
+        parameterError.value = 'parameterPositionMismatch';
+        return;
+      }
+      ranges.push({ locale: otherLocale, range });
     }
     const token = `{{${name}}}`;
     value.html =
       value.html.slice(0, insertion.start) +
       token +
       value.html.slice(insertion.end);
-    other.html =
-      other.html.slice(0, range.start) + token + other.html.slice(range.end);
+    for (const item of ranges) {
+      const other = record.value.content[item.locale] ?? emptyTranslation();
+      other.html =
+        other.html.slice(0, item.range.start) +
+        token +
+        other.html.slice(item.range.end);
+      record.value.content[item.locale] = other;
+    }
+    record.value.content[insertion.locale] = value;
     end = insertion.start + token.length;
   }
-  for (const language of mailLocales)
-    record.value.content[language].preview_values[name] =
-      parameterForm[language];
+  for (const language of locales.value) {
+    const target = record.value.content[language] ?? emptyTranslation();
+    target.preview_values[name] = parameterForm[language] ?? '';
+    record.value.content[language] = target;
+  }
   parameterOpen.value = false;
   await selectRange(insertion.start, end, name);
 }
@@ -250,7 +286,7 @@ onBeforeUnmount(() => {
   <div ref="sourceRegion" class="source-region">
     <div class="source-label">
       <label for="mail-template-source"
-        >{{ locale === 'zh-CN' ? '中文' : 'English' }} · {{ t(mode) }}</label
+        >{{ currentLanguageLabel }} · {{ t(mode) }}</label
       >
       <Space v-if="canEdit && mode === 'html'" :size="8">
         <Button
@@ -299,6 +335,7 @@ onBeforeUnmount(() => {
   <ParameterDialog
     v-model:open="parameterOpen"
     :editing="parameterEditing"
+    :languages="languages"
     :form="parameterForm"
     :error="parameterError"
     @name="existingPreview"

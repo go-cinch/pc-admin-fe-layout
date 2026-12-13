@@ -1,4 +1,8 @@
 .catalog-card .ant-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 8px;
+  justify-content: flex-end;
   margin-top: 20px;
 }
 
@@ -39,6 +43,10 @@
 }
 
 @media (max-width: 900px) {
+  .catalog-content {
+    min-height: 400px;
+  }
+
   .catalog-tabs > .ant-tabs-nav {
     padding: 0 16px;
   }
@@ -56,13 +64,33 @@
     gap: 12px;
   }
 
+  .catalog-content--resources .catalog-scope {
+    padding: 14px 16px;
+  }
+
   .catalog-workspace {
     display: block;
+    min-height: 0;
   }
 
   .catalog-tree {
-    border-right: 0;
+    position: static;
+    display: block;
+    max-height: none;
+    padding-bottom: 18px;
+    overflow: visible;
     border-bottom: 1px solid hsl(var(--border));
+  }
+
+  .catalog-tree-scroll {
+    padding: 0;
+    margin: 16px 0 0;
+    overflow: visible;
+    scrollbar-gutter: auto;
+  }
+
+  .catalog-resource {
+    border-left: 0;
   }
 
   .catalog-three {

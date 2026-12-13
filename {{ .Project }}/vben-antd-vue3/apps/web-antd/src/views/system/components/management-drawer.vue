@@ -257,9 +257,9 @@ watch([() => props.mode, () => props.open], async () => {
 }
 
 .drawer-body :deep(.ant-input:not(textarea)),
-.drawer-body :deep(.ant-input-affix-wrapper),
+.drawer-body :deep(.ant-input-affix-wrapper:not(.resource-search-input)),
 .drawer-body :deep(.ant-picker) {
-  min-height: 40px;
+  min-height: var(--vben-input-height, 2.75rem);
 }
 
 .drawer-body :deep(.ant-input-affix-wrapper .ant-input) {
@@ -271,11 +271,19 @@ watch([() => props.mode, () => props.open], async () => {
     .ant-select-single:not(.ant-select-customize-input) .ant-select-selector
   ) {
   align-items: center;
-  height: 40px;
+  height: var(--vben-input-height, 2.75rem);
+}
+
+.drawer-body
+  :deep(
+    .ant-select-single:not(.ant-select-customize-input)
+      .ant-select-selection-search-input
+  ) {
+  height: 100%;
 }
 
 .drawer-body :deep(.ant-select-multiple .ant-select-selector) {
-  min-height: 40px;
+  min-height: var(--vben-input-height, 2.75rem);
   padding-block: 4px;
 }
 

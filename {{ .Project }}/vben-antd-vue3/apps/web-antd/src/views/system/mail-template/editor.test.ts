@@ -3,6 +3,8 @@ import type { MailTemplate } from '#/api/mail-template';
 import { flushPromises, mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 
+import { userCache } from '@vben/utils/cache';
+
 import { message, Modal } from 'ant-design-vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,6 +23,33 @@ const api = vi.hoisted(() => ({
   version: vi.fn(),
   confirm: vi.fn(),
 }));
+const catalogState = vi.hoisted(() => ({
+  defaultLocale: 'zh-CN',
+  locales: [
+    { tag: 'zh-CN', name: '中文', enabled: true },
+    { tag: 'en-US', name: 'English', enabled: true },
+  ],
+}));
+const prefState = vi.hoisted(() => ({ locale: 'zh-CN' }));
+vi.mock('#/locales/catalog', () => ({
+  catalogDefaultLocale: () => catalogState.defaultLocale,
+  catalogLanguages: () => catalogState.locales,
+}));
+vi.mock('@vben/preferences', async () => {
+  const { reactive } = await import('vue');
+  return {
+    preferences: {
+      app: reactive({
+        get locale() {
+          return prefState.locale;
+        },
+        set locale(value: string) {
+          prefState.locale = value;
+        },
+      }),
+    },
+  };
+});
 vi.mock('#/api/mail-template', () => ({
   getMailTemplate: api.get,
   discardMailTemplateDraft: api.discard,
@@ -72,7 +101,11 @@ function record(): MailTemplate {
   return {
     id: 3,
     template_id: 'test.notice',
-    name: 'Test',
+    name: '测试模板',
+    names: {
+      'zh-CN': '测试模板',
+      'en-US': 'Test',
+    },
     category: 'notification',
     created_at: 1,
     updated_at: 2,
@@ -100,9 +133,9 @@ function required<T>(value: T | undefined): T {
   return value;
 }
 let wrapper: ReturnType<typeof mount>;
-async function render(canEdit = true) {
+async function render(canEdit = true, canPublish = canEdit) {
   wrapper = mount(MailEditor, {
-    props: { id: 3, canEdit, canPublish: canEdit },
+    props: { id: 3, canEdit, canPublish },
     attachTo: document.body,
   });
   await flushPromises();
@@ -110,6 +143,13 @@ async function render(canEdit = true) {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  userCache.current().clear();
+  prefState.locale = 'zh-CN';
+  catalogState.defaultLocale = 'zh-CN';
+  catalogState.locales = [
+    { tag: 'zh-CN', name: '中文', enabled: true },
+    { tag: 'en-US', name: 'English', enabled: true },
+  ];
   api.get.mockReset().mockResolvedValue(record());
   api.format.mockReset().mockResolvedValue('<p>\n  A\n</p>');
   api.update.mockReset();
@@ -802,6 +842,9 @@ describe('email template editor interactions', () => {
     expect(api.update).toHaveBeenCalledTimes(1);
   });
   it('discards once when tab closure and route navigation check the same draft', async () => {
+    const singleName = record();
+    singleName.names['en-US'] = '';
+    api.get.mockResolvedValue(singleName);
     await render();
     const name = wrapper.get<HTMLInputElement>('input[aria-label="name"]');
     const source = wrapper.get<HTMLTextAreaElement>('textarea');
@@ -827,8 +870,8 @@ describe('email template editor interactions', () => {
     await flushPromises();
     expect(confirm).toHaveBeenCalledTimes(2);
     await expect(leaving).resolves.toBe(true);
-    expect(name.element.value).toBe(record().name);
-    expect(source.element.value).toBe(record().content['zh-CN'].html);
+    expect(name.element.value).toBe(singleName.names['zh-CN']);
+    expect(source.element.value).toBe(singleName.content['zh-CN'].html);
     expect(api.update).not.toHaveBeenCalled();
   });
   it('cancels scheduled saves on unmount', async () => {
@@ -1034,5 +1077,206 @@ describe('email template editor interactions', () => {
     await flushPromises();
     expect(wrapper.text()).toContain('duplicate');
     expect((field.element as HTMLInputElement).value).toBe('other.template');
+  });
+  it('persists language and preview viewport preferences across template navigation', async () => {
+    await render();
+    expect(wrapper.get('.preview-subject').text()).toContain('中文主题');
+    expect(wrapper.get('iframe').classes()).not.toContain('narrow');
+
+    await required(
+      wrapper.findAll('label').find((label) => label.text() === 'English'),
+    )
+      .get('input')
+      .setValue(true);
+    await wrapper.get('button[aria-label="narrow"]').trigger('click');
+    await nextTick();
+    expect(wrapper.get('.preview-subject').text()).toContain('English subject');
+    expect(wrapper.get('iframe').classes()).toContain('narrow');
+
+    // Simulate navigating to another template (editor remounts with a new id)
+    wrapper.unmount();
+    api.get.mockResolvedValue({ ...record(), id: 4, name: 'Next template' });
+    wrapper = mount(MailEditor, {
+      props: { id: 4, canEdit: true, canPublish: true },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    expect(wrapper.get('.preview-subject').text()).toContain('English subject');
+    expect(wrapper.get('iframe').classes()).toContain('narrow');
+
+    // Switching back to Chinese and desktop viewport updates cached preferences
+    await required(
+      wrapper.findAll('label').find((label) => label.text() === '中文'),
+    )
+      .get('input')
+      .setValue(true);
+    await wrapper.get('button[aria-label="desktop"]').trigger('click');
+    await nextTick();
+    wrapper.unmount();
+    await render();
+    expect(wrapper.get('.preview-subject').text()).toContain('中文主题');
+    expect(wrapper.get('iframe').classes()).not.toContain('narrow');
+  });
+
+  it('renders language tabs from enabled system languages and switches template name with the active tab', async () => {
+    catalogState.locales = [
+      { tag: 'zh-CN', name: '简体中文', enabled: true },
+      { tag: 'en-US', name: 'English', enabled: true },
+      { tag: 'ja-JP', name: '日本語', enabled: true },
+      { tag: 'fr-FR', name: 'Français', enabled: false },
+    ];
+    const multilingual = record();
+    multilingual.names = {
+      'zh-CN': '邮箱已恢复',
+      'en-US': 'Email restored',
+      'ja-JP': '',
+    };
+    multilingual.content['ja-JP'] = {
+      subject: 'メール復旧',
+      html: '<p>復旧しました</p>',
+      text: '復旧しました',
+      preview_values: {},
+    };
+    api.get.mockResolvedValue(multilingual);
+    await render();
+
+    const languageLabels = wrapper
+      .findAll('.ant-segmented-item-label')
+      .map((node) => node.text());
+    expect(languageLabels).toContain('简体中文');
+    expect(languageLabels).toContain('English');
+    expect(languageLabels).toContain('日本語');
+    expect(languageLabels).not.toContain('Français');
+
+    const nameInput = () =>
+      wrapper.get<HTMLInputElement>('input[aria-label="name"]');
+    expect(nameInput().element.value).toBe('邮箱已恢复');
+    expect(wrapper.get('h1').text()).toBe('邮箱已恢复');
+
+    await required(
+      wrapper.findAll('label').find((label) => label.text() === 'English'),
+    )
+      .get('input')
+      .setValue(true);
+    await nextTick();
+    expect(nameInput().element.value).toBe('Email restored');
+    expect(wrapper.get('h1').text()).toBe('Email restored');
+
+    // Draft save succeeds even when ja-JP name is still empty.
+    await nameInput().setValue('Email restored v2');
+    await required(
+      wrapper.findAll('button').find((button) => button.text() === 'save'),
+    ).trigger('click');
+    await flushPromises();
+    expect(api.update).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({
+        names: {
+          'zh-CN': '邮箱已恢复',
+          'en-US': 'Email restored v2',
+          'ja-JP': '',
+        },
+      }),
+    );
+
+    // Publishing switches to ja-JP and requires filling the missing name.
+    await required(
+      wrapper.findAll('button').find((button) => button.text() === 'publish'),
+    ).trigger('click');
+    await nextTick();
+    expect(api.confirm).not.toHaveBeenCalled();
+    expect(nameInput().element.value).toBe('');
+    expect(wrapper.text()).toContain('nameRequired');
+  });
+
+  it('opens on the active system language tab even when cached preferences hold another language', async () => {
+    const { preferences } = await import('@vben/preferences');
+    // Simulate stale cache from a previous session in Chinese UI.
+    userCache.current().set('mail-template-editor-view', {
+      locale: 'zh-CN',
+      viewport: 'narrow',
+    });
+    preferences.app.locale = 'en-US';
+    await render();
+
+    expect(
+      wrapper.get<HTMLInputElement>('input[aria-label="name"]').element.value,
+    ).toBe('Test');
+    expect(wrapper.get('h1').text()).toBe('Test');
+    expect(wrapper.get('.preview-subject').text()).toContain('English subject');
+    expect(wrapper.get('iframe').classes()).toContain('narrow');
+
+    // Switching system UI language while editing switches the active tab too.
+    preferences.app.locale = 'zh-CN';
+    await nextTick();
+    expect(
+      wrapper.get<HTMLInputElement>('input[aria-label="name"]').element.value,
+    ).toBe('测试模板');
+    expect(wrapper.get('h1').text()).toBe('测试模板');
+    expect(wrapper.get('.preview-subject').text()).toContain('中文主题');
+  });
+
+  it('disables published template_id without publish permission and pauses autosave when publishers rename it', async () => {
+    const published = { ...record(), published_version: 1 };
+    api.get.mockResolvedValue(published);
+    api.version.mockResolvedValue({
+      id: 11,
+      created_at: 1000,
+      version: 1,
+      name: published.name,
+      names: published.names,
+      category: published.category,
+      published_by: 1,
+      content: published.content,
+    });
+    await render(true, false);
+    const idInput = wrapper.get<HTMLInputElement>(
+      'input[aria-label="templateID"]',
+    );
+    expect(idInput.attributes('disabled')).toBeDefined();
+    expect(wrapper.text()).toContain('templateIDPublishRequired');
+
+    await wrapper
+      .get<HTMLInputElement>('input[aria-label="name"]')
+      .setValue('编辑草稿');
+    await required(
+      wrapper.findAll('button').find((button) => button.text() === 'save'),
+    ).trigger('click');
+    await flushPromises();
+    expect(api.update).toHaveBeenCalledTimes(1);
+    expect(api.update.mock.calls[0]?.[1]).not.toHaveProperty('template_id');
+
+    wrapper.unmount();
+    vi.clearAllMocks();
+    api.get.mockResolvedValue(published);
+    api.version.mockResolvedValue({
+      id: 11,
+      created_at: 1000,
+      version: 1,
+      name: published.name,
+      names: published.names,
+      category: published.category,
+      published_by: 1,
+      content: published.content,
+    });
+    vi.useFakeTimers();
+    await render(true, true);
+    const pubIdInput = wrapper.get<HTMLInputElement>(
+      'input[aria-label="templateID"]',
+    );
+    expect(pubIdInput.attributes('disabled')).toBeUndefined();
+    await pubIdInput.setValue('published_renamed');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('templateIDPublishedChangeHint');
+
+    await required(
+      wrapper.findAll('button').find((button) => button.text() === 'save'),
+    ).trigger('click');
+    await flushPromises();
+    expect(api.update).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({ template_id: 'published_renamed' }),
+    );
   });
 });

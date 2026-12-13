@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('#/api/core/auth', () => ({
   getEmailUnlinkStatusApi: mocks.status,
-  getEmailUnlinkProgressApi: mocks.status,
   requestEmailUnlinkApi: mocks.send,
   verifyEmailUnlinkApi: mocks.verify,
 }));
@@ -76,12 +75,14 @@ beforeEach(() => {
   mocks.status.mockResolvedValue(status);
 });
 
-it('waits for an explicit send, lets the user go back or cancel, and closes only on success', async () => {
+it('waits for an explicit send, loads status on demand, and closes without showing a pending banner', async () => {
   const page = render();
   try {
     await flushPromises();
+    expect(mocks.status).not.toHaveBeenCalled();
     await button(page, 'unlink').trigger('click');
     await flushPromises();
+    expect(mocks.status).toHaveBeenCalledTimes(1);
     await button(page, 'canReceive').trigger('click');
     expect(page.get('[role="dialog"]').text()).toContain('ab***@example.test');
     await button(page, 'backUnlink').trigger('click');
@@ -108,7 +109,8 @@ it('waits for an explicit send, lets the user go back or cancel, and closes only
     accept();
     await flushPromises();
     expect(page.find('[role="dialog"]').exists()).toBe(false);
-    expect(page.get('aside').text()).toContain('email-auth.waitingLink');
+    expect(page.find('aside').exists()).toBe(false);
+    expect(button(page, 'unlink').exists()).toBe(true);
     expect(mocks.verify).not.toHaveBeenCalled();
   } finally {
     page.unmount();
@@ -138,22 +140,6 @@ it('keeps an empty recipient slot and a retry action when unlink details fail to
       page.find('[data-testid="unlink-recipient-placeholder"]').exists(),
     ).toBe(false);
     expect(button(page, 'canReceive').exists()).toBe(true);
-  } finally {
-    page.unmount();
-  }
-});
-
-it('shows a transient message when resending while waiting for email confirmation fails', async () => {
-  mocks.status.mockResolvedValue({ ...status, ...ticket, retry_at: 0 });
-  mocks.send.mockRejectedValueOnce(new Error('offline'));
-  const page = render();
-  try {
-    await flushPromises();
-    await button(page, 'resend').trigger('click');
-    await flushPromises();
-    expect(page.get('aside').text()).toContain('email-auth.waitingLink');
-    expect(page.get('aside').find('[role="alert"]').exists()).toBe(false);
-    expect(requestTip()).toBe('ui.fallback.http.networkError');
   } finally {
     page.unmount();
   }

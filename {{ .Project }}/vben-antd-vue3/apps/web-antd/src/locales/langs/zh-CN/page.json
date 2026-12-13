@@ -172,7 +172,7 @@
       "oldPassword": "当前密码",
       "oldPasswordPlaceholder": "请输入当前密码",
       "passwordMismatch": "两次输入的密码不一致",
-      "success": "密码修改成功，所有设备均需重新登录"
+      "success": "密码已修改"
     },
     "tabs": {
       "basicInformation": "基本信息",

@@ -254,7 +254,7 @@ describe('association editor', () => {
     await vi.advanceTimersByTimeAsync(250);
     await flushPromises();
     expect(listUsers).toHaveBeenCalledExactlyOnceWith({
-      f: 'id,username,code',
+      f: 'id,username,code,manageable',
       p: 1,
       q: 'member42',
       s: 20,
@@ -309,7 +309,7 @@ it('filters already joined members on the server without loading their IDs', asy
   await wrapper.setProps({ groupId: 7 });
   await open();
   expect(listUsers).toHaveBeenLastCalledWith({
-    f: 'id,username,code',
+    f: 'id,username,code,manageable',
     p: 1,
     s: 20,
     q: undefined,

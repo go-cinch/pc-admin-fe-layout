@@ -1,7 +1,26 @@
 <style data-app-loading="inject-css">
   html {
-    /* same as ant-design-vue/dist/reset.css setting, avoid the title line-height changed */
+    /* Match @vben/tailwind-config/theme so the loading title font and line-height stay consistent after app styles load */
+    font-family: var(
+      --font-family,
+      -apple-system,
+      blinkmacsystemfont,
+      'Segoe UI',
+      roboto,
+      'Helvetica Neue',
+      arial,
+      'Noto Sans',
+      sans-serif,
+      'Apple Color Emoji',
+      'Segoe UI Emoji',
+      'Segoe UI Symbol',
+      'Noto Color Emoji'
+    );
+    font-variation-settings: normal;
+    font-synthesis-weight: none;
     line-height: 1.15;
+    text-rendering: optimizelegibility;
+    text-size-adjust: 100%;
   }
 
   .loading {

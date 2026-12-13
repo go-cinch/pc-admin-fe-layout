@@ -19,9 +19,9 @@ const props = defineProps<{
 const emit = defineEmits<{ detail: [] }>();
 const result = computed(() => permissionResult(props.config));
 const values = computed(() => {
-  let kind: 'features' | 'menus' | 'operations' = 'features';
+  let kind: 'features' | 'operations' | 'resources' = 'features';
   if (props.field === 'menu') {
-    kind = 'menus';
+    kind = 'resources';
   } else if (props.field === 'resource') {
     kind = 'operations';
   }

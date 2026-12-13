@@ -33,6 +33,7 @@ import { actionWordPattern } from './action-config';
 import ActionGroupDialog from './action-group-dialog.vue';
 import { applyGroupOrder } from './action-group-model';
 import { automaticActionName } from './action-name';
+import { filterGrantablePermissionCatalog } from './grantable-catalog';
 import PermissionResourceEditor from './permission-resource-editor.vue';
 import {
   actionResourceBindings,
@@ -98,6 +99,14 @@ const label = (kind: string, key: string) =>
   $te(`${kind}.${key}`) ? $t(`${kind}.${key}`) : key;
 const defaultMode = computed(() => props.config?.builtin === 'default');
 const bindings = computed(() => actionResourceBindings(props.config));
+const editorCatalog = computed(() => {
+  if (!catalog.value) return undefined;
+  if (defaultMode.value) return catalog.value;
+  return filterGrantablePermissionCatalog(catalog.value, {
+    mode: 'definition',
+    keepBindings: bindings.value,
+  });
+});
 const defaultResources = computed(() => props.config?.resource_keys ?? []);
 const generated = computed(() => {
   if (!catalog.value) return undefined;
@@ -304,6 +313,23 @@ async function loadCatalog() {
   try {
     const result = await getPermissionCatalog();
     catalog.value = result;
+    const effectiveCatalog = defaultMode.value
+      ? result
+      : filterGrantablePermissionCatalog(result, {
+          mode: 'definition',
+          keepBindings: bindings.value,
+        });
+    const enabledScopes = effectiveCatalog.enabled_scopes?.length
+      ? effectiveCatalog.enabled_scopes
+      : effectiveCatalog.scopes;
+    if (
+      !props.recordId &&
+      !props.recordScope &&
+      bindings.value.length === 0 &&
+      enabledScopes.length > 0 &&
+      !enabledScopes.includes(scope.value)
+    )
+      scope.value = enabledScopes[0] ?? 'admin';
     if (languages.value.length === 0)
       throw new Error('Missing catalog languages');
   } catch (requestError) {
@@ -384,7 +410,6 @@ onMounted(loadCatalog);
             @update:value="editWord"
             @blur="editWord((word || '').trim())"
           />
-          <div class="secondary">{{ $t('action-editor.wordHint') }}</div>
         </FormItem>
         <div class="identity-heading">{{ $t('action-editor.names') }}</div>
         <div class="permission-names">
@@ -424,8 +449,8 @@ onMounted(loadCatalog);
         <div class="secondary">{{ $t('action-editor.namesHint') }}</div>
       </section>
       <PermissionResourceEditor
-        v-if="catalog"
-        :catalog="catalog"
+        v-if="editorCatalog"
+        :catalog="editorCatalog"
         :scope="scope"
         :config="props.config"
         :record-id="recordId"

@@ -23,6 +23,7 @@ import TableColumnSelector from '#/components/table-column-selector.vue';
 import { useOperationConfirmation } from '#/composables/use-operation-confirmation';
 import { vSkeleton } from '#/directives/skeleton';
 import { $t } from '#/locales';
+import { scrollPaginationToTop } from '#/utils/scroll-to-top';
 
 import ManagementCard from './management-card.vue';
 import ManagementRecordActions from './management-record-actions.vue';
@@ -67,6 +68,7 @@ const {
   canUpdate,
   canDelete,
   canDetail,
+  canManageRecord,
   canRemoveRecord,
   canSelectRecord,
   hasButtonAccess,
@@ -121,6 +123,10 @@ const loadData = () => emit('retry');
 const toggleFullscreen = () => emit('fullscreen');
 const handleTableChange = (value: TablePaginationConfig) =>
   emit('change', value);
+function handleCardPageChange(current: number, pageSize: number) {
+  handleTableChange({ current, pageSize });
+  scrollPaginationToTop(tableContainerRef.value);
+}
 function selectAllCards(checked: boolean) {
   selectedRowKeys.value = checked
     ? records.value.filter(canSelectRecord).map((record) => record.id)
@@ -258,6 +264,7 @@ function selectAllCards(checked: boolean) {
           :selectable="true"
           :can-update="canUpdate"
           :can-delete="canDelete"
+          :can-manage-record="canManageRecord"
           :can-remove-record="canRemoveRecord"
           :can-select-record="canSelectRecord"
           :can-detail="canDetail"
@@ -282,9 +289,7 @@ function selectAllCards(checked: boolean) {
           :show-total="
             (total: number) => $t('system.table.total', { count: total })
           "
-          @change="
-            (current, pageSize) => handleTableChange({ current, pageSize })
-          "
+          @change="handleCardPageChange"
         />
       </template>
       <Table
@@ -395,11 +400,5 @@ function selectAllCards(checked: boolean) {
 
 :deep(.system-table-row-striped > .ant-table-cell-fix-right) {
   background: hsl(var(--card)) !important;
-}
-
-@media (max-width: 700px) {
-  .system-card-pagination {
-    justify-content: flex-start;
-  }
 }
 </style>

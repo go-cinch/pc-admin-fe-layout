@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import type { MailLocale } from '#/api/mail-template';
+import type { MailLanguageOption } from './content';
+
+import { computed } from 'vue';
 
 import { Form, FormItem, Input, Modal } from 'ant-design-vue';
 
 import { $t } from '#/locales';
 
-import { mailLocales } from './content';
+import { enabledMailLanguages } from './content';
 
 const props = defineProps<{
   editing: boolean;
   error: string;
-  form: Record<MailLocale, string> & { name: string };
+  languages?: MailLanguageOption[];
+  form: Record<string, string>;
 }>();
 const emit = defineEmits<{
   name: [value: string];
@@ -20,6 +24,12 @@ const emit = defineEmits<{
 const open = defineModel<boolean>('open', { required: true });
 const t = (key: string, values?: Record<string, unknown>) =>
   $t(`mail-template.${key}`, values ?? {});
+const languageList = computed(() => props.languages ?? enabledMailLanguages());
+function previewLabel(language: MailLanguageOption) {
+  if (language.tag === 'zh-CN') return t('previewValueZh');
+  if (language.tag === 'en-US') return t('previewValueEn');
+  return t('previewValueFor', { language: language.name });
+}
 </script>
 
 <template>
@@ -41,18 +51,16 @@ const t = (key: string, values?: Record<string, unknown>) =>
           @update:value="emit('name', $event)"
         /><code v-else>{{ props.form.name }}</code> </FormItem
       ><FormItem
-        v-for="language in mailLocales"
-        :key="language"
-        :label="t(language === 'zh-CN' ? 'previewValueZh' : 'previewValueEn')"
+        v-for="language in languageList"
+        :key="language.tag"
+        :label="previewLabel(language)"
         :validate-status="error ? 'error' : undefined"
         :help="error ? t(error) : undefined"
       >
         <Input
-          :value="props.form[language]"
-          @update:value="emit('sample', language, $event)"
-          :aria-label="
-            t(language === 'zh-CN' ? 'previewValueZh' : 'previewValueEn')
-          "
+          :value="props.form[language.tag] ?? ''"
+          @update:value="emit('sample', language.tag, $event)"
+          :aria-label="previewLabel(language)"
           :placeholder="t('valuePlaceholder')"
           @press-enter="emit('confirm')"
         />
@@ -75,12 +83,21 @@ const t = (key: string, values?: Record<string, unknown>) =>
 }
 
 .parameter-form :deep(.ant-form-item-label) {
-  align-self: start;
+  align-self: center;
   padding: 0;
 }
 
 .parameter-form :deep(.ant-form-item-control) {
   min-width: 0;
+}
+
+.parameter-form :deep(.ant-input:not(textarea)),
+.parameter-form :deep(.ant-input-affix-wrapper) {
+  min-height: var(--vben-input-height, 2.75rem);
+}
+
+.parameter-form :deep(.ant-input-affix-wrapper .ant-input) {
+  min-height: 0;
 }
 
 @media (max-width: 480px) {

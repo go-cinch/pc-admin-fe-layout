@@ -14,6 +14,7 @@ import {
   getAction,
   getEffectivePermissionPaths,
   getPermissionCatalog,
+  getSystemMetadata,
   getSystemRecord,
   listActionGroups,
   listActions,
@@ -22,7 +23,7 @@ import {
   listUserGroups,
   listUsers,
   lockUserAccount,
-  publishDictionaryCatalog,
+  publishSystemMetadata,
   reorderActionGroups,
   resetUserPassword,
   reviewUser,
@@ -364,7 +365,9 @@ describe('management resource contracts', () => {
   it('keeps inspection scope in the query and allows compact catalog field selection', async () => {
     await getPermissionCatalog();
     expect(get).toHaveBeenLastCalledWith('/action/catalog', {
-      params: { f: 'scopes,operations,resource_catalog,defined_actions' },
+      params: {
+        f: 'scopes,enabled_scopes,operations,resource_catalog,defined_actions,grantable',
+      },
     });
     await getPermissionCatalog('scopes,resource_catalog');
     expect(get).toHaveBeenLastCalledWith('/action/catalog', {
@@ -426,24 +429,51 @@ describe('management resource contracts', () => {
     expect(refreshI18nCatalog).toHaveBeenCalledTimes(3);
   });
 
-  it('refreshes the shared catalog once after a successful catalog write', async () => {
-    request.mockResolvedValue({ id: 3, key: 'I18N_CATALOG' });
+  it('reads system metadata from /metadata', async () => {
+    const record = {
+      revision: 4,
+      revisions: {
+        core: 2,
+        scopes: { admin: 1 },
+        locales: { 'zh-CN': 1 },
+      },
+      updated_at: 1_760_000_000_000,
+    };
+    get.mockResolvedValueOnce(record);
+    await expect(getSystemMetadata()).resolves.toBe(record);
+    expect(get).toHaveBeenLastCalledWith('/metadata');
+  });
+
+  it('refreshes the shared catalog once after a successful metadata patch', async () => {
+    request.mockResolvedValue({
+      revision: 5,
+      revisions: { core: 3, scopes: { admin: 1 }, locales: { 'zh-CN': 1 } },
+      updated_at: 1_760_000_000_001,
+    });
     const update = {
-      value: { locales: [] },
-      expected_value: { locales: ['en-US'] },
+      expected_revision: 4,
+      expected_revisions: {
+        core: 2,
+        scopes: { admin: 1 },
+        locales: { 'zh-CN': 1 },
+      },
+      scopes: [{ key: 'admin', enabled: true }],
+      resource_catalog_patch: {
+        resources: { 'admin:system:user': null },
+      },
       group_renames: { old: 'new' },
       resource_renames: { a: 'b' },
       feature_renames: { x: 'y' },
     };
-    await publishDictionaryCatalog(update);
-    expect(request).toHaveBeenLastCalledWith('/dictionary/catalog', {
+    await publishSystemMetadata(update);
+    expect(request).toHaveBeenLastCalledWith('/metadata', {
       method: 'PATCH',
       data: update,
       suppressErrorMessage: true,
     });
     expect(refreshI18nCatalog).toHaveBeenCalledOnce();
     request.mockRejectedValue(new Error('conflict'));
-    await expect(publishDictionaryCatalog(update)).rejects.toThrow('conflict');
+    await expect(publishSystemMetadata(update)).rejects.toThrow('conflict');
     expect(refreshI18nCatalog).toHaveBeenCalledOnce();
   });
 

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { required } from '../../../../../../scripts/test-utils/required';
-import { compareJson } from './catalog-json-comparison';
+import {
+  compareJson,
+  compareJsonAsync,
+  isAbortError,
+} from './catalog-json-comparison';
 
 describe('catalog JSON comparison', () => {
   it('ignores object key order and preserves unchanged rows with independent line numbers', () => {
@@ -97,5 +101,62 @@ describe('catalog JSON comparison', () => {
     expect(result.rows.filter((row) => row.local)).toHaveLength(302);
     expect(result.rows.filter((row) => row.online)).toHaveLength(302);
     expect(result.blocks.length).toBeGreaterThan(0);
+  });
+
+  it('matches synchronous comparison output asynchronously including edge values', async () => {
+    const local = {
+      b: 2,
+      a: 1,
+      skipped: undefined,
+      nested: {
+        emptyObj: {},
+        emptyArr: [],
+        mixed: [1, undefined, null, true, 'quote " and slash \\'],
+        toJson: {
+          toJSON() {
+            return { serialized: 'yes' };
+          },
+        },
+      },
+      items: Array.from({ length: 120 }, (_, index) => ({
+        id: index,
+        value: `local-${index}`,
+      })),
+    };
+    const online = {
+      a: 1,
+      b: 3,
+      nested: {
+        emptyObj: {},
+        emptyArr: [],
+        mixed: [1, null, null, false, 'quote " and slash \\'],
+        toJson: { serialized: 'yes' },
+      },
+      items: Array.from({ length: 120 }, (_, index) => ({
+        id: index,
+        value: index === 55 ? 'online-55' : `local-${index}`,
+      })),
+    };
+    const syncResult = compareJson(local, online);
+    const asyncResult = await compareJsonAsync(local, online, { sliceMs: 0 });
+    expect(asyncResult).toEqual(syncResult);
+  });
+
+  it('aborts in-flight async comparison when signal is cancelled', async () => {
+    const controller = new AbortController();
+    const local = Array.from({ length: 500 }, (_, index) => ({
+      key: `k-${index}`,
+      value: index,
+    }));
+    const online = Array.from({ length: 500 }, (_, index) => ({
+      key: `k-${index}`,
+      value: index + 1,
+    }));
+    const promise = compareJsonAsync(local, online, {
+      signal: controller.signal,
+      sliceMs: 0,
+    });
+    controller.abort();
+    await expect(promise).rejects.toSatisfy(isAbortError);
   });
 });

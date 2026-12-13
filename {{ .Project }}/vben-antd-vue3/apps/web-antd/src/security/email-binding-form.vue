@@ -15,7 +15,7 @@ import { VbenButton, VbenInput } from '@vben/common-ui';
 import { userCache } from '@vben/utils/cache';
 
 import { refAutoReset, useDebounceFn } from '@vueuse/core';
-import { Button, Form, Input } from 'ant-design-vue';
+import { Button, Form } from 'ant-design-vue';
 
 import {
   bindEmailApi,
@@ -37,19 +37,29 @@ const props = defineProps<{
   disabled?: boolean;
   draftUserId?: string;
   inline?: boolean;
+  acceptSession?: (result: AuthApi.LoginResult) => Promise<void>;
   complete: (result: AuthApi.LoginResult, address: string) => Promise<void>;
   currentSession: () => boolean;
 }>();
 const emit = defineEmits<{ cancel: []; busy: [boolean] }>();
 const address = ref('');
 const code = ref('');
-const addressInput = ref<{ focus: () => void }>();
+const addressInput = ref<{ $el?: HTMLElement; focus?: () => void }>();
 const inlineCode = ref<InstanceType<typeof VerificationCodeInput>>();
+
+function focusAddressInput() {
+  if (typeof addressInput.value?.focus === 'function') {
+    addressInput.value.focus();
+    return;
+  }
+  addressInput.value?.$el?.focus?.();
+}
 const stage = ref<'address' | 'code'>('address');
 const action = ref<'bind' | 'send'>();
 const busy = computed(() => !!action.value || props.disabled);
 const addressInvalid = ref(false);
 const invalidAttempts = ref(0);
+const codeVerified = ref(false);
 const { showUnconfirmedDelivery, TipHolder } = useVerificationTip();
 const failure = shallowRef<unknown>();
 const failureField = ref<'address' | 'code'>('address');
@@ -97,6 +107,7 @@ const addressError = computed(() => {
 function updateInlineCode(value: string) {
   code.value = value;
   invalidAttempts.value = 0;
+  codeVerified.value = false;
   if (failureField.value === 'code') failure.value = undefined;
 }
 const primaryLabel = computed(() => {
@@ -106,17 +117,31 @@ const primaryLabel = computed(() => {
   if (remaining.value) {
     return $t('email-auth.countdown', { seconds: remaining.value });
   }
-  return $t('email-auth.send');
+  return $t('profile-center.next');
 });
 const draftCache = userCache.current('session');
 const storageKey = `email-binding/${props.draftUserId ?? ''}`;
+const SUCCESS_CUE_MS = 720;
 let epoch = 0;
 let active = true;
 let hydrating = true;
+let successTimer: ReturnType<typeof setTimeout> | undefined;
 onBeforeUnmount(() => {
   active = false;
   epoch++;
+  clearTimeout(successTimer);
 });
+
+function waitSuccessCue(): Promise<void> {
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  if (reducedMotion) return Promise.resolve();
+  return new Promise((resolve) => {
+    clearTimeout(successTimer);
+    successTimer = setTimeout(resolve, SUCCESS_CUE_MS);
+  });
+}
 
 onMounted(async () => {
   if (props.draftUserId) {
@@ -196,17 +221,18 @@ watch(address, () => {
 });
 async function editAddress() {
   stage.value = 'address';
+  emailCode.clearVerification();
   code.value = '';
   invalidAttempts.value = 0;
   failure.value = undefined;
   await nextTick();
-  addressInput.value?.focus();
+  focusAddressInput();
 }
 async function send() {
   if (busy.value || remaining.value > 0) return;
   if (!addressValid.value) {
     addressInvalid.value = true;
-    addressInput.value?.focus();
+    focusAddressInput();
     return;
   }
   const request = ++epoch;
@@ -281,9 +307,9 @@ function cancel() {
 }
 async function submit() {
   if (busy.value) return;
+  if (stage.value === 'address') return send();
   if (props.inline && (!canEnterCode.value || !/^\d{6}$/.test(code.value)))
     return;
-  if (stage.value === 'address') return send();
   const id = emailCode.state.value?.verification_id;
   if (!/^\d{6}$/.test(code.value) || !id || emailCode.expired.value) {
     invalidAttempts.value++;
@@ -309,6 +335,13 @@ async function submit() {
     // A submitted bind may already have committed and rotated the current session.
     if (!isCurrent() || (!props.inline && !active)) return;
     clearDraft();
+    if (active) codeVerified.value = true;
+    await Promise.all([
+      props.acceptSession?.(result),
+      active ? waitSuccessCue() : Promise.resolve(),
+    ]);
+    if ((!props.acceptSession && !isCurrent()) || (!props.inline && !active))
+      return;
     await props.complete(result, email);
   } catch (error) {
     if (!active || error instanceof VerificationCancelled) return;
@@ -331,64 +364,57 @@ async function submit() {
     novalidate
     @submit.prevent="submit"
   >
-    <div class="profile-field">
+    <div v-if="stage === 'address'" class="profile-field">
       <label for="binding-email">{{ $t('profile-center.emailAddress') }}</label>
       <div class="profile-control">
-        <div class="address-controls">
-          <VbenInput
-            id="binding-email"
-            v-model="address"
-            autocomplete="email"
-            inputmode="email"
-            autocapitalize="none"
-            :spellcheck="false"
-            placeholder="name@example.com"
-            :disabled="busy"
-            :aria-invalid="!!addressError"
-            :aria-describedby="
-              addressError ? 'binding-address-error' : undefined
-            "
-            @blur="addressInvalid = !!address.trim() && !addressValid"
-            @keydown.enter.prevent="send"
-          />
-          <VbenButton
-            type="button"
-            size="lg"
-            variant="outline"
-            :disabled="busy || !addressValid || remaining > 0"
-            :loading="action === 'send'"
-            @click="send"
-          >
-            {{
-              remaining
-                ? $t('email-auth.countdown', { seconds: remaining })
-                : $t(hasCode ? 'email-auth.resend' : 'email-auth.send')
-            }}
-          </VbenButton>
-        </div>
+        <VbenInput
+          id="binding-email"
+          ref="addressInput"
+          v-model="address"
+          class="h-11"
+          autocomplete="email"
+          inputmode="email"
+          autocapitalize="none"
+          :spellcheck="false"
+          placeholder="name@example.com"
+          :disabled="busy"
+          :aria-invalid="!!addressError"
+          :aria-describedby="
+            addressError ? 'binding-address-error' : undefined
+          "
+          @blur="addressInvalid = !!address.trim() && !addressValid"
+        />
         <p
           v-if="addressError"
           id="binding-address-error"
-          class="sr-only"
+          class="mt-1 text-xs text-destructive"
           role="alert"
         >
           {{ addressError }}
         </p>
       </div>
     </div>
-    <div class="profile-field">
-      <label for="binding-code">{{ $t('email-auth.code') }}</label>
+    <div v-else class="profile-field">
+      <EmailCodeLabel
+        input-id="binding-code"
+        :account="address.trim()"
+        :disabled="busy"
+        @change="editAddress"
+      />
       <div class="profile-control">
         <VerificationCodeInput
           id="binding-code"
           ref="inlineCode"
-          compact
           name="email_binding_code"
           :model-value="code"
           :label="$t('email-auth.code')"
           :disabled="!canEnterCode"
-          :feedback="codeError ? 'failure' : 'idle'"
-          :animation="invalidAttempts ? 'failure' : 'idle'"
+          :feedback="
+            codeVerified ? 'success' : codeError ? 'failure' : 'idle'
+          "
+          :animation="
+            codeVerified ? 'success' : invalidAttempts ? 'failure' : 'idle'
+          "
           :animation-attempt="invalidAttempts"
           :described-by="codeError ? 'binding-code-error' : undefined"
           @update:model-value="updateInlineCode"
@@ -401,10 +427,39 @@ async function submit() {
         >
           {{ codeError }}
         </p>
+        <div class="profile-code-resend">
+          <Button
+            type="link"
+            size="small"
+            :loading="action === 'send'"
+            :disabled="busy || remaining > 0"
+            @click="send"
+          >
+            {{
+              remaining
+                ? $t('email-auth.countdown', { seconds: remaining })
+                : $t('email-auth.resend')
+            }}
+          </Button>
+        </div>
       </div>
     </div>
     <div class="profile-binding-actions">
       <VbenButton
+        v-if="stage === 'address'"
+        type="submit"
+        class="profile-confirm"
+        :loading="action === 'send'"
+        :disabled="busy || !addressValid || remaining > 0"
+      >
+        {{
+          remaining
+            ? $t('email-auth.countdown', { seconds: remaining })
+            : $t('profile-center.next')
+        }}
+      </VbenButton>
+      <VbenButton
+        v-else
         type="submit"
         class="profile-confirm"
         :loading="action === 'bind'"
@@ -428,10 +483,11 @@ async function submit() {
       html-for="binding-email"
       :validate-status="addressError ? 'error' : undefined"
     >
-      <Input
+      <VbenInput
         id="binding-email"
         ref="addressInput"
-        v-model:value="address"
+        v-model="address"
+        class="h-11"
         :aria-invalid="!!addressError"
         :aria-describedby="addressError ? 'binding-address-error' : undefined"
         autocomplete="email"
@@ -461,8 +517,10 @@ async function submit() {
         name="email_binding_code"
         :model-value="code"
         :label="$t('email-auth.code')"
-        :feedback="codeError ? 'failure' : 'idle'"
-        :animation="invalidAttempts ? 'failure' : 'idle'"
+        :feedback="codeVerified ? 'success' : codeError ? 'failure' : 'idle'"
+        :animation="
+          codeVerified ? 'success' : invalidAttempts ? 'failure' : 'idle'
+        "
         :animation-attempt="invalidAttempts"
         :described-by="codeError ? 'binding-code-error' : undefined"
         :disabled="busy"
@@ -531,15 +589,14 @@ async function submit() {
   min-width: 0;
 }
 
-.address-controls {
+.profile-code-resend {
   display: flex;
-  gap: 10px;
-  align-items: center;
+  justify-content: flex-end;
+  margin-top: 8px;
 }
 
-.address-controls :deep(input) {
-  flex: 1;
-  min-width: 0;
+.profile-code-resend :deep(.ant-btn) {
+  padding-inline: 0;
 }
 
 .profile-binding-actions {
@@ -552,13 +609,7 @@ async function submit() {
   margin: 0;
 }
 
-@media (max-width: 480px) {
-  .address-controls {
-    flex-wrap: wrap;
-  }
-}
-
-.profile-field :deep(input[aria-invalid='true']) {
+:deep(input[aria-invalid='true']) {
   border-color: hsl(var(--destructive));
 }
 </style>

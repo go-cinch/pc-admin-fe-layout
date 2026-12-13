@@ -5,6 +5,7 @@ import { userCache } from '@vben/utils/cache';
 export interface PreferenceDraft {
   value: null | PreferenceValue;
   changed_at: number;
+  authenticated?: boolean;
 }
 
 const legacyDraftPrefix = 'cinch-preference-drafts:v2:';

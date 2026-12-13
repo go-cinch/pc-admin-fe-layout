@@ -18,6 +18,7 @@ vi.mock('#/api/core/user', () => ({ updateUserLanguageApi: mocks.save }));
 vi.mock('#/locales/catalog', () => ({
   resolveCatalogLocale: (locale: string) =>
     ['en-US', 'fr-FR', 'zh-CN'].includes(locale) ? locale : 'en-US',
+  systemLocale: (fallback?: string) => fallback ?? 'en-US',
 }));
 
 const day = 86_400_000;
@@ -43,7 +44,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('account language precedence', () => {
-  it('applies a pending locale before the profile request and saves it during sync', async () => {
+  it('applies a pending locale before the profile request and merges it when account metadata is empty', async () => {
     const preferences = await coordinator();
     await preferences.select('zh-CN', false, current);
     await preferences.applyPendingSelection(Date.now());
@@ -51,23 +52,40 @@ describe('account language precedence', () => {
     expect(mocks.load).toHaveBeenCalledWith('zh-CN');
     expect(mocks.save).not.toHaveBeenCalled();
 
-    await preferences.sync('en-US', current);
+    await preferences.sync('', current);
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith('zh-CN');
   });
 
-  it.each([
-    ['zh-CN', day + 1],
-    ['disabled', 0],
-  ])('leaves the current locale for a pending %s selection aged %i ms', async (locale, age) => {
+  it('prefers saved backend language over login-page choice and updates local cache', async () => {
     const preferences = await coordinator();
-    await preferences.select(locale, false, current);
-    vi.setSystemTime(Date.now() + age);
+    await preferences.select('zh-CN', false, current);
+    await preferences.sync('en-US', current);
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.preferences.app.locale).toBe('en-US');
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('keeps cached login-page language across reload even without session drafts and merges into empty metadata', async () => {
+    const preferences = await coordinator();
+    await preferences.select('zh-CN', true, current);
+    sessionStorage.clear();
+    vi.resetModules();
+
+    const reloaded = await coordinator();
+    await reloaded.sync('', current);
+    expect(mocks.save).toHaveBeenCalledWith('zh-CN');
+    expect(mocks.preferences.app.locale).toBe('zh-CN');
+  });
+
+  it('leaves the current locale for a disabled pending selection', async () => {
+    const preferences = await coordinator();
+    await preferences.select('disabled', false, current);
     await preferences.applyPendingSelection(Date.now());
     expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.save).not.toHaveBeenCalled();
   });
 
-  it('initializes empty metadata from the deployment default even after another account used French', async () => {
+  it('initializes empty metadata from the deployment default when no local cache exists', async () => {
     mocks.preferences.app.locale = 'fr-FR';
     const preferences = await coordinator();
     await preferences.sync('', current);
@@ -83,33 +101,33 @@ describe('account language precedence', () => {
     expect(sessionStorage.length).toBe(0);
   });
   it.each([0, day - 1, day])(
-    'overrides account language for a manual choice made %i milliseconds ago, including after reload',
+    'merges a login-page choice made %i milliseconds ago into empty account metadata, including after reload',
     async (age) => {
       const preferences = await coordinator();
-      await preferences.select('en-US', false, current);
+      await preferences.select('zh-CN', false, current);
       vi.setSystemTime(Date.now() + age);
       vi.resetModules();
       const preferences2 = await coordinator();
-      await preferences2.sync('zh-CN', current);
-      expect(mocks.save).toHaveBeenCalledWith('en-US');
+      await preferences2.sync('', current);
+      expect(mocks.save).toHaveBeenCalledWith('zh-CN');
       expect(sessionStorage.length).toBe(0);
       mocks.save.mockClear();
       const preferences3 = await coordinator();
-      await preferences3.sync('zh-CN', current);
+      await preferences3.sync('en-US', current);
       expect(mocks.save).not.toHaveBeenCalled();
-      expect(mocks.preferences.app.locale).toBe('zh-CN');
+      expect(mocks.preferences.app.locale).toBe('en-US');
     },
   );
   it('uses the successful login time when onboarding finishes after the one-day boundary', async () => {
     const sync = await coordinator();
-    await sync.select('en-US', false, current);
+    await sync.select('zh-CN', false, current);
     const acceptedAt = Date.now() + day - 1;
     vi.setSystemTime(Date.now() + day + 60_000);
-    await sync.sync('zh-CN', current, acceptedAt);
-    expect(mocks.save).toHaveBeenCalledWith('en-US');
+    await sync.sync('', current, acceptedAt);
+    expect(mocks.save).toHaveBeenCalledWith('zh-CN');
   });
 
-  it('expires the manual override after one day', async () => {
+  it('prefers backend language even if an older login-page choice exists', async () => {
     const sync = await coordinator();
     await sync.select('en-US', false, current);
     vi.setSystemTime(Date.now() + day + 1);
@@ -120,11 +138,11 @@ describe('account language precedence', () => {
   });
   it('retains a pending choice after a failed write and consumes it only on success', async () => {
     const sync = await coordinator();
-    await sync.select('en-US', false, current);
+    await sync.select('zh-CN', false, current);
     mocks.save.mockRejectedValueOnce(new Error('offline'));
-    await expect(sync.sync('zh-CN', current)).rejects.toThrow('offline');
+    await expect(sync.sync('', current)).rejects.toThrow('offline');
     expect(sessionStorage.length).toBe(1);
-    await sync.sync('zh-CN', current);
+    await sync.sync('', current);
     expect(sessionStorage.length).toBe(0);
   });
   it('does not apply or consume a previous session response after logout', async () => {
@@ -138,7 +156,7 @@ describe('account language precedence', () => {
         }),
     );
     let active = true;
-    const pending = sync.sync('en-US', () => active);
+    const pending = sync.sync('', () => active);
     await vi.waitFor(() => expect(mocks.save).toHaveBeenCalled());
     active = false;
     finish();

@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import {
   cleanContent,
+  cleanNames,
   correspondingRange,
   emptyContent,
   parameterMatches,
   parameterNames,
   previewDocument,
   renderSubject,
+  resolveTemplateName,
 } from './content';
 
 describe('email template content', () => {
@@ -100,6 +102,29 @@ describe('email template content', () => {
     expect(links.slice(1).every((link) => !link.hasAttribute('href'))).toBe(
       true,
     );
+  });
+  it('resolves template names by active locale with fallback order and trims cleaned names', () => {
+    const record = {
+      name: 'Fallback',
+      names: { 'zh-CN': '邮箱已恢复', 'en-US': 'Email restored' },
+    };
+    expect(resolveTemplateName(record, 'en-US', 'zh-CN')).toBe(
+      'Email restored',
+    );
+    expect(resolveTemplateName(record, 'zh-CN', 'en-US')).toBe('邮箱已恢复');
+    expect(
+      resolveTemplateName(
+        { name: 'Fallback', names: { 'zh-CN': '草稿', 'en-US': '' } },
+        'en-US',
+        'zh-CN',
+      ),
+    ).toBe('草稿');
+    expect(
+      cleanNames(
+        { 'zh-CN': '  标题  ', 'en-US': ' Title ', 'fr-FR': 'Ignored' },
+        ['zh-CN', 'en-US'],
+      ),
+    ).toEqual({ 'zh-CN': '标题', 'en-US': 'Title' });
   });
 });
 

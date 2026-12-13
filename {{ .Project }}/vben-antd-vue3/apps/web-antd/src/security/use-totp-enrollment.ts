@@ -33,9 +33,7 @@ export function useTOTPEnrollment(
   onSetupFailure: (cause: unknown) => void,
 ) {
   const auth = useAuthStore();
-  const phase = ref<EnrollmentPhase>(
-    props.mandatory ? 'initializing' : 'password',
-  );
+  const phase = ref<EnrollmentPhase>('initializing');
   const directEnrollment = ref(false);
   const passwordStepRequired = ref(false);
   // Keep completed steps stable while the final acknowledgment navigates away.
@@ -47,6 +45,7 @@ export function useTOTPEnrollment(
   const password = ref('');
   const code = ref('');
   const codeFailures = ref(0);
+  const codeVerified = ref(false);
   const setup = ref<TOTPSetup>();
   const result = ref<TOTPEnrollment>();
   const fieldError = useVerificationError();
@@ -82,20 +81,35 @@ export function useTOTPEnrollment(
     }
     return 'scan';
   });
+  const SUCCESS_CUE_MS = 720;
   let active = true;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let successTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function waitSuccessCue(): Promise<void> {
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (reducedMotion) return Promise.resolve();
+    return new Promise((resolve) => {
+      clearTimeout(successTimer);
+      successTimer = setTimeout(resolve, SUCCESS_CUE_MS);
+    });
+  }
 
   function clearFieldFeedback() {
     codeFailures.value = 0;
+    codeVerified.value = false;
     fieldError.clear();
   }
   watch([code, password], clearFieldFeedback);
   onBeforeUnmount(() => {
     active = false;
     clearTimeout(expiryTimer);
+    clearTimeout(successTimer);
   });
   onMounted(() => {
-    if (props.mandatory) void initialize();
+    void initialize();
   });
 
   async function initialize() {
@@ -151,10 +165,19 @@ export function useTOTPEnrollment(
       if (!active || !isCurrentSession()) return;
       setupExpired.value = Boolean(setup.value);
       const setupPhase = setup.value ? 'reauthenticate' : 'password';
+      if (directEnrollment.value && isVerificationPasswordError(error)) {
+        directEnrollment.value = false;
+        passwordStepRequired.value = true;
+        phase.value = setupPhase;
+        fieldError.clear();
+        return;
+      }
       phase.value = directEnrollment.value ? 'scan' : setupPhase;
       if (!directEnrollment.value && isVerificationPasswordError(error))
         fieldError.setCause(error);
-      else if (!(error instanceof VerificationCancelled)) {
+      else if (error instanceof VerificationCancelled) {
+        if (directEnrollment.value && !setup.value) setupFailed.value = true;
+      } else {
         setupFailed.value = true;
         onSetupFailure(error);
       }
@@ -192,14 +215,19 @@ export function useTOTPEnrollment(
     phase.value = 'confirming';
     try {
       const confirmed = await confirmTOTPEnrollmentApi(code.value.trim());
-      if (!active || !isCurrentSession()) return;
-      result.value = confirmed;
+      if (!isCurrentSession()) return;
+      if (active) codeVerified.value = true;
       try {
-        await auth.acceptSession(confirmed);
+        await Promise.all([
+          auth.acceptSession(confirmed),
+          active ? waitSuccessCue() : Promise.resolve(),
+        ]);
       } finally {
         // Binding already committed. Always preserve one-time recovery codes;
         // a status outage must never invite a second confirmation attempt.
         clearTimeout(expiryTimer);
+        codeVerified.value = false;
+        result.value = confirmed;
         setupExpired.value = false;
         code.value = '';
         setup.value = undefined;
@@ -226,6 +254,7 @@ export function useTOTPEnrollment(
     busy,
     code,
     codeFailures,
+    codeVerified,
     error: fieldError.message,
     initializationFailed,
     initialize,

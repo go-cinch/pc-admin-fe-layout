@@ -219,7 +219,8 @@ defineExpose({ openApproval, openLock, openResetPassword });
         statusLabel(resetTarget.status)
       }}</Tag>
     </div>
-    <ManagementForm :label-col="{ span: 7 }" :wrapper-col="{ span: 16 }">
+    <div class="user-dialog-form">
+      <ManagementForm :label-col="{ span: 7 }" :wrapper-col="{ span: 16 }">
       <FormItem
         html-for="admin-reset-password"
         :label="$t('system.fields.newPassword')"
@@ -250,7 +251,8 @@ defineExpose({ openApproval, openLock, openResetPassword });
           @press-enter.prevent="submitResetPassword"
         />
       </FormItem>
-    </ManagementForm>
+      </ManagementForm>
+    </div>
     <Alert
       type="info"
       show-icon
@@ -264,7 +266,8 @@ defineExpose({ openApproval, openLock, openResetPassword });
     :title="$t('system.user.lockTitle', { name: lockUser?.username || '' })"
     @ok="submitLock"
   >
-    <ManagementForm :label-col="{ span: 7 }" :wrapper-col="{ span: 16 }">
+    <div class="user-dialog-form">
+      <ManagementForm :label-col="{ span: 7 }" :wrapper-col="{ span: 16 }">
       <FormItem :label="$t('system.user.lockType')" required>
         <Select
           v-model:value="lockMode"
@@ -292,7 +295,8 @@ defineExpose({ openApproval, openLock, openResetPassword });
           @change="clearLockWarning"
         />
       </FormItem>
-    </ManagementForm>
+      </ManagementForm>
+    </div>
   </Modal>
 
   <Modal
@@ -301,7 +305,8 @@ defineExpose({ openApproval, openLock, openResetPassword });
     :title="$t('system.user.review')"
     @ok="submitApproval"
   >
-    <ManagementForm :label-col="{ span: 7 }" :wrapper-col="{ span: 16 }">
+    <div class="user-dialog-form">
+      <ManagementForm :label-col="{ span: 7 }" :wrapper-col="{ span: 16 }">
       <FormItem :label="$t('system.user.entity')">
         {{ approvalUser?.username }}
       </FormItem>
@@ -336,6 +341,39 @@ defineExpose({ openApproval, openLock, openResetPassword });
           @input="clearApprovalWarning"
         />
       </FormItem>
-    </ManagementForm>
+      </ManagementForm>
+    </div>
   </Modal>
 </template>
+
+<style scoped>
+.user-dialog-form :deep(.ant-input:not(textarea)),
+.user-dialog-form :deep(.ant-input-affix-wrapper),
+.user-dialog-form :deep(.ant-picker) {
+  min-height: var(--vben-input-height, 2.75rem);
+}
+
+.user-dialog-form :deep(.ant-input-affix-wrapper .ant-input) {
+  min-height: 0;
+}
+
+.user-dialog-form
+  :deep(
+    .ant-select-single:not(.ant-select-customize-input) .ant-select-selector
+  ) {
+  align-items: center;
+  height: var(--vben-input-height, 2.75rem);
+}
+
+.user-dialog-form
+  :deep(
+    .ant-select-single:not(.ant-select-customize-input)
+      .ant-select-selection-search-input
+  ) {
+  height: 100%;
+}
+
+.user-dialog-form :deep(.ant-form-item-label > label) {
+  height: var(--vben-input-height, 2.75rem);
+}
+</style>

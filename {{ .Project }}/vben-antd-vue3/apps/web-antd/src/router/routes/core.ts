@@ -74,6 +74,13 @@ const coreRoutes: RouteRecordRaw[] = [
         meta: { title: 'email-auth.unlink' },
       },
       {
+        name: 'RecoverEmail',
+        path: 'recover-email',
+        component: () =>
+          import('#/views/_core/authentication/recover-email.vue'),
+        meta: { title: 'email-auth.recoverTitle' },
+      },
+      {
         name: 'BindEmail',
         path: 'bind-email',
         component: () => import('#/views/_core/authentication/bind-email.vue'),

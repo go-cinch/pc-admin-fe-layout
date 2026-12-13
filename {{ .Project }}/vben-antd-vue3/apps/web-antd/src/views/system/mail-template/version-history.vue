@@ -15,7 +15,12 @@ import LoadWarning from '#/components/load-warning.vue';
 import { vSkeleton } from '#/directives/skeleton';
 import { $t } from '#/locales';
 
-import { previewDocument } from './content';
+import {
+  emptyTranslation,
+  enabledMailLanguages,
+  mailLanguageLabel,
+  previewDocument,
+} from './content';
 
 const props = defineProps<{
   active: boolean;
@@ -51,6 +56,25 @@ const versionsLoading = ref(false);
 const versionsError = ref<LoadFailure>(false);
 const versionOpen = ref(false);
 const versionPreview = ref<MailVersion>();
+const versionLanguageOptions = computed(() => {
+  const configured = enabledMailLanguages();
+  const keys = [
+    ...new Set([
+      ...configured.map((item) => item.tag),
+      ...Object.keys(versionPreview.value?.content ?? {}),
+    ]),
+  ];
+  return keys.map((tag) => ({
+    label: mailLanguageLabel(tag, configured),
+    value: tag,
+  }));
+});
+const previewTranslation = computed(
+  () => versionPreview.value?.content[props.locale] ?? emptyTranslation(),
+);
+const previewName = computed(
+  () => versionPreview.value?.names?.[props.locale]?.trim() || '',
+);
 let historyRequest = 0;
 function isCurrentHistoryRequest(request: number) {
   return alive && props.active && request === historyRequest;
@@ -158,17 +182,15 @@ defineExpose({ refresh: showVersions });
     <template v-if="versionPreview">
       <Segmented
         :value="locale"
-        :options="[
-          { label: '中文', value: 'zh-CN' },
-          { label: 'English', value: 'en-US' },
-        ]"
+        :options="versionLanguageOptions"
         @change="emit('language', $event)"
       />
-      <p class="my-4">{{ versionPreview.content[locale].subject }}</p>
+      <p v-if="previewName" class="mt-4 font-medium">{{ previewName }}</p>
+      <p class="my-4">{{ previewTranslation.subject }}</p>
       <iframe
         class="version-preview"
         :title="t('preview')"
-        :srcdoc="previewDocument(versionPreview.content[locale], locale)"
+        :srcdoc="previewDocument(previewTranslation, locale)"
         sandbox="allow-popups allow-popups-to-escape-sandbox"
         referrerpolicy="no-referrer"
       ></iframe>

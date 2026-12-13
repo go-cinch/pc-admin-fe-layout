@@ -138,8 +138,7 @@
     "passwordReset": "Password reset"
   },
   "confirm": {
-    "deleteSelected": "Delete selected records?",
-    "deleteDescription": "The selected {count} records will be deleted.",
+    "deleteSelected": "Delete the selected {count} records?",
     "unlock": "Unlock “{name}”?",
     "delete": "Delete “{name}”?"
   },

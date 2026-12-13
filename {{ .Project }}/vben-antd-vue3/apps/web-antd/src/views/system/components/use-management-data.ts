@@ -124,7 +124,7 @@ export function useManagementData(options: {
           .filter(Boolean)
           .join(',');
         if (joined) params[key] = joined;
-      } else if ((value !== '' || key === 'group_exact') && value !== undefined)
+      } else if (value !== '' && value !== undefined)
         params[key] = value as boolean | number | string;
     }
     return params;

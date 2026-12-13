@@ -31,6 +31,7 @@ import {
   refreshI18nCatalog,
   registerCatalogFallback,
   resolveCatalogLocale,
+  systemLocale,
 } from './catalog';
 
 function conciseControlLocale<T extends object>(locale: T): T {
@@ -139,8 +140,10 @@ function loginPageLocale(defaultLocale?: string) {
     defaultLocale ??
       pendingSelection('language')?.value ??
       getLoginPagePreferences()?.app?.locale ??
-      preferencesManager.getInitialPreferences().app.locale ??
-      catalogDefaultLocale(),
+      systemLocale(
+        preferencesManager.getInitialPreferences().app.locale ??
+          catalogDefaultLocale(),
+      ),
   );
 }
 

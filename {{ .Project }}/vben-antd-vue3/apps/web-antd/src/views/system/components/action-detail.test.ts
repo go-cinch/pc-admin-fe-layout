@@ -129,7 +129,7 @@ describe('action detail field selection', () => {
 
     const record = await loadActionRecord(7, 'edit');
     expect(getAction).toHaveBeenCalledWith(7, {
-      f: 'id,name,names,group,word,scope,config',
+      f: 'id,name,names,group,word,scope,config,manageable',
     });
     const fields = ['word', 'names', 'group', 'config'];
     const initial = snapshotPayload({ ...record }, fields);

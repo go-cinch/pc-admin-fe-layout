@@ -12,10 +12,11 @@ import {
 } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
+import { ArrowRightLeft, Unlink2 } from '@vben/icons';
 import { useTimezoneStore } from '@vben/stores';
 import { formatDateTime } from '@vben/utils';
 
-import { Button, Tag } from 'ant-design-vue';
+import { Button, Tag, Tooltip } from 'ant-design-vue';
 
 import { usePermissions } from '#/composables/use-permissions';
 import { $t } from '#/locales';
@@ -23,6 +24,7 @@ import EmailBindingForm from '#/security/email-binding-form.vue';
 import { useAuthStore } from '#/store';
 import { emailEnabled } from '#/store/system-properties';
 
+import EmailChange from './email-change.vue';
 import EmailUnlink from './email-unlink.vue';
 import SecuritySection from './security-section.vue';
 
@@ -30,9 +32,12 @@ const props = defineProps<{ user: null | UserInfoWithPermissions }>();
 const auth = useAuthStore();
 const { hasProfileAction } = usePermissions();
 const canBind = computed(() => hasProfileAction('bind_email'));
+const canChange = computed(() => hasProfileAction('change_email'));
 const canUnlink = computed(
   () =>
-    hasProfileAction('unlink_by_email') || hasProfileAction('unlink_by_factor'),
+    hasProfileAction('unlink_by_email') ||
+    hasProfileAction('unlink_by_factor') ||
+    hasProfileAction('unlink_by_password'),
 );
 const timezone = useTimezoneStore();
 const active = ref(true);
@@ -53,6 +58,19 @@ const boundAt = computed(() => {
     ? formatDateTime(props.user.emailVerifiedAt)
     : '';
 });
+const frozenUntil = computed(() => {
+  const deadline = props.user?.securityFrozenUntil ?? 0;
+  return deadline > Date.now() ? deadline : 0;
+});
+const frozenUntilText = computed(() => {
+  void timezone.timezone;
+  return frozenUntil.value ? formatDateTime(frozenUntil.value) : '';
+});
+const frozenTooltip = computed(() =>
+  frozenUntilText.value
+    ? $t('email-auth.securityFrozenHint', { time: frozenUntilText.value })
+    : '',
+);
 
 const route = useRoute();
 const router = useRouter();
@@ -149,11 +167,43 @@ onDeactivated(() => {
       </p>
     </template>
     <template #actions>
-      <EmailUnlink
-        v-if="email && active && canUnlink"
-        :key="`${user.userId}:${email}`"
-        :masked="masked"
-      />
+      <template v-if="email && active && frozenUntil && (canChange || canUnlink)">
+        <Tooltip v-if="canChange" :title="frozenTooltip">
+          <span
+            class="email-frozen-trigger"
+            data-testid="profile-change-email-frozen"
+          >
+            <Button class="email-action-trigger" disabled>
+              <ArrowRightLeft aria-hidden="true" :size="15" />
+              {{ $t('email-auth.rebind') }}
+            </Button>
+          </span>
+        </Tooltip>
+        <Tooltip v-if="canUnlink" :title="frozenTooltip">
+          <span
+            class="email-frozen-trigger"
+            data-testid="profile-unlink-email-frozen"
+          >
+            <Button class="email-action-trigger" type="link" danger disabled>
+              <Unlink2 aria-hidden="true" :size="16" />
+              {{ $t('email-auth.unlink') }}
+            </Button>
+          </span>
+        </Tooltip>
+      </template>
+      <template v-else-if="email && active && (canChange || canUnlink)">
+        <EmailChange
+          v-if="canChange"
+          :key="`change:${user.userId}:${email}`"
+          :email="email"
+          :masked="masked"
+        />
+        <EmailUnlink
+          v-if="canUnlink"
+          :key="`${user.userId}:${email}`"
+          :masked="masked"
+        />
+      </template>
       <Button
         v-else-if="!email && canBind"
         ref="bindButton"
@@ -171,6 +221,7 @@ onDeactivated(() => {
       inline
       :draft-user-id="user.userId"
       :current-session="auth.captureSession()"
+      :accept-session="auth.acceptSession"
       :complete="auth.completeProfileEmailBinding"
       @busy="busy = $event"
       @cancel="
@@ -213,5 +264,16 @@ onDeactivated(() => {
 
 .email-address {
   font-weight: 500;
+}
+
+.email-frozen-trigger {
+  display: inline-flex;
+  cursor: not-allowed;
+}
+
+.email-action-trigger {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
 }
 </style>

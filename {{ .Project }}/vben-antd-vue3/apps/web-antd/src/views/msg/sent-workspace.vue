@@ -2,7 +2,7 @@
 import type { MsgPreview } from '#/api/msg';
 import type { LoadFailure } from '#/api/request-error';
 
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 import { useTimezoneStore } from '@vben/stores';
@@ -13,6 +13,7 @@ import { Button, Checkbox, Empty, Pagination, Tag } from 'ant-design-vue';
 import LoadWarning from '#/components/load-warning.vue';
 import { vSkeleton } from '#/directives/skeleton';
 import { $t } from '#/locales';
+import { scrollPaginationToTop } from '#/utils/scroll-to-top';
 
 import MessageRecipients from './message-recipients.vue';
 
@@ -77,14 +78,21 @@ const partialChecked = computed(
     !allChecked.value &&
     props.rows.some((row) => props.checkedKeys.includes(row.id)),
 );
+const workspaceRef = ref<HTMLElement>();
+const listRef = ref<HTMLElement>();
 function displayTime(value?: number) {
   void timezone.timezone;
   return formatDateTime(value);
+}
+function handlePageChange(nextPage: number, nextSize: number) {
+  emit('page', nextPage, nextSize);
+  scrollPaginationToTop(workspaceRef.value, listRef.value);
 }
 </script>
 
 <template>
   <div
+    ref="workspaceRef"
     class="sent-workspace"
     :class="[
       `sent-density-${density}`,
@@ -101,6 +109,7 @@ function displayTime(value?: number) {
       </div>
       <div v-else class="sent-reading-layout">
         <section
+          ref="listRef"
           data-testid="message-sent-list"
           class="sent-list"
           :aria-label="$t('msg.publishedRecords')"
@@ -260,7 +269,7 @@ function displayTime(value?: number) {
         :disabled="loading || busy"
         show-size-changer
         :show-total="(count: number) => $t('system.table.total', { count })"
-        @change="(nextPage, nextSize) => emit('page', nextPage, nextSize)"
+        @change="handlePageChange"
       />
     </div>
   </div>
@@ -494,6 +503,8 @@ function displayTime(value?: number) {
 
 .sent-pagination {
   display: flex;
+  flex-wrap: wrap;
+  row-gap: 8px;
   justify-content: flex-end;
   margin-top: 20px;
 }

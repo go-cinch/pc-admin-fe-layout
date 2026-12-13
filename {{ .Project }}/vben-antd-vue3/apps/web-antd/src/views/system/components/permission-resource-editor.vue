@@ -38,6 +38,12 @@ const emit = defineEmits<{
   'update:config': [ActionConfig];
 }>();
 const catalog = computed(() => props.catalog);
+const availableScopes = computed(() => {
+  const enabled = props.catalog?.enabled_scopes;
+  if (Array.isArray(enabled) && enabled.length > 0) return enabled;
+  return props.catalog?.scopes ?? ['admin', 'h5', 'mini', 'app'];
+});
+const showScopeSelector = computed(() => availableScopes.value.length > 1);
 const scope = computed(() => props.scope);
 const defaultMode = computed(() => props.defaultMode);
 const bindings = computed(() => actionResourceBindings(props.config));
@@ -143,20 +149,22 @@ const effectResources = computed(() => {
 </script>
 <template>
   <div class="permission-resource-editor" :class="{ 'read-only': readOnly }">
-    <div class="scope-heading">{{ $t('action-editor.scope') }}</div>
-    <div class="scope-options" data-testid="action-scope">
-      <Button
-        v-for="key in catalog?.scopes ?? ['admin', 'h5', 'mini', 'app']"
-        :key="key"
-        :class="{ selected: key === scope }"
-        :aria-pressed="key === scope"
-        :disabled="disabled || (defaultMode && !readOnly)"
-        @click="emit('update:scope', key)"
-      >
-        <span>{{ label('scopes', key) }}</span
-        ><small>{{ key }}</small>
-      </Button>
-    </div>
+    <template v-if="showScopeSelector">
+      <div class="scope-heading">{{ $t('action-editor.scope') }}</div>
+      <div class="scope-options" data-testid="action-scope">
+        <Button
+          v-for="key in availableScopes"
+          :key="key"
+          :class="{ selected: key === scope }"
+          :aria-pressed="key === scope"
+          :disabled="disabled || (defaultMode && !readOnly)"
+          @click="emit('update:scope', key)"
+        >
+          <span>{{ label('scopes', key) }}</span
+          ><small>{{ key }}</small>
+        </Button>
+      </div>
+    </template>
     <ActionResourceSelector
       v-if="catalog"
       :key="`${recordId ?? 'create'}:${scope}`"
@@ -278,7 +286,7 @@ const effectResources = computed(() => {
 
 .scope-options {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 8px;
   margin-bottom: 22px;
 }

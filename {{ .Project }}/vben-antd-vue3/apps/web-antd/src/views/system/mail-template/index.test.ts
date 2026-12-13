@@ -7,6 +7,19 @@ import { expect, it, vi } from 'vitest';
 import MailTemplates from './index.vue';
 
 const list = vi.hoisted(() => vi.fn());
+const prefs = vi.hoisted(() => ({ locale: 'en-US' }));
+vi.mock('@vben/preferences', async () => {
+  const { reactive } = await import('vue');
+  const app = reactive({
+    get locale() {
+      return prefs.locale;
+    },
+    set locale(value: string) {
+      prefs.locale = value;
+    },
+  });
+  return { preferences: { app } };
+});
 vi.mock('#/api/mail-template', () => ({
   createMailTemplate: vi.fn(),
   deleteMailTemplate: vi.fn(),
@@ -22,6 +35,13 @@ vi.mock('@vben/stores', () => ({
 }));
 vi.mock('@vben/utils', () => ({ formatDateTime: String }));
 vi.mock('#/locales', () => ({ $t: (key: string) => key.split('.').at(-1) }));
+vi.mock('#/locales/catalog', () => ({
+  catalogDefaultLocale: () => 'zh-CN',
+  catalogLanguages: () => [
+    { tag: 'zh-CN', name: '中文', enabled: true },
+    { tag: 'en-US', name: 'English', enabled: true },
+  ],
+}));
 vi.mock('#/composables/use-default-page-size', () => ({
   useDefaultPageSize: () => ({ value: 10 }),
 }));
@@ -43,7 +63,7 @@ vi.mock('#/components/skeleton-table.vue', () => ({
   default: {
     props: ['dataSource'],
     template:
-      '<template v-for="record in dataSource" :key="record.id"><slot name="bodyCell" :column="{ key: \'operation\' }" :record="record" /></template>',
+      '<template v-for="record in dataSource" :key="record.id"><span class="row-name"><slot name="bodyCell" :column="{ key: \'name\' }" :record="record" /></span><slot name="bodyCell" :column="{ key: \'operation\' }" :record="record" /></template>',
   },
 }));
 vi.mock('./editor.vue', () => ({
@@ -72,6 +92,10 @@ const items = (first: number, count: number) =>
     id: first + index,
     template_id: `notice.${first + index}`,
     name: `Notice ${first + index}`,
+    names: {
+      'zh-CN': `通知 ${first + index}`,
+      'en-US': `Notice ${first + index}`,
+    },
   }));
 const page = (
   p: number,
@@ -195,6 +219,50 @@ it('loads every navigation batch and retries a failed second batch without expos
     await navigate('next');
     expect(current()).toBe(201);
     expect(disabled('next')).toBe(true);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('displays template names according to the active system language and updates on language change', async () => {
+  const { preferences } = await import('@vben/preferences');
+  preferences.app.locale = 'en-US';
+  list.mockReset().mockResolvedValue(
+    page(1, 10, 2, [
+      {
+        id: 1,
+        template_id: 'auth.email_recovered',
+        name: 'Email restored',
+        names: { 'zh-CN': '邮箱已恢复', 'en-US': 'Email restored' },
+      },
+      {
+        id: 2,
+        template_id: 'draft.only_zh',
+        name: '仅中文草稿',
+        names: { 'zh-CN': '仅中文草稿', 'en-US': '' },
+      },
+    ]),
+  );
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/system/mail-template', component: MailTemplates }],
+  });
+  await router.push('/system/mail-template');
+  const wrapper = mount(MailTemplates, {
+    global: { plugins: [router], stubs: { ASelect: Select } },
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.findAll('.row-name').map((node) => node.text())).toEqual([
+      'Email restored',
+      '仅中文草稿',
+    ]);
+    preferences.app.locale = 'zh-CN';
+    await flushPromises();
+    expect(wrapper.findAll('.row-name').map((node) => node.text())).toEqual([
+      '邮箱已恢复',
+      '仅中文草稿',
+    ]);
   } finally {
     wrapper.unmount();
   }

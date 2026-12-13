@@ -22,7 +22,7 @@ const {
   canDetail,
   canResetTOTP,
   canUpdate,
-  canManageDefinitionRecord,
+  canManageRecord,
   canRemoveRecord,
   hasButtonAccess,
   buttonLabel,
@@ -57,7 +57,8 @@ const { getRecordID, getRecordLabel } = useManagementFormatting(
       v-if="
         hasButtonAccess('approve') &&
         props.resource === 'user' &&
-        record.status === 0
+        record.status === 0 &&
+        canManageRecord(record)
       "
       size="small"
       type="link"
@@ -66,7 +67,7 @@ const { getRecordID, getRecordLabel } = useManagementFormatting(
       {{ buttonLabel('approve', 'system.user.approve') }}
     </Button>
     <Button
-      v-if="canUpdate && canManageDefinitionRecord(record)"
+      v-if="canUpdate && canManageRecord(record)"
       size="small"
       type="link"
       @click="openEditor(record)"
@@ -77,7 +78,8 @@ const { getRecordID, getRecordLabel } = useManagementFormatting(
       v-if="
         hasButtonAccess('lock') &&
         props.resource === 'user' &&
-        record.status === 1
+        record.status === 1 &&
+        canManageRecord(record)
       "
       size="small"
       type="link"
@@ -89,7 +91,8 @@ const { getRecordID, getRecordLabel } = useManagementFormatting(
       v-if="
         hasButtonAccess('unlock') &&
         props.resource === 'user' &&
-        record.status === 2
+        record.status === 2 &&
+        canManageRecord(record)
       "
       :title="$t('system.confirm.unlock', { name: record.username })"
       :open="operationPopover === `unlock:${getRecordID(record)}`"
@@ -103,7 +106,11 @@ const { getRecordID, getRecordLabel } = useManagementFormatting(
       </Button>
     </Popconfirm>
     <Button
-      v-if="props.resource === 'user' && hasButtonAccess('reset-password')"
+      v-if="
+        props.resource === 'user' &&
+        hasButtonAccess('reset-password') &&
+        canManageRecord(record)
+      "
       size="small"
       type="link"
       @click="openResetPassword(record)"
@@ -111,7 +118,7 @@ const { getRecordID, getRecordLabel } = useManagementFormatting(
       {{ buttonLabel('reset-password', 'system.user.resetPassword') }}
     </Button>
     <Button
-      v-if="canResetTOTP"
+      v-if="canResetTOTP && canManageRecord(record)"
       type="link"
       size="small"
       @click="confirmResetTOTP(record)"

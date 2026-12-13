@@ -366,6 +366,57 @@ describe('permission resource editor', () => {
     expect(selectedKeys()).toContain(reference);
     expect(selectedKeys()).not.toContain(key);
   });
+  it('hides disabled scopes and hides the scope bar when only one scope is enabled', async () => {
+    vi.mocked(getPermissionCatalog).mockResolvedValueOnce({
+      ...data,
+      scopes: ['admin', 'h5', 'mini'],
+      enabled_scopes: ['admin', 'mini'],
+    });
+    mountEditor();
+    await flushPromises();
+    const scopeButtons = wrapper
+      .findAll('[data-testid="action-scope"] button')
+      .map((btn) => btn.text());
+    expect(scopeButtons.join(' ')).toContain('admin');
+    expect(scopeButtons.join(' ')).toContain('mini');
+    expect(scopeButtons.join(' ')).not.toContain('h5');
+    wrapper.unmount();
+
+    vi.mocked(getPermissionCatalog).mockResolvedValueOnce({
+      ...data,
+      scopes: ['admin', 'h5', 'mini'],
+      enabled_scopes: ['admin'],
+    });
+    mountEditor();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="action-scope"]').exists()).toBe(false);
+    expect(wrapper.find('.scope-heading').exists()).toBe(false);
+  });
+
+  it('styles hidden resources like muted dashed nodes while keeping permission binding interactive', async () => {
+    const key = 'admin:system:user';
+    vi.mocked(getPermissionCatalog).mockResolvedValueOnce({
+      ...data,
+      resource_catalog: {
+        ...data.resource_catalog,
+        resources: {
+          ...data.resource_catalog.resources,
+          [key]: {
+            ...data.resource_catalog.resources[key],
+            frontend_visible: false,
+          },
+        },
+      },
+    });
+    mountEditor();
+    await flushPromises();
+    const hiddenNode = wrapper.get(`[data-permission-resource-key="${key}"]`);
+    expect(hiddenNode.classes()).toContain('is-hidden');
+    expect(hiddenNode.find('.reference-tag').exists()).toBe(false);
+    await selectResource(key);
+    expect(currentConfig().bindings?.length).toBeGreaterThan(0);
+  });
+
   it('blocks submission when permissions fail to load and retries without refreshing i18n', async () => {
     vi.mocked(getPermissionCatalog).mockRejectedValueOnce(new Error('offline'));
     mountEditor();

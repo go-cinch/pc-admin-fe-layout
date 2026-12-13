@@ -11,5 +11,5 @@ onBeforeRouteLeave(
 );
 </script>
 <template>
-  <Page auto-content-height><MessageTable ref="table" sent /></Page>
+  <Page><MessageTable ref="table" sent /></Page>
 </template>

@@ -588,6 +588,10 @@ function changePage(value: { current?: number; pageSize?: number }) {
   color: hsl(var(--primary));
 }
 
+.dark .audit-order :deep(.ant-segmented-item-selected) {
+  color: hsl(var(--primary-400));
+}
+
 .audit-search {
   width: clamp(210px, 30vw, 360px);
 }

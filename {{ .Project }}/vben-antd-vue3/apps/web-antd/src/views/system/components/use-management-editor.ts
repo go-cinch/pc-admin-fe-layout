@@ -80,7 +80,7 @@ export function useManagementEditor(
     canUpdate,
     canDetail,
     canAssignPermissions,
-    canManageDefinitionRecord,
+    canManageRecord,
     editorOperation,
   } = permissions;
   const { formatJSON } = useManagementFormatting(() => props.resource);
@@ -311,7 +311,12 @@ export function useManagementEditor(
   });
 
   async function openEditor(record?: Recordable<any>) {
-    if (record ? !canUpdate.value : !canCreate.value) return;
+    if (
+      record
+        ? !canUpdate.value || record.manageable === false
+        : !canCreate.value
+    )
+      return;
     editorOperation.value = record ? 'update' : 'create';
     if (props.loading || detailLoading.value) return;
     const request = ++editorRequest;
@@ -322,7 +327,7 @@ export function useManagementEditor(
       detailRecordID.value = record.id;
       const full = await loadRecordDetail('edit');
       if (request !== editorRequest || !full || !detailsOpen.value) return;
-      if (!canUpdate.value || !canManageDefinitionRecord(full)) return;
+      if (!canUpdate.value || !canManageRecord(full)) return;
       record = full;
     }
     selectedRecord.value = (record as SystemRecord | undefined) ?? null;
@@ -418,17 +423,37 @@ export function useManagementEditor(
       }
     } else if (props.resource === 'user-group' && editingRecord.value) {
       return buildUserGroupChanges(initialEditorValues.value, payload);
-    } else if (props.resource === 'action' && editingRecord.value) {
-      const changes = buildChangedPayload(initialEditorValues.value, payload);
+    } else if (props.resource === 'action') {
+      const stripDerivedConfig = (value: unknown) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value))
+          return value;
+        const {
+          endpoints: _endpoints,
+          ui: _ui,
+          ...rest
+        } = value as Record<string, unknown>;
+        return rest;
+      };
+      if (payload.config !== undefined) {
+        payload.config = stripDerivedConfig(payload.config);
+      }
+      if (!editingRecord.value) return payload;
+      const initial = {
+        ...initialEditorValues.value,
+        ...(initialEditorValues.value.config !== undefined
+          ? { config: stripDerivedConfig(initialEditorValues.value.config) }
+          : {}),
+      };
+      const changes = buildChangedPayload(initial, payload);
       if (changes.names) {
-        const initial = (initialEditorValues.value.names ?? {}) as Record<
+        const initialNames = (initialEditorValues.value.names ?? {}) as Record<
           string,
           string
         >;
         const current = (payload.names ?? {}) as Record<string, string>;
         const names = Object.fromEntries(
           Object.entries(current).filter(
-            ([tag, name]) => name !== (initial[tag] ?? ''),
+            ([tag, name]) => name !== (initialNames[tag] ?? ''),
           ),
         );
         if (Object.keys(names).length > 0) changes.names = names;

@@ -24,7 +24,6 @@ export function useManagementFormatting(resource: () => ResourceKind) {
     if ('name' in record) return record.name;
     if ('key' in record) return record.key;
     if ('username' in record) return record.username;
-    if ('resource' in record) return record.resource;
     return String(record.id);
   }
 
@@ -74,11 +73,7 @@ export function useManagementFormatting(resource: () => ResourceKind) {
       .filter(Boolean);
   }
 
-  function resourceRuleColor(rule: string, category?: unknown) {
-    if (typeof category === 'number') {
-      return category === 0 ? 'blue' : 'green';
-    }
-
+  function resourceRuleColor(rule: string) {
     const method = rule.split('|', 1)[0]?.trim().toUpperCase();
     return (
       {

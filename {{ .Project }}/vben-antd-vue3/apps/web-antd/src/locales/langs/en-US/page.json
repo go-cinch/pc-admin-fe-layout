@@ -172,7 +172,7 @@
       "oldPassword": "Current Password",
       "oldPasswordPlaceholder": "Please enter your current password",
       "passwordMismatch": "The passwords do not match",
-      "success": "Password updated. Please sign in again on all devices."
+      "success": "Password updated"
     },
     "tabs": {
       "basicInformation": "Basic Information",

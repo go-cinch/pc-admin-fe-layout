@@ -1,10 +1,10 @@
 import { getAction } from '#/api/system';
 
 // Detail and list controls need config metadata to authorize reserved definitions.
-export const actionListFields = ['id', 'name', 'word', 'config'];
+export const actionListFields = ['id', 'name', 'word', 'config', 'manageable'];
 const detailFields =
-  'id,created_at,updated_at,code,name,group,word,config,resource,menu,button';
-const editorFields = 'id,name,names,group,word,scope,config';
+  'id,created_at,updated_at,code,name,group,word,config,manageable';
+const editorFields = 'id,name,names,group,word,scope,config,manageable';
 
 export type ActionRecordMode = 'detail' | 'edit';
 

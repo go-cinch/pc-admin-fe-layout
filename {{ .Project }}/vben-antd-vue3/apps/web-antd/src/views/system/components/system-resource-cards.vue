@@ -30,7 +30,6 @@ import {
   recordDate,
   recordIcon,
   recordLabel,
-  resourceRules,
   skeletonRecord,
 } from './system-record-format';
 
@@ -43,6 +42,7 @@ const props = defineProps<{
   resetTotpLabel?: string;
   canUpdate: boolean;
   canDelete: boolean;
+  canManageRecord?: (record: SystemRecord) => boolean;
   canRemoveRecord?: (record: SystemRecord) => boolean;
   canSelectRecord?: (record: SystemRecord) => boolean;
   loading: boolean;
@@ -77,8 +77,6 @@ const cards = computed(() =>
       dictionary: 'value' in record ? record : undefined,
       members: memberPreview(record),
       memberCount: memberCount(record),
-      rules: 'resource' in record ? resourceRules(record.resource) : [],
-      category: 'category' in record ? record.category : undefined,
     };
   }),
 );
@@ -238,7 +236,7 @@ function select(id: number, checked: boolean) {
             </dl>
             <div class="resource-card-actions">
               <Button
-                v-if="resetTotpLabel"
+                v-if="resetTotpLabel && canManageRecord?.(card.record) !== false"
                 type="text"
                 size="small"
                 @click="emit('resetTotp', card.record)"
@@ -252,7 +250,7 @@ function select(id: number, checked: boolean) {
                 >{{ $t('system-cards.details') }}</Button
               >
               <Button
-                v-if="canUpdate"
+                v-if="canUpdate && canManageRecord?.(card.record) !== false"
                 type="text"
                 size="small"
                 @click="emit('edit', card.record)"

@@ -10,7 +10,7 @@ const routes: RouteRecordRaw[] = [
       authority: ['/msg/inbox'],
       icon: 'lucide:inbox',
       order: 90,
-      title: 'menus.admin:menu:msg:inbox',
+      title: 'resources.admin:msg:inbox',
     },
   },
 ];

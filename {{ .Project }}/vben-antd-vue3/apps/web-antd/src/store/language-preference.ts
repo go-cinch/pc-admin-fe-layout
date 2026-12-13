@@ -6,12 +6,16 @@ import {
 } from '@vben/preferences';
 
 import { updateUserLanguageApi } from '#/api/core/user';
-import { resolveCatalogLocale } from '#/locales/catalog';
+import { resolveCatalogLocale, systemLocale } from '#/locales/catalog';
 
 import {
   createGlobalPreferenceSync,
   pendingSelection,
 } from './global-preference';
+import {
+  getLoginPagePreferences,
+  updateLoginPagePreferences,
+} from './login-page-preferences';
 
 async function applyLanguage(locale: string) {
   updatePreferences({ app: { locale } });
@@ -20,7 +24,10 @@ async function applyLanguage(locale: string) {
 
 export function createLanguagePreferenceSync() {
   const sync = createGlobalPreferenceSync({
-    fallback: () => preferencesManager.getInitialPreferences().app.locale,
+    fallback: () =>
+      systemLocale(preferencesManager.getInitialPreferences().app.locale),
+    cached: () => getLoginPagePreferences()?.app?.locale,
+    remember: (locale) => updateLoginPagePreferences({ app: { locale } }),
     field: 'language',
     current: () => preferences.app.locale,
     resolve: resolveCatalogLocale,
@@ -30,7 +37,9 @@ export function createLanguagePreferenceSync() {
   return {
     ...sync,
     async applyPendingSelection(acceptedAt: number) {
-      const locale = pendingSelection('language', acceptedAt)?.value;
+      const locale =
+        pendingSelection('language', acceptedAt)?.value ??
+        getLoginPagePreferences()?.app?.locale;
       if (
         locale &&
         locale !== preferences.app.locale &&

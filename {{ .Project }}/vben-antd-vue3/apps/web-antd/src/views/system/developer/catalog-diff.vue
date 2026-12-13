@@ -17,7 +17,9 @@ import {
   Tag,
 } from 'ant-design-vue';
 
+import { vSkeleton } from '#/directives/skeleton';
 import { $t } from '#/locales';
+import { scrollPaginationToTop } from '#/utils/scroll-to-top';
 
 import { pendingGroupRenames } from '../components/action-group-model';
 import { useCatalogEditor } from './catalog-editor-context';
@@ -32,27 +34,48 @@ import {
 import { catalogPathLabel } from './catalog-path-label';
 import { pendingResourceRenames } from './resource-renames';
 
-const props = defineProps<{
-  base: Catalog;
-  document: Catalog;
-  online: Catalog;
+const props = withDefaults(
+  defineProps<{
+    active?: boolean;
+    base: Catalog;
+    document: Catalog;
+    online: Catalog | null;
 
-  changes: Change[];
-  conflicts: Conflict[];
-  problems: Problem[];
-  fetchedAt: number;
-  disabled: boolean;
-  loading: boolean;
-}>();
+    changes: Change[];
+    conflicts: Conflict[];
+    problems: Problem[];
+    fetchedAt: number;
+    disabled: boolean;
+    loading: boolean;
+  }>(),
+  {
+    active: true,
+  },
+);
 const emit = defineEmits<{ refresh: []; rebase: [Catalog]; export: [] }>();
 const { ui } = useCatalogEditor();
 const t = (key: string) => $t(`developer.${key}`);
+const comparingOnline = computed(() => props.loading || !props.online);
+const jsonRevision = ref(0);
+watch(
+  [() => props.document, () => props.online, () => props.changes],
+  () => {
+    jsonRevision.value += 1;
+  },
+);
 const groupRenames = computed(() =>
-  Object.entries(
-    pendingGroupRenames(props.online, props.document, ui.value.groupRenames),
-  ),
+  props.online
+    ? Object.entries(
+        pendingGroupRenames(
+          props.online,
+          props.document,
+          ui.value.groupRenames,
+        ),
+      )
+    : [],
 );
 const resourceRenames = computed(() => {
+  if (!props.online) return [];
   const renames = pendingResourceRenames(
     props.online,
     props.document,
@@ -73,6 +96,21 @@ const resourceRenames = computed(() => {
   ];
 });
 const page = ref(1);
+const pageSize = ref(20);
+const cardRef = ref<HTMLElement>();
+function changePage(nextPage: number, nextSize: number) {
+  if (nextSize && nextSize !== pageSize.value) {
+    pageSize.value = nextSize;
+    page.value = 1;
+  } else {
+    page.value = nextPage;
+  }
+  scrollPaginationToTop(cardRef.value);
+}
+function updateDiffQuery(value: string) {
+  ui.value.diffQuery = value;
+  page.value = 1;
+}
 const error = ref('');
 const errorPath = ref('');
 const errorText = computed(() =>
@@ -110,15 +148,18 @@ const filtered = computed(() =>
   ),
 );
 const rows = computed(() =>
-  filtered.value.slice((page.value - 1) * 30, page.value * 30),
+  filtered.value.slice(
+    (page.value - 1) * pageSize.value,
+    page.value * pageSize.value,
+  ),
 );
-watch(filtered, (changes) => {
+watch([filtered, pageSize], ([changes, currentSize]) => {
   page.value = Math.min(
     page.value,
-    Math.max(1, Math.ceil(changes.length / 30)),
+    Math.max(1, Math.ceil(changes.length / currentSize)),
   );
 });
-const snapshot = computed(() => stable(props.online));
+const snapshot = computed(() => (props.online ? stable(props.online) : ''));
 const choice = (c: Conflict) =>
   ui.value.resolutionSnapshot === snapshot.value
     ? ui.value.resolutions[JSON.stringify(c.path)]
@@ -138,6 +179,7 @@ function choose(c: Conflict, mode: string) {
   };
 }
 function applyMerge() {
+  if (!props.online) return;
   const next = merge(props.base, props.document, props.online).document;
   for (const c of props.conflicts) {
     const resolved = choice(c);
@@ -211,12 +253,15 @@ function locate(problem: Problem) {
     </div>
     <div class="catalog-snapshots">
       <span>{{ t('localDraft') }}</span>
-      <span>{{ t('onlineLatest') }} · {{ formatDateTime(fetchedAt) }}</span>
+      <span v-skeleton="comparingOnline">
+        {{ t('onlineLatest') }} ·
+        {{ fetchedAt ? formatDateTime(fetchedAt) : '0000-00-00 00:00:00' }}
+      </span>
     </div>
     <Alert type="info" show-icon :message="t('refreshKeepsDraft')" />
   </div>
   <div
-    v-if="conflicts.length"
+    v-if="!comparingOnline && conflicts.length"
     class="catalog-card"
     data-testid="catalog-conflicts"
   >
@@ -282,9 +327,9 @@ function locate(problem: Problem) {
       </Button>
     </div>
   </div>
-  <div class="catalog-card catalog-comparison">
+  <div ref="cardRef" class="catalog-card catalog-comparison">
     <Alert
-      v-if="resourceRenames.length"
+      v-if="!comparingOnline && resourceRenames.length"
       class="catalog-group-renames"
       type="info"
       show-icon
@@ -305,7 +350,7 @@ function locate(problem: Problem) {
       </template>
     </Alert>
     <Alert
-      v-if="groupRenames.length"
+      v-if="!comparingOnline && groupRenames.length"
       class="catalog-group-renames"
       type="info"
       show-icon
@@ -323,11 +368,11 @@ function locate(problem: Problem) {
     </Alert>
     <div class="catalog-filter">
       <Input
-        v-model:value="ui.diffQuery"
+        :value="ui.diffQuery"
         :aria-label="t('searchDiff')"
         :placeholder="t('searchDiff')"
         allow-clear
-        @update:value="page = 1"
+        @update:value="updateDiffQuery"
       />
       <Select
         v-model:value="ui.diffKind"
@@ -356,7 +401,10 @@ function locate(problem: Problem) {
         :local="document"
         :online="online"
         :changes="filtered"
+        :revision="jsonRevision"
         :filter-active="!!ui.diffQuery || !!ui.diffKind"
+        :loading="loading"
+        :active="active"
       />
     </template>
     <template v-else>
@@ -367,74 +415,116 @@ function locate(problem: Problem) {
         <span>{{ t('actions') }}</span>
       </div>
       <div
-        v-for="c in rows"
-        :key="JSON.stringify(c.path)"
-        class="catalog-diff-row"
-        data-testid="catalog-diff-row"
-        :data-change-kind="c.kind"
+        v-if="comparingOnline"
+        v-skeleton="{
+          loading: true,
+          targets:
+            '.catalog-diff-skeleton-tag,.catalog-diff-skeleton-path,.catalog-diff-skeleton-code,.catalog-diff-skeleton-action',
+        }"
+        data-testid="catalog-diff-skeleton"
+        aria-hidden="true"
       >
-        <div>
-          <Tag
-            :color="
-              c.kind === 'added'
-                ? 'green'
-                : c.kind === 'deleted'
-                  ? 'red'
-                  : 'blue'
-            "
-          >
-            {{ t(c.kind) }} </Tag
-          ><code class="catalog-path" :title="c.path.join(' / ')">{{
-            catalogPathLabel(c.path)
-          }}</code>
+        <div v-for="index in 5" :key="index" class="catalog-diff-row">
+          <div class="catalog-diff-skeleton-field">
+            <span class="catalog-diff-skeleton-tag">&nbsp;</span>
+            <span class="catalog-diff-skeleton-path">&nbsp;</span>
+          </div>
+          <pre class="catalog-diff-skeleton-code">&nbsp;</pre>
+          <pre class="catalog-diff-skeleton-code">&nbsp;</pre>
+          <span class="catalog-diff-skeleton-action">&nbsp;</span>
         </div>
-        <pre class="catalog-new">{{ display(c.after) }}</pre>
-        <pre class="catalog-old">{{ display(c.before) }}</pre>
-        <Button
-          type="link"
-          :disabled="disabled || !!ui.buffer"
-          @click="assign(document, c.path, c.before)"
-        >
-          {{ actionLabel(c) }}
-        </Button>
       </div>
-      <Empty
-        v-if="!filtered.length"
-        :description="
-          t(changes.length ? 'noMatchingDifferences' : 'noDifferences')
-        "
-      />
-      <Pagination
-        v-if="filtered.length > 30"
-        v-model:current="page"
-        :total="filtered.length"
-        :page-size="30"
-        :show-size-changer="false"
-      />
+      <template v-else>
+        <div
+          v-for="c in rows"
+          :key="JSON.stringify(c.path)"
+          class="catalog-diff-row"
+          data-testid="catalog-diff-row"
+          :data-change-kind="c.kind"
+        >
+          <div>
+            <Tag
+              :color="
+                c.kind === 'added'
+                  ? 'green'
+                  : c.kind === 'deleted'
+                    ? 'red'
+                    : 'blue'
+              "
+            >
+              {{ t(c.kind) }} </Tag
+            ><code class="catalog-path" :title="c.path.join(' / ')">{{
+              catalogPathLabel(c.path)
+            }}</code>
+          </div>
+          <pre class="catalog-new">{{ display(c.after) }}</pre>
+          <pre class="catalog-old">{{ display(c.before) }}</pre>
+          <Button
+            type="link"
+            :disabled="disabled || !!ui.buffer"
+            @click="assign(document, c.path, c.before)"
+          >
+            {{ actionLabel(c) }}
+          </Button>
+        </div>
+        <Empty
+          v-if="!filtered.length"
+          :description="
+            t(changes.length ? 'noMatchingDifferences' : 'noDifferences')
+          "
+        />
+        <Pagination
+          v-if="filtered.length"
+          :current="page"
+          :total="filtered.length"
+          :page-size="pageSize"
+          show-size-changer
+          :show-total="(count: number) => $t('system.table.total', { count })"
+          @change="changePage"
+        />
+      </template>
     </template>
   </div>
   <div class="catalog-card">
     <div class="catalog-row">
       <h3>{{ t('validation') }}</h3>
-      <Tag :color="problems.some((p) => !p.warning) ? 'red' : 'green'">
+      <Tag
+        v-skeleton="comparingOnline"
+        :color="problems.some((p) => !p.warning) ? 'red' : 'green'"
+      >
         {{ t('errors') }} {{ problems.filter((p) => !p.warning).length }} ·
         {{ t('warnings') }} {{ problems.filter((p) => p.warning).length }}
       </Tag>
     </div>
     <p class="catalog-muted">{{ t('validationHint') }}</p>
     <div
-      v-for="(problem, i) in problems.slice(0, 30)"
-      :key="i"
-      class="catalog-row catalog-feature"
+      v-if="comparingOnline"
+      v-skeleton="{
+        loading: true,
+        targets: '.catalog-validation-skeleton-text,.catalog-diff-skeleton-action',
+      }"
+      aria-hidden="true"
     >
-      <span :class="problem.warning ? 'catalog-warning' : 'catalog-error'"
-        >{{ t(problem.code) }} ·
-        <code>{{ problem.path.join(' / ') }}</code></span
-      ><Button type="link" @click="locate(problem)">{{ t('locate') }}</Button>
+      <div v-for="index in 2" :key="index" class="catalog-row catalog-feature">
+        <span class="catalog-validation-skeleton-text">&nbsp;</span>
+        <span class="catalog-diff-skeleton-action">&nbsp;</span>
+      </div>
     </div>
-    <p v-if="!problems.length" class="catalog-success">{{ t('valid') }}</p>
-    <p v-if="problems.length > 30" class="catalog-muted">
-      {{ t('moreProblems') }} {{ problems.length - 30 }}
-    </p>
+    <template v-else>
+      <div
+        v-for="(problem, i) in problems.slice(0, 30)"
+        :key="i"
+        class="catalog-row catalog-feature"
+      >
+        <span :class="problem.warning ? 'catalog-warning' : 'catalog-error'"
+          >{{ t(problem.code) }} ·
+          <code>{{ problem.path.join(' / ') }}</code></span
+        ><Button type="link" @click="locate(problem)">{{ t('locate') }}</Button>
+      </div>
+      <p v-if="!problems.length" class="catalog-success">{{ t('valid') }}</p>
+      <p v-if="problems.length > 30" class="catalog-muted">
+        {{ t('moreProblems') }} {{ problems.length - 30 }}
+      </p>
+    </template>
   </div>
 </template>

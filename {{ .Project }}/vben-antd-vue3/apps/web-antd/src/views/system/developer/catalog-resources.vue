@@ -5,11 +5,12 @@ import type {
   ResourceKeyChange,
 } from './resource-movement';
 
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, ref, watch } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 import { normalizePlaceholder } from '@vben/locales';
 import { preferences } from '@vben/preferences';
+import { useUserStore } from '@vben/stores';
 
 import {
   Button,
@@ -41,7 +42,12 @@ import {
   supportsResourceReferences,
 } from '../components/resource-references';
 import { useCatalogEditor } from './catalog-editor-context';
-import { text } from './catalog-model';
+import {
+  enabledScopes,
+  isResourceHidden,
+  setResourceVisibility,
+  text,
+} from './catalog-model';
 import groupPreview from './data/permission-groups.json';
 import {
   applyResourceEditor,
@@ -58,12 +64,23 @@ import {
 } from './resource-movement';
 import ResourceNodeEditor from './resource-node-editor.vue';
 import { mergeKeyRenames } from './resource-renames';
+import {
+  expandedCacheKey,
+  getUserExpandedCacheStore,
+  mergeScopeExpanded,
+  readScopeExpandedCache,
+  remapScopeExpandedCache,
+  resolveScopeExpanded,
+  writeScopeExpandedCache,
+} from './resource-tree-expanded-cache';
 
 const props = defineProps<{
   disabled: boolean;
   navigate: CatalogNavigate;
 }>();
 const { ui, catalog } = useCatalogEditor();
+const userStore = useUserStore();
+const owner = computed(() => String(userStore.userInfo?.userId ?? ''));
 const t = (key: string) => $t(`developer.${key}`);
 const keyChanges = ref<ResourceKeyChange[]>([]);
 const movementVersion = ref(0);
@@ -81,19 +98,128 @@ let expandCandidate = '';
 
 const formError = ref('');
 const errorPath = ref('');
+const workspaceContainer = ref<HTMLElement>();
 const treeContainer = ref<HTMLElement>();
+const detailContainer = ref<HTMLElement>();
+const detailMinHeight = ref<number>();
 const jumpTarget = ref('');
 let jumpTimeout: ReturnType<typeof setTimeout> | undefined;
+let scrollSettleTimer: ReturnType<typeof setTimeout> | undefined;
+let activeScrollParent: HTMLElement | undefined;
+let activeScrollEndListener: (() => void) | undefined;
+
+function clearDetailMinHeight() {
+  clearTimeout(scrollSettleTimer);
+  scrollSettleTimer = undefined;
+  if (activeScrollParent && activeScrollEndListener) {
+    activeScrollParent.removeEventListener(
+      'scrollend',
+      activeScrollEndListener,
+    );
+  }
+  activeScrollParent = undefined;
+  activeScrollEndListener = undefined;
+  detailMinHeight.value = undefined;
+}
+
 onBeforeUnmount(() => {
   clearTimeout(jumpTimeout);
   clearTimeout(expandTimer);
+  clearDetailMinHeight();
 });
 const resources = computed(() => catalog.value.resource_catalog.resources);
+const visibleScopes = computed(() => enabledScopes(catalog.value));
+const scopeExpandedKeys = computed(() => {
+  const prefix = `${ui.value.scope}:`;
+  return ui.value.expanded.filter((key) => key.startsWith(prefix));
+});
+
+function persistScopeExpanded(scope: string, keys: string[]) {
+  if (!owner.value) return;
+  const store = getUserExpandedCacheStore();
+  const key = expandedCacheKey(owner.value);
+  const cache = readScopeExpandedCache(store, key);
+  const prefix = `${scope}:`;
+  cache[scope] = [...new Set(keys.filter((id) => id.startsWith(prefix)))];
+  writeScopeExpandedCache(store, key, cache);
+}
+
+function setScopeExpanded(keys: string[], scope = ui.value.scope) {
+  const prefix = `${scope}:`;
+  const nextScopeKeys = [...new Set(keys.filter((id) => id.startsWith(prefix)))];
+  ui.value.expanded = mergeScopeExpanded(
+    ui.value.expanded,
+    scope,
+    nextScopeKeys,
+  );
+  persistScopeExpanded(scope, nextScopeKeys);
+}
+
+function ensureScopeExpanded(scope: string) {
+  if (!scope) return;
+  const store = getUserExpandedCacheStore();
+  const cacheKey = owner.value ? expandedCacheKey(owner.value) : '';
+  const cache = cacheKey ? readScopeExpandedCache(store, cacheKey) : {};
+  const { keys, hit } = resolveScopeExpanded(cache, resources.value, scope);
+  const next = mergeScopeExpanded(ui.value.expanded, scope, keys);
+  if (
+    next.length !== ui.value.expanded.length ||
+    next.some((item, index) => item !== ui.value.expanded[index])
+  ) {
+    ui.value.expanded = next;
+  }
+  if (!hit && cacheKey) {
+    cache[scope] = keys;
+    writeScopeExpandedCache(store, cacheKey, cache);
+  }
+}
+
+watch(
+  [() => ui.value.scope, owner],
+  ([scope]) => {
+    ensureScopeExpanded(scope);
+  },
+  { immediate: true },
+);
+watch(
+  visibleScopes,
+  (scopes) => {
+    if (scopes.length === 0 || scopes.includes(ui.value.scope)) return;
+    const nextScope = scopes[0];
+    if (!nextScope) return;
+    scopeViews.set(ui.value.scope, {
+      query: ui.value.query,
+      resource: ui.value.resource,
+    });
+    const view = scopeViews.get(nextScope);
+    ui.value.scope = nextScope;
+    ui.value.resource =
+      view && resources.value[view.resource] ? view.resource : '';
+    ui.value.query = view?.query ?? '';
+    ensureScopeExpanded(nextScope);
+  },
+  { immediate: true },
+);
+
+onActivated(() => {
+  ensureScopeExpanded(ui.value.scope);
+});
 const selected = computed(() =>
   ui.value.resource.startsWith(`${ui.value.scope}:`)
     ? resources.value[ui.value.resource]
     : undefined,
 );
+const selectedHidden = computed(() =>
+  selected.value ? isResourceHidden(resources.value, ui.value.resource) : false,
+);
+function toggleVisibility() {
+  if (props.disabled || !selected.value) return;
+  setResourceVisibility(
+    catalog.value.resource_catalog.resources,
+    ui.value.resource,
+    selectedHidden.value,
+  );
+}
 const selectedSiblings = computed(() =>
   resourceChildren(
     catalog.value.resource_catalog,
@@ -332,7 +458,7 @@ function previewDrop(event: DragEvent, target: string) {
     if (candidate && !ui.value.expanded.includes(candidate))
       expandTimer = setTimeout(() => {
         if (expandCandidate === candidate)
-          ui.value.expanded = [...new Set([...ui.value.expanded, candidate])];
+          setScopeExpanded([...scopeExpandedKeys.value, candidate]);
       }, 550);
   }
 }
@@ -434,6 +560,15 @@ async function relocate(key: string, destination: ResourceDestination) {
           ui.value.expanded.map((id) => result.resourceKeys[id] ?? id),
         ),
       ];
+      if (owner.value && Object.keys(result.resourceKeys).length > 0) {
+        const store = getUserExpandedCacheStore();
+        const cacheKey = expandedCacheKey(owner.value);
+        const remapped = remapScopeExpandedCache(
+          readScopeExpandedCache(store, cacheKey),
+          result.resourceKeys,
+        );
+        writeScopeExpandedCache(store, cacheKey, remapped);
+      }
       keyChanges.value = result.changes;
       movementVersion.value++;
       target = result.key;
@@ -541,6 +676,59 @@ function selectResource(key: string) {
     ui.value.resource = key;
   });
 }
+watch(
+  () => ui.value.resource,
+  async () => {
+    const workspace = workspaceContainer.value;
+    const scrollParent = workspace?.closest<HTMLElement>(
+      '[data-layout-region="scroll"]',
+    );
+    const previousHeight = detailContainer.value?.offsetHeight ?? 0;
+    const workspaceTop =
+      workspace && scrollParent
+        ? workspace.getBoundingClientRect().top -
+          scrollParent.getBoundingClientRect().top
+        : 0;
+    const prefersReducedMotion =
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+    clearDetailMinHeight();
+    if (
+      scrollParent &&
+      workspaceTop < 0 &&
+      !prefersReducedMotion &&
+      previousHeight > 0
+    ) {
+      detailMinHeight.value = previousHeight;
+    }
+
+    await nextTick();
+    if (!workspace || !scrollParent) return;
+    const currentTop =
+      workspace.getBoundingClientRect().top -
+      scrollParent.getBoundingClientRect().top;
+    if (currentTop >= 0) {
+      clearDetailMinHeight();
+      return;
+    }
+    const targetTop = Math.max(0, scrollParent.scrollTop + currentTop - 12);
+    if (typeof scrollParent.scrollTo === 'function') {
+      scrollParent.scrollTo({
+        top: targetTop,
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
+    } else {
+      scrollParent.scrollTop = targetTop;
+    }
+    if (detailMinHeight.value) {
+      const release = () => clearDetailMinHeight();
+      activeScrollParent = scrollParent;
+      activeScrollEndListener = release;
+      scrollParent.addEventListener('scrollend', release, { once: true });
+      scrollSettleTimer = setTimeout(release, 450);
+    }
+  },
+);
 async function jumpToResource(key: string) {
   if (!resources.value[key] || !key.startsWith(`${ui.value.scope}:`)) {
     message.error(t('invalidReference'));
@@ -550,7 +738,7 @@ async function jumpToResource(key: string) {
     !(await props.navigate(() => {
       ui.value.resource = key;
       ui.value.query = '';
-      const expanded = new Set(ui.value.expanded);
+      const expanded = new Set(scopeExpandedKeys.value);
       const ancestors = new Set<string>();
       for (
         let parent = resources.value[key]?.parent;
@@ -560,7 +748,7 @@ async function jumpToResource(key: string) {
         ancestors.add(parent);
         expanded.add(parent);
       }
-      ui.value.expanded = [...expanded];
+      setScopeExpanded([...expanded]);
     }))
   )
     return;
@@ -599,6 +787,7 @@ function selectScope(value: unknown) {
     ui.value.resource =
       view && resources.value[view.resource] ? view.resource : '';
     ui.value.query = view?.query ?? '';
+    ensureScopeExpanded(scope);
   });
 }
 function save() {
@@ -616,14 +805,14 @@ function save() {
     Object.assign(catalog.value, next);
     ui.value.resource = editor.key;
     ui.value.query = '';
-    const expanded = new Set(ui.value.expanded);
+    const expanded = new Set(scopeExpandedKeys.value);
     for (
       let parent = editor.parent;
       parent;
       parent = resources.value[parent]?.parent ?? ''
     )
       expanded.add(parent);
-    ui.value.expanded = [...expanded];
+    setScopeExpanded([...expanded]);
     ui.value.resourceTab = editor.editorTab || 'basic';
     ui.value.resourceEditor = null;
     message.success(t('savedToDraft'));
@@ -705,18 +894,18 @@ function remove() {
       </FormItem>
     </Form>
   </Modal>
-  <div class="catalog-scope">
+  <div v-if="visibleScopes.length > 1" class="catalog-scope">
     <span>{{ t('scope') }}</span>
     <Segmented
       :value="ui.scope"
       class="catalog-scope-switch"
       :aria-label="t('scope')"
       :disabled="disabled"
-      :options="catalog.scopes"
+      :options="visibleScopes"
       @change="selectScope"
     />
   </div>
-  <div class="catalog-workspace">
+  <div ref="workspaceContainer" class="catalog-workspace">
     <aside ref="treeContainer" class="catalog-tree">
       <span class="sr-only" role="status" aria-live="polite">{{
         jumpTarget ? `${t('jumpedToResource')} ${breadcrumb(jumpTarget)}` : ''
@@ -742,19 +931,23 @@ function remove() {
       <p class="catalog-muted catalog-tree-hint">
         {{ t('treeHierarchyHint') }}
       </p>
-      <Tree
-        block-node
-        :tree-data="tree"
-        :selected-keys="ui.resource ? [ui.resource] : []"
-        :expanded-keys="ui.expanded"
-        @expand="(keys) => (ui.expanded = keys.map(String))"
-        @select="(keys) => selectResource(String(keys[0] ?? ''))"
-      >
+      <div class="catalog-tree-scroll">
+        <Tree
+          block-node
+          :tree-data="tree"
+          :selected-keys="ui.resource ? [ui.resource] : []"
+          :expanded-keys="scopeExpandedKeys"
+          @expand="(keys) => setScopeExpanded(keys.map(String))"
+          @select="(keys) => selectResource(String(keys[0] ?? ''))"
+        >
         <template #title="{ key, title }">
           <span
             class="catalog-tree-title"
             :class="{
               'catalog-tree-reference': references.has(String(key)),
+              'catalog-tree-hidden':
+                !references.has(String(key)) &&
+                isResourceHidden(resources, String(key)),
               'catalog-tree-jump': jumpTarget === String(key),
               'catalog-tree-dragging': dragKey === String(key),
               'catalog-tree-drop-before':
@@ -842,8 +1035,9 @@ function remove() {
             }}</small></span
           >
         </template>
-      </Tree>
-      <Empty v-if="!tree.length" :description="t('empty')" />
+        </Tree>
+        <Empty v-if="!tree.length" :description="t('empty')" />
+      </div>
     </aside>
     <ResourceNodeEditor
       v-if="ui.resourceEditor"
@@ -857,10 +1051,15 @@ function remove() {
     />
     <section
       v-else-if="selected"
+      ref="detailContainer"
       class="catalog-resource"
+      :style="
+        detailMinHeight ? { minHeight: `${detailMinHeight}px` } : undefined
+      "
       data-testid="developer-resource"
     >
-      <div class="catalog-row">
+      <div :key="ui.resource" class="catalog-resource-body">
+        <div class="catalog-row">
         <div>
           <h2>
             {{ label(ui.resource) }}
@@ -902,6 +1101,18 @@ function remove() {
             @click="moveStep(1)"
           >
             <template #icon><IconifyIcon icon="lucide:arrow-down" /></template>
+          </Button>
+          <Button
+            :disabled="disabled"
+            data-testid="toggle-resource-visibility"
+            @click="toggleVisibility"
+          >
+            <template #icon>
+              <IconifyIcon
+                :icon="selectedHidden ? 'lucide:eye' : 'lucide:eye-off'"
+              />
+            </template>
+            {{ t(selectedHidden ? 'showNode' : 'hideNode') }}
           </Button>
           <Button
             :disabled="disabled"
@@ -1001,16 +1212,10 @@ function remove() {
                 }}
               </dd>
             </div>
-            <div v-if="selected.kind === 'directory' && !selected.parent">
+            <div>
               <dt>{{ t('frontendVisible') }}</dt>
               <dd data-testid="resource-frontend-visible">
-                {{
-                  t(
-                    (selected.frontend_visible ?? true)
-                      ? 'frontendShown'
-                      : 'frontendHidden',
-                  )
-                }}
+                {{ t(selectedHidden ? 'frontendHidden' : 'frontendShown') }}
               </dd>
             </div>
           </dl>
@@ -1288,6 +1493,7 @@ function remove() {
           </section>
         </TabPane>
       </Tabs>
+      </div>
     </section>
     <Empty
       v-else

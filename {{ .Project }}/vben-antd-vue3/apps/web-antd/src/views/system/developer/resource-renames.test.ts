@@ -11,7 +11,7 @@ function catalog(): Catalog {
   return {
     schema_version: 2,
     default_locale: 'en-US',
-    scopes: ['admin'],
+    scopes: [{ key: 'admin', enabled: true }],
     operations: ['read'],
     locales: [{ tag: 'en-US', name: 'English', enabled: true }],
     messages: { 'en-US': { frontend: {} } },

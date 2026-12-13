@@ -51,10 +51,16 @@ describe('ant Design radius preference', () => {
     scope = effectScope();
     const { tokens } = required(scope.run(useAntdDesignTokens));
     expect(tokens.borderRadius).toBe(4);
+    expect(tokens.controlHeight).toBe(32);
+    expect(tokens.controlHeightLG).toBe(40);
+    expect(tokens.controlHeightSM).toBe(24);
     preferences.theme.fontSize = 20;
     document.documentElement.style.fontSize = '20px';
     await nextTick();
     expect(tokens.borderRadius).toBe(5);
     expect(tokens.borderRadiusLG).toBe(5);
+    expect(tokens.controlHeight).toBe(40);
+    expect(tokens.controlHeightLG).toBe(50);
+    expect(tokens.controlHeightSM).toBe(30);
   });
 });

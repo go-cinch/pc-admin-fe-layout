@@ -88,6 +88,7 @@ describe('enrollment form through the real request interceptors', () => {
   ])(
     'returns confirmation status %s to the field and allows an explicit retry',
     async (status, errorCode) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const requirementsAdapter = async (
         config: InternalAxiosRequestConfig,
       ) => {
@@ -175,6 +176,9 @@ describe('enrollment form through the real request interceptors', () => {
         await form.get('input[name="totp_code"]').setValue('654321');
         await form.get('form').trigger('submit');
         await flushPromises();
+        expect(form.find('[data-feedback="success"]').exists()).toBe(true);
+        await vi.advanceTimersByTimeAsync(720);
+        await flushPromises();
         expect(confirmationAttempts).toBe(2);
         expect(verificationPrompt.value).toBeUndefined();
         expect(calls.accept).toHaveBeenCalledExactlyOnceWith(result);
@@ -186,6 +190,7 @@ describe('enrollment form through the real request interceptors', () => {
       } finally {
         cancelVerification();
         form.unmount();
+        vi.useRealTimers();
       }
     },
   );

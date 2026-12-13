@@ -143,7 +143,10 @@ vi.mock('@vben/preferences', () => ({
   },
 }));
 vi.mock('@vben/locales', () => ({ loadLocaleMessages: mocks.loadLocale }));
-vi.mock('#/locales/catalog', () => ({ resolveCatalogLocale: (locale: string) => locale }));
+vi.mock('#/locales/catalog', () => ({
+  resolveCatalogLocale: (locale: string) => locale,
+  systemLocale: (fallback?: string) => fallback ?? 'en-US',
+}));
 vi.mock('@vben/stores', () => ({
   useAccessStore: () => mocks.access,
   useUserStore: () => mocks.user,
@@ -671,8 +674,44 @@ describe('authentication session lifecycle', () => {
     expect(mocks.access.setAccessMenus).toHaveBeenCalledWith(['menu']);
     expect(mocks.access.setAccessRoutes).toHaveBeenCalledWith(['route']);
     mocks.info.mockResolvedValue(current);
-    await auth.fetchUserInfo();
+    await expect(auth.fetchUserInfo()).resolves.toEqual(current);
+    expect(mocks.info).toHaveBeenCalledOnce();
     expect(mocks.generateAccess).toHaveBeenCalledOnce();
+    await expect(auth.fetchUserInfo({ fresh: true })).resolves.toEqual(current);
+    expect(mocks.info).toHaveBeenCalledTimes(2);
+    expect(mocks.generateAccess).toHaveBeenCalledOnce();
+  });
+
+  it('reuses a just-completed info response across immediate follow-up checks until the window expires or session changes', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const auth = useAuthStore();
+      await auth.acceptSession(complete);
+      const current = {
+        username: 'tester',
+        roles: ['/system/developer'],
+        permission: { words: ['admin:read:system:developer'], menus: [] },
+      };
+      mocks.info.mockResolvedValue(current);
+
+      await expect(auth.fetchUserInfo()).resolves.toEqual(current);
+      expect(mocks.info).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(300);
+      await expect(auth.fetchUserInfo()).resolves.toEqual(current);
+      expect(mocks.info).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(800);
+      await expect(auth.fetchUserInfo()).resolves.toEqual(current);
+      expect(mocks.info).toHaveBeenCalledTimes(2);
+
+      await auth.acceptSession({ ...complete, access_token: 'next-session' });
+      await expect(auth.fetchUserInfo()).resolves.toEqual(current);
+      expect(mocks.info).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not publish routes built for a previous account', async () => {

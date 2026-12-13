@@ -106,6 +106,17 @@ function listAudit(
 function listAudit(kind: AuditKind, params: AuditParams) {
   return client.get<PageResult<AuditEvent>>(`/audit/${kind}`, { params });
 }
+function listSelfAudit<F extends string>(
+  kind: AuditKind,
+  params: AuditParams & { f: F },
+): Promise<PageResult<SelectedRecord<AuditEvent, F>>>;
+function listSelfAudit(
+  kind: AuditKind,
+  params: AuditParams,
+): Promise<PageResult<AuditEvent>>;
+function listSelfAudit(kind: AuditKind, params: AuditParams) {
+  return client.get<PageResult<AuditEvent>>(`/audit/self/${kind}`, { params });
+}
 function getAudit<K extends AuditKind>(kind: K, id: number) {
   return client.get<SelectedRecord<AuditEvent, (typeof auditDetailFields)[K]>>(
     `/audit/${kind}/detail/${id}`,
@@ -114,6 +125,7 @@ function getAudit<K extends AuditKind>(kind: K, id: number) {
 }
 export const auditApi = {
   list: listAudit,
+  listSelf: listSelfAudit,
   summary: (kind: AuditKind, params: AuditParams & { f: string }) =>
     client.get<AuditSummary>(`/audit/${kind}/summary`, {
       ...quietRequest,

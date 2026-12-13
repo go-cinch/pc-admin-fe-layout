@@ -98,6 +98,7 @@ describe('authenticator enrollment form', () => {
   it.each(['password-login', 'recovery'] as const)(
     'shows the correct completed login step for %s and retains numbering after binding',
     async (source) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       setTOTPEnrollmentSource(source);
       calls.status.mockResolvedValue({ password_required: false });
       calls.begin.mockResolvedValue({
@@ -140,6 +141,9 @@ describe('authenticator enrollment form', () => {
         await wrapper.get('input[name="totp_code"]').setValue('123456');
         await wrapper.get('form').trigger('submit');
         await flushPromises();
+        expect(wrapper.find('[data-feedback="success"]').exists()).toBe(true);
+        await vi.advanceTimersByTimeAsync(720);
+        await flushPromises();
         expect(
           wrapper.get('.totp-step[aria-current="step"] .totp-step-icon').text(),
         ).toBe(passwordLogin ? '3' : '2');
@@ -150,11 +154,13 @@ describe('authenticator enrollment form', () => {
         );
       } finally {
         wrapper.unmount();
+        vi.useRealTimers();
       }
     },
   );
 
   it('keeps personal enrollment in the modal and reports its stage and busy state', async () => {
+    calls.status.mockResolvedValue({ password_required: true });
     let resolveSetup!: (value: unknown) => void;
     calls.begin.mockReturnValue(
       new Promise((resolve) => {
@@ -165,6 +171,7 @@ describe('authenticator enrollment form', () => {
       global: { stubs: { QRCode: true } },
     });
     try {
+      await flushPromises();
       expect(wrapper.find('.totp-steps').exists()).toBe(false);
       expect(wrapper.emitted('stage')?.at(-1)).toEqual(['password']);
       await wrapper.get('input[name="totp_password"]').setValue('  password  ');
@@ -208,12 +215,13 @@ describe('authenticator enrollment form', () => {
   ])(
     'preserves recovery codes and the same acknowledgment in $mode',
     async ({ mandatory }) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const codes = Array.from(
         { length: 10 },
         (_, index) =>
           `${String(index + 1).padStart(8, '0')}-a1b2c3d4-e5f6a7b8-c9d0e1f2`,
       );
-      calls.status.mockResolvedValue({ password_required: false });
+      calls.status.mockResolvedValue({ password_required: !mandatory });
       calls.begin.mockResolvedValue({
         secret: 'setup-key',
         uri: 'otpauth://totp/test',
@@ -238,6 +246,9 @@ describe('authenticator enrollment form', () => {
         }
         await wrapper.get('input[name="totp_code"]').setValue('123456');
         await wrapper.get('form').trigger('submit');
+        await flushPromises();
+        expect(wrapper.find('[data-feedback="success"]').exists()).toBe(true);
+        await vi.advanceTimersByTimeAsync(720);
         await flushPromises();
         expect(calls.accept).toHaveBeenCalledWith(result);
         expect(
@@ -269,6 +280,7 @@ describe('authenticator enrollment form', () => {
         expect(wrapper.emitted('complete')?.[0]).toEqual([result]);
       } finally {
         wrapper.unmount();
+        vi.useRealTimers();
       }
     },
   );
@@ -562,6 +574,7 @@ describe('authenticator enrollment form', () => {
     }
   });
   it('reports skipped and completed enrollment failures at the top without hiding recovery codes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     calls.status.mockResolvedValue({
       password_required: false,
       totp_skip_allowed: true,
@@ -592,6 +605,8 @@ describe('authenticator enrollment form', () => {
       await wrapper.get('input[name="totp_code"]').setValue('123456');
       await wrapper.get('form').trigger('submit');
       await flushPromises();
+      await vi.advanceTimersByTimeAsync(720);
+      await flushPromises();
       await wrapper.get('[data-testid="totp-save-recovery"]').trigger('click');
       await flushPromises();
       expect(tipText()).toBe('email-auth.requestFailed');
@@ -601,9 +616,35 @@ describe('authenticator enrollment form', () => {
       );
     } finally {
       wrapper.unmount();
+      vi.useRealTimers();
     }
   });
+  it('loads the QR code directly in inline profile enrollment when password_required is false', async () => {
+    calls.status.mockResolvedValue({ password_required: false });
+    calls.begin.mockResolvedValue({
+      secret: 'inline-direct-key',
+      uri: 'otpauth://totp/inline',
+      expired_at: Date.now() + 60_000,
+    });
+    const wrapper = mount(TOTPEnrollment, {
+      props: { inline: true },
+      global: { stubs: { QRCode: true } },
+    });
+    try {
+      await flushPromises();
+      expect(calls.status).toHaveBeenCalledTimes(1);
+      expect(calls.begin).toHaveBeenCalledWith(undefined, expect.any(Function));
+      expect(wrapper.find('input[name="totp_password"]').exists()).toBe(false);
+      expect(wrapper.find('input[name="totp_code"]').exists()).toBe(true);
+      expect(wrapper.emitted('stage')?.at(-1)).toEqual(['scan']);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('submits the real Ant form and requires recovery acknowledgment before completion', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    calls.status.mockResolvedValue({ password_required: true });
     calls.begin.mockResolvedValue({
       secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
       uri: 'otpauth://totp/test',
@@ -620,6 +661,7 @@ describe('authenticator enrollment form', () => {
       global: { stubs: { QRCode: true } },
     });
     try {
+      await flushPromises();
       await wrapper.get('input[name="totp_password"]').setValue('password');
       await wrapper.get('form').trigger('submit');
       await flushPromises();
@@ -630,6 +672,9 @@ describe('authenticator enrollment form', () => {
       await wrapper.get('input[name="totp_code"]').setValue('123456');
       await wrapper.get('form').trigger('submit');
       await flushPromises();
+      expect(wrapper.find('[data-feedback="success"]').exists()).toBe(true);
+      await vi.advanceTimersByTimeAsync(720);
+      await flushPromises();
       expect(calls.confirm).toHaveBeenCalledWith('123456');
       expect(calls.accept).toHaveBeenCalledWith(result);
       expect(wrapper.emitted('complete')).toBeUndefined();
@@ -637,9 +682,11 @@ describe('authenticator enrollment form', () => {
       expect(wrapper.emitted('complete')).toHaveLength(1);
     } finally {
       wrapper.unmount();
+      vi.useRealTimers();
     }
   });
   it('does not install a late enrollment response after the session changes', async () => {
+    calls.status.mockResolvedValue({ password_required: true });
     calls.begin.mockResolvedValue({
       secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
       uri: 'otpauth://totp/test',
@@ -655,6 +702,7 @@ describe('authenticator enrollment form', () => {
       global: { stubs: { QRCode: true } },
     });
     try {
+      await flushPromises();
       await wrapper.get('input[name="totp_password"]').setValue('password');
       await wrapper.get('form').trigger('submit');
       await flushPromises();

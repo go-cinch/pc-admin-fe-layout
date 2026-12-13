@@ -415,6 +415,14 @@ h2 {
   background: hsl(var(--primary) / 8%);
 }
 
+.dark .group-row:has(.group-select:enabled):hover,
+.dark .all-groups:enabled:hover,
+.dark .group-row[aria-pressed='true'],
+.dark .group-row.is-selected {
+  color: hsl(var(--primary-400));
+  background: hsl(var(--primary) / 14%);
+}
+
 .group-row:focus-visible,
 .group-select:focus-visible {
   outline: 2px solid hsl(var(--primary));

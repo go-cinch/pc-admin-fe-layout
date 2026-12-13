@@ -7,6 +7,7 @@ import type { LoadFailure } from '#/api/request-error';
 
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
+import { preferences } from '@vben/preferences';
 import { userCache } from '@vben/utils/cache';
 
 import { message, Modal } from 'ant-design-vue';
@@ -25,7 +26,19 @@ import { $t } from '#/locales';
 import { VerificationCancelled } from '#/security/verification-prompt';
 
 import { hasTemplateDifferences } from './comparison';
-import { cleanContent, mailLocales, templateIDPattern } from './content';
+import {
+  cleanContent,
+  cleanNames,
+  emptyTranslation,
+  enabledMailLanguages,
+  normalizeContent,
+  normalizeNames,
+  templateIDPattern,
+} from './content';
+import {
+  clearMailTemplateEditorLocalePreference,
+  readMailTemplateEditorViewPreferences,
+} from './editor-view-preferences';
 
 const t = (key: string, values?: Record<string, unknown>) =>
   $t(`mail-template.${key}`, values ?? {});
@@ -33,8 +46,11 @@ const t = (key: string, values?: Record<string, unknown>) =>
 export function useMailTemplateDraft(
   props: Readonly<{ id: number; canEdit: boolean; canPublish: boolean }>,
 ) {
+  const languages = computed(enabledMailLanguages);
+  const locales = computed(() => languages.value.map((item) => item.tag));
   const record = ref<MailTemplate>();
   const savedSnapshot = ref('');
+  const savedTemplateID = ref('');
   const saving = ref(false);
   const discarding = ref(false);
   const autoSaved = ref(false);
@@ -49,13 +65,18 @@ export function useMailTemplateDraft(
   const failure = ref('');
   const loadError = ref<LoadFailure>(false);
   const loading = ref(true);
-  const locale = ref<MailLocale>('zh-CN');
+  const locale = ref<MailLocale>(
+    readMailTemplateEditorViewPreferences(
+      locales.value,
+      preferences.app.locale,
+    ).locale,
+  );
   const mode = ref<'html' | 'text'>('html');
   const tab = ref<'content' | 'versions'>('content');
   const snapshot = (value = record.value) =>
     JSON.stringify(
       value && {
-        name: value.name,
+        names: value.names,
         template_id: value.template_id,
         category: value.category,
         content: value.content,
@@ -63,6 +84,16 @@ export function useMailTemplateDraft(
     );
   const dirty = computed(
     () => !!record.value && snapshot() !== savedSnapshot.value,
+  );
+  const canEditTemplateID = computed(
+    () => props.canEdit && (!record.value?.published_version || props.canPublish),
+  );
+  const publishedTemplateIDChanged = computed(() =>
+    Boolean(
+      record.value?.published_version &&
+      savedTemplateID.value &&
+      record.value.template_id.trim() !== savedTemplateID.value,
+    ),
   );
   // Compare publishable fields with the immutable publication, not the server's
   // sticky has_draft flag or the last autosave. Template IDs are saved separately.
@@ -102,16 +133,52 @@ export function useMailTemplateDraft(
         void loadPublication();
     },
   );
+  watch(locales, (nextLocales) => {
+    if (!nextLocales.includes(locale.value)) {
+      locale.value = nextLocales.includes(preferences.app.locale)
+        ? preferences.app.locale
+        : (nextLocales[0] ?? 'zh-CN');
+    }
+    if (!record.value) return;
+    for (const tag of nextLocales) {
+      if (record.value.names[tag] === undefined) record.value.names[tag] = '';
+      if (!record.value.content[tag])
+        record.value.content[tag] = emptyTranslation();
+    }
+  });
+  watch(
+    () => preferences.app.locale,
+    (nextLocale) => {
+      clearMailTemplateEditorLocalePreference();
+      if (locales.value.includes(nextLocale) && locale.value !== nextLocale) {
+        locale.value = nextLocale;
+        nameError.value = '';
+        titleError.value = '';
+        sourceError.value = '';
+        selectedParameter.value = '';
+      }
+    },
+  );
+  const nameError = ref('');
   const templateIDError = ref('');
   const sourceError = ref('');
   const titleError = ref('');
   const selectedParameter = ref('');
   let alive = true;
   const ownsEditor = userCache.capture();
+  function normalizeRecord(value: MailTemplate): MailTemplate {
+    return {
+      ...value,
+      names: normalizeNames(value.names, locales.value, value.name),
+      content: normalizeContent(value.content, locales.value),
+    };
+  }
   function accept(value: MailTemplate) {
     autoSaved.value = false;
-    record.value = value;
+    record.value = normalizeRecord(value);
+    savedTemplateID.value = record.value.template_id.trim();
     savedSnapshot.value = snapshot();
+    nameError.value = '';
     templateIDError.value = '';
     titleError.value = '';
     sourceError.value = '';
@@ -129,8 +196,23 @@ export function useMailTemplateDraft(
     }
   }
   function valid(publishing = false, quiet = false) {
-    if (!record.value?.name.trim()) {
-      if (!quiet) failure.value = t('nameRequired');
+    if (!record.value) return false;
+    if (publishing) {
+      for (const language of locales.value) {
+        if (!record.value.names[language]?.trim()) {
+          if (quiet) return false;
+          locale.value = language;
+          tab.value = 'content';
+          nameError.value = 'nameRequired';
+          return false;
+        }
+      }
+    } else if (
+      !locales.value.some((language) => record.value?.names[language]?.trim())
+    ) {
+      if (quiet) return false;
+      nameError.value = 'nameRequired';
+      tab.value = 'content';
       return false;
     }
     if (!templateIDPattern.test(record.value.template_id.trim())) {
@@ -139,8 +221,8 @@ export function useMailTemplateDraft(
       tab.value = 'content';
       return false;
     }
-    for (const language of mailLocales) {
-      const value = record.value.content[language];
+    for (const language of locales.value) {
+      const value = record.value.content[language] ?? emptyTranslation();
       for (const key of ['subject', 'html', 'text'] as const) {
         let error = '';
         if (publishing && !value[key].trim() && key !== 'text')
@@ -189,6 +271,7 @@ export function useMailTemplateDraft(
       !props.canEdit ||
       !dirty.value ||
       autoSaveBlocked.value ||
+      publishedTemplateIDChanged.value ||
       publicationCheck.value
     )
       return;
@@ -213,17 +296,23 @@ export function useMailTemplateDraft(
     }
     if (!ownsEditor() || !alive || !record.value || publicationCheck.value)
       return false;
-    if (automatic && (busy.value || autoSaveBlocked.value)) return false;
+    if (
+      automatic &&
+      (busy.value || autoSaveBlocked.value || publishedTemplateIDChanged.value)
+    )
+      return false;
     if (!dirty.value) return true;
     if (!props.canEdit || !valid(false, automatic)) return false;
     const submittedSnapshot = snapshot();
     const id = record.value.id;
     const payload = {
       revision: record.value.revision,
-      name: record.value.name.trim(),
-      template_id: record.value.template_id.trim(),
+      names: cleanNames(record.value.names, locales.value),
+      ...(canEditTemplateID.value
+        ? { template_id: record.value.template_id.trim() }
+        : {}),
       category: record.value.category,
-      content: cleanContent(record.value.content),
+      content: cleanContent(record.value.content, locales.value),
     };
     saving.value = true;
     autoSaved.value = false;
@@ -232,11 +321,13 @@ export function useMailTemplateDraft(
       try {
         const value = await updateMailTemplate(id, payload);
         if (!alive) return false;
-        if (snapshot() === submittedSnapshot) accept(value);
+        const normalized = normalizeRecord(value);
+        if (snapshot() === submittedSnapshot) accept(normalized);
         else {
           // Keep newer local edits; only advance the persisted baseline and revision.
-          record.value = { ...value, ...JSON.parse(snapshot()) };
-          savedSnapshot.value = snapshot(value);
+          record.value = { ...normalized, ...JSON.parse(snapshot()) };
+          savedTemplateID.value = normalized.template_id.trim();
+          savedSnapshot.value = snapshot(normalized);
         }
         autoSaveBlocked.value = false;
         await nextTick();
@@ -313,7 +404,7 @@ export function useMailTemplateDraft(
       alive && ownsEditor() && record.value?.id === submitted.id;
     publicationCheck.value = 'checking';
     try {
-      const latest = await getMailTemplate(submitted.id);
+      const latest = normalizeRecord(await getMailTemplate(submitted.id));
       if (!currentEditor()) return;
       const version = latest.published_version
         ? await getMailVersion(latest.id, latest.published_version)
@@ -362,7 +453,6 @@ export function useMailTemplateDraft(
     const key = crypto.randomUUID();
     confirmSensitiveOperation({
       title: t('publishConfirm'),
-      content: t('publishHint'),
       okText: t('publish'),
       cancelText: t('cancel'),
       onOk: async () => {
@@ -423,9 +513,15 @@ export function useMailTemplateDraft(
           const old = await getMailVersion(props.id, version);
           const value = await updateMailTemplate(props.id, {
             revision: current.revision,
-            name: old.name,
+            names: cleanNames(
+              normalizeNames(old.names, locales.value, old.name),
+              locales.value,
+            ),
             category: old.category,
-            content: old.content,
+            content: cleanContent(
+              normalizeContent(old.content, locales.value),
+              locales.value,
+            ),
           });
           accept(value);
           tab.value = 'content';
@@ -474,12 +570,16 @@ export function useMailTemplateDraft(
     clearTimeout(autoSaveTimer);
   });
   return {
+    languages,
+    locales,
     record,
     loading,
     loadError,
     load,
     busy,
     dirty,
+    canEditTemplateID,
+    publishedTemplateIDChanged,
     saving,
     autoSaved,
     discarding,
@@ -490,6 +590,7 @@ export function useMailTemplateDraft(
     loadPublication,
     checkPublication,
     failure,
+    nameError,
     templateIDError,
     titleError,
     sourceError,

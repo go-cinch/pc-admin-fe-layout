@@ -8,6 +8,7 @@
     "internal/node-utils/src/**/*.ts",
     "internal/vite-config/*.json",
     "internal/vite-config/src/**/*.ts",
+    "internal/vite-config/src/**/*.html",
     "scripts/*/src/**/*.ts",
     "scripts/*/src/**/*.json"
   ],

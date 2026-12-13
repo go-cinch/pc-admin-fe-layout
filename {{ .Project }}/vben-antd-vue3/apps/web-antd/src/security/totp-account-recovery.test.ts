@@ -60,6 +60,7 @@ async function mountRecovery(address: string) {
 
 describe('signed-in authenticator reset', () => {
   it('sends only on confirmation and requires a verified reset before installing the new session', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const page = await mountRecovery('de***@example.test');
     try {
       await page.get('.methods button:last-child').trigger('click');
@@ -98,10 +99,14 @@ describe('signed-in authenticator reset', () => {
       await page.get('input').setValue('654321');
       await page.get('form').trigger('submit');
       await flushPromises();
+      expect(page.find('[data-feedback="success"]').exists()).toBe(true);
+      await vi.advanceTimersByTimeAsync(720);
+      await flushPromises();
       expect(api.accept).toHaveBeenCalledWith({ access_token: 'replacement' });
       expect(api.enroll).toHaveBeenCalledOnce();
     } finally {
       page.unmount();
+      vi.useRealTimers();
     }
   });
 
