@@ -76,7 +76,7 @@ async function formatHTML() {
     return;
   const id = record.value.id;
   const language = locale.value;
-  const source = record.value.content[language].html;
+  const source = record.value.content[language]?.html ?? '';
   if (!source.trim()) return;
   const isCurrent = () =>
     alive &&
@@ -84,7 +84,7 @@ async function formatHTML() {
     record.value?.id === id &&
     locale.value === language &&
     mode.value === 'html' &&
-    record.value.content[language].html === source;
+    (record.value.content[language]?.html ?? '') === source;
   formattingHTML.value = true;
   clearTimeout(promptTimer);
   sourceError.value = '';

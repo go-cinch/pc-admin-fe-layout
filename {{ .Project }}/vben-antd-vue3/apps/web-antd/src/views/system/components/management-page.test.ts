@@ -669,7 +669,6 @@ describe('management page request and editor flows', () => {
     const { permissions } = wrapper.getComponent(ManagementResults).props();
     for (const config of [
       { builtin: 'default' },
-      { builtin: 'all' },
       { permission_scope: '*' },
     ]) {
       const record = { id: 7, config };

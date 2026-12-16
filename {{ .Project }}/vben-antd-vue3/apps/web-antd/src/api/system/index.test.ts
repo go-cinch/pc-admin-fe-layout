@@ -16,7 +16,6 @@ import {
   getPermissionCatalog,
   getSystemMetadata,
   getSystemRecord,
-  listActionGroups,
   listActions,
   listDictionaries,
   listRoles,
@@ -93,19 +92,6 @@ describe('action detail API', () => {
     get.mockResolvedValue({ id: 7 });
     await getAction(7);
     expect(get).toHaveBeenCalledWith('/action/7', { params: {} });
-  });
-});
-
-describe('listActionGroups', () => {
-  it('queries the dedicated action group endpoint', async () => {
-    get.mockResolvedValue({ items: ['User'] });
-
-    await expect(listActionGroups('user')).resolves.toEqual({
-      items: ['User'],
-    });
-    expect(get).toHaveBeenCalledWith('/action/group', {
-      params: { keyword: 'user' },
-    });
   });
 });
 
@@ -257,7 +243,8 @@ describe('bounded user group requests', () => {
       createUserGroup,
       updateUserGroup,
     } = await import('./index');
-    const f = 'actions,member_count,member_preview';
+    const f =
+      'id,created_at,updated_at,name,word,action_codes,actions,member_count,member_preview,manageable';
     await listUserGroups({ p: 1, s: 20 });
     expect(get).toHaveBeenLastCalledWith('/user-group', {
       params: { p: 1, s: 20, f },
@@ -358,7 +345,7 @@ describe('management resource contracts', () => {
     expect(get).toHaveBeenLastCalledWith('/dictionary/3', { params: {} });
     await getSystemRecord('user-group', 8);
     expect(get).toHaveBeenLastCalledWith('/user-group/8', {
-      params: { f: 'actions,member_count,member_preview' },
+      params: { f: systemDetailFields['user-group'] },
     });
   });
 
@@ -377,8 +364,6 @@ describe('management resource contracts', () => {
     expect(get).toHaveBeenLastCalledWith('/action/effective', {
       params: { scope: 'mini', f: 'btn,http,grpc' },
     });
-    await listActionGroups();
-    expect(get).toHaveBeenLastCalledWith('/action/group', { params: {} });
   });
 
   it('does not refresh i18n for ordinary writes or failed saves', async () => {
@@ -386,7 +371,7 @@ describe('management resource contracts', () => {
     post.mockResolvedValue(record);
     request.mockResolvedValue(record);
     await expect(
-      createAction('action-once', { name: record.name }),
+      createAction('action-once', { group: 'admin:users' }),
     ).resolves.toBe(record);
     await expect(updateAction(7, { group: 'admin:users' })).resolves.toBe(
       record,

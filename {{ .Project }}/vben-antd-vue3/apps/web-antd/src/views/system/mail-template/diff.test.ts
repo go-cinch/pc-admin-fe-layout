@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { required } from '../../../../../../scripts/test-utils/required';
 import { emptyContent } from './content';
 import TemplateDiff from './diff.vue';
 const api = vi.hoisted(() => ({
@@ -76,8 +77,8 @@ describe('draft and published content comparison', () => {
     const value = draft();
     const baseline = version(value);
     const prefix = 'A'.repeat(600);
-    baseline.content['zh-CN'].html = `${prefix}1`;
-    value.content['zh-CN'].html = `${prefix}2`;
+    required(baseline.content['zh-CN']).html = `${prefix}1`;
+    required(value.content['zh-CN']).html = `${prefix}2`;
     const initial = Promise.withResolvers<MailVersion>();
     const refresh = Promise.withResolvers<MailVersion>();
     api.get.mockResolvedValue({
@@ -123,9 +124,11 @@ describe('draft and published content comparison', () => {
     async (side) => {
       const value = draft();
       const image = `<img src="data:image/png;base64,${'A'.repeat(3000)}">`;
-      value.content['zh-CN'].html = `<table cellspacing="0">${image}</table>`;
+      required(value.content['zh-CN']).html =
+        `<table cellspacing="0">${image}</table>`;
       const published = version(value);
-      value.content['zh-CN'].html = `<table cellspacing="02">${image}</table>`;
+      required(value.content['zh-CN']).html =
+        `<table cellspacing="02">${image}</table>`;
       api.get.mockResolvedValue({ ...value, published_version: 5 });
       api.version.mockResolvedValue(published);
       render(value);
@@ -144,26 +147,26 @@ describe('draft and published content comparison', () => {
       );
       await wrapper.get(`.${side} .folded-content`).trigger('click');
       expect(wrapper.find('.added code').text()).toBe(
-        value.content['zh-CN'].html,
+        required(value.content['zh-CN']).html,
       );
       expect(wrapper.find('.removed code').text()).toBe(
-        published.content['zh-CN'].html,
+        required(published.content['zh-CN']).html,
       );
       await wrapper.get('#mail-diff-unchanged').trigger('click');
       await wrapper.get('#mail-diff-compact').trigger('click');
       expect(wrapper.findAll('.folded-content')).toHaveLength(0);
       expect(wrapper.find('.removed code').text()).toBe(
-        published.content['zh-CN'].html,
+        required(published.content['zh-CN']).html,
       );
     },
   );
   it('navigates individual changes across fields, wraps, and keeps the current target after display toggles', async () => {
     const value = draft();
-    value.content['zh-CN'].html = '<p>1 / 2</p>';
-    value.content['en-US'].text = 'Keep!';
+    required(value.content['zh-CN']).html = '<p>1 / 2</p>';
+    required(value.content['en-US']).text = 'Keep!';
     const published = version(value);
-    value.content['zh-CN'].html = '<p>3 / 4</p>';
-    value.content['en-US'].text = 'Keep';
+    required(value.content['zh-CN']).html = '<p>3 / 4</p>';
+    required(value.content['en-US']).text = 'Keep';
     api.get.mockResolvedValue({ ...value, published_version: 5 });
     api.version.mockResolvedValue(published);
     render(value);
@@ -193,9 +196,9 @@ describe('draft and published content comparison', () => {
   it('loads the newest published snapshot without replacing or saving local edits', async () => {
     const value = draft();
     const published = version(value);
-    published.content['zh-CN'].subject = 'Published subject';
-    value.content['zh-CN'].subject = 'Unsaved subject';
-    value.content['en-US'].html =
+    required(published.content['zh-CN']).subject = 'Published subject';
+    required(value.content['zh-CN']).subject = 'Unsaved subject';
+    required(value.content['en-US']).html =
       '<img data-unsafe="true" src="x" onerror="alert(1)">';
     api.get.mockResolvedValue({ ...draft(), published_version: 5 });
     api.version.mockResolvedValue(published);
@@ -207,7 +210,7 @@ describe('draft and published content comparison', () => {
     expect(wrapper.text()).toContain('Unsaved subject');
     expect(wrapper.text()).toContain('dirty');
     expect(wrapper.find('img[data-unsafe]').exists()).toBe(false);
-    expect(value.content['zh-CN'].subject).toBe('Unsaved subject');
+    expect(required(value.content['zh-CN']).subject).toBe('Unsaved subject');
     expect(api.update).not.toHaveBeenCalled();
     expect(api.publish).not.toHaveBeenCalled();
   });

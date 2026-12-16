@@ -240,7 +240,9 @@ describe('email template editor interactions', () => {
         .find((button) => button.text() === 'formatHTML'),
     ).trigger('click');
     await flushPromises();
-    expect(api.format).toHaveBeenCalledWith(original.content['zh-CN'].html);
+    expect(api.format).toHaveBeenCalledWith(
+      required(original.content['zh-CN']).html,
+    );
     expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
       formatted,
     );
@@ -248,7 +250,7 @@ describe('email template editor interactions', () => {
     expect(api.update).toHaveBeenCalledTimes(1);
     const content = required(api.update.mock.calls[0])[1].content;
     expect(content['zh-CN'].html).toBe(formatted);
-    expect(content['zh-CN'].text).toBe(original.content['zh-CN'].text);
+    expect(content['zh-CN'].text).toBe(required(original.content['zh-CN']).text);
     expect(content['en-US']).toEqual(original.content['en-US']);
     expect(api.publish).not.toHaveBeenCalled();
   });
@@ -263,7 +265,7 @@ describe('email template editor interactions', () => {
     ).trigger('click');
     await flushPromises();
     expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
-      record().content['zh-CN'].html,
+      required(record().content['zh-CN']).html,
     );
     expect(wrapper.get('.field-error').text()).toBe('formatFailed');
     expect(api.update).not.toHaveBeenCalled();
@@ -314,7 +316,7 @@ describe('email template editor interactions', () => {
     finish('<p>Old formatted content</p>');
     await flushPromises();
     expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
-      record().content['en-US'].html,
+      required(record().content['en-US']).html,
     );
     expect(api.update).not.toHaveBeenCalled();
   });
@@ -449,7 +451,7 @@ describe('email template editor interactions', () => {
   it('reports a superseding live version without replacing the submitted content or writing again', async () => {
     await render();
     const other = record();
-    other.content['zh-CN'].html = '<p>Changed by another editor</p>';
+    required(other.content['zh-CN']).html = '<p>Changed by another editor</p>';
     api.get.mockResolvedValue({ ...other, revision: 4, published_version: 2 });
     api.version.mockResolvedValue({ ...other, version: 2, published_by: 7 });
     api.publish.mockRejectedValueOnce(new Error('response lost'));
@@ -463,7 +465,7 @@ describe('email template editor interactions', () => {
     expect(api.version).toHaveBeenCalledWith(3, 2);
     expect(wrapper.text()).toContain('publicationDifferent');
     expect(wrapper.get('textarea').element.value).toBe(
-      record().content['zh-CN'].html,
+      required(record().content['zh-CN']).html,
     );
     expect(api.publish).toHaveBeenCalledTimes(1);
     expect(api.update).not.toHaveBeenCalled();
@@ -515,11 +517,13 @@ describe('email template editor interactions', () => {
         );
       await wrapper
         .get('textarea')
-        .setValue(`${baseline.content['zh-CN'].html}<p>Changed</p>`);
+        .setValue(`${required(baseline.content['zh-CN']).html}<p>Changed</p>`);
       expect(button('publish').attributes('disabled')).toBeUndefined();
       expect(button('discardDraft').attributes('disabled')).toBeUndefined();
       if (timing !== 'before') await vi.advanceTimersByTimeAsync(500);
-      await wrapper.get('textarea').setValue(baseline.content['zh-CN'].html);
+      await wrapper
+        .get('textarea')
+        .setValue(required(baseline.content['zh-CN']).html);
       expect(button('publish').attributes('disabled')).toBeDefined();
       expect(button('discardDraft').attributes('disabled')).toBeDefined();
       if (timing === 'during') {
@@ -638,7 +642,7 @@ describe('email template editor interactions', () => {
     await flushPromises();
     expect(api.discard).toHaveBeenCalledWith(3, 2);
     expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
-      published.content['zh-CN'].html,
+      required(published.content['zh-CN']).html,
     );
     expect(
       required(
@@ -871,7 +875,9 @@ describe('email template editor interactions', () => {
     expect(confirm).toHaveBeenCalledTimes(2);
     await expect(leaving).resolves.toBe(true);
     expect(name.element.value).toBe(singleName.names['zh-CN']);
-    expect(source.element.value).toBe(singleName.content['zh-CN'].html);
+    expect(source.element.value).toBe(
+      required(singleName.content['zh-CN']).html,
+    );
     expect(api.update).not.toHaveBeenCalled();
   });
   it('cancels scheduled saves on unmount', async () => {

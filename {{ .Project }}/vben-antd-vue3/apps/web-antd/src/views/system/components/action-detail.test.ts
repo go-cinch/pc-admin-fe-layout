@@ -45,9 +45,7 @@ describe('action detail field selection', () => {
       group: 'admin:system:user',
       word: 'admin:read:system:user',
       config: { permission_scope: '*', ui: [], endpoints: [] },
-      resource: 'GET|/user',
-      menu: '/system/user',
-      button: 'admin:btn:system:user:query',
+      manageable: true,
     });
 
     const record = await loadActionRecord(7);
@@ -56,7 +54,7 @@ describe('action detail field selection', () => {
     });
     try {
       expect(getAction).toHaveBeenCalledWith(7, {
-        f: 'id,created_at,updated_at,code,name,group,word,config,resource,menu,button',
+        f: 'id,created_at,updated_at,code,name,group,word,config,manageable',
       });
       for (const text of [
         'Read users',
@@ -73,8 +71,8 @@ describe('action detail field selection', () => {
       expect(wrapper.text()).not.toContain('/system/user');
       expect(wrapper.text()).not.toContain('admin:btn:system:user:query');
       expect(record).toMatchObject({
-        resource: 'GET|/user',
-        menu: '/system/user',
+        config: { permission_scope: '*' },
+        manageable: true,
       });
       expect(wrapper.get('.detail-metadata').text()).toContain(
         dayjs(1_792_287_000_000)

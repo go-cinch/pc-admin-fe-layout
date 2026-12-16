@@ -102,14 +102,18 @@ describe('permission selection normalization', () => {
     ).toThrow('Invalid resource operation');
   });
 
-  it('supports legacy single bindings and explicit empty default grants', () => {
+  it('supports explicit empty bindings and default grants', () => {
     expect(
       actionSelection(
         catalog(),
         action({
-          resource_key: 'admin:system:user',
-          operation: 'read',
-          feature_keys: [],
+          bindings: [
+            {
+              resource_key: 'admin:system:user',
+              operation: 'read',
+              feature_keys: [],
+            },
+          ],
           ui: [],
           endpoints: [],
         }),
@@ -141,12 +145,23 @@ describe('permission selection normalization', () => {
     ]);
   });
 
-  it('resolves builtin all through a scope-specific wildcard resource', () => {
+  it('resolves explicit wildcard resource bindings', () => {
     expect(
       actionSelection(
         catalog(),
         action(
-          { builtin: 'all', ui: [], endpoints: [] },
+          {
+            permission_scope: '*',
+            bindings: [
+              {
+                resource_key: 'mini:risk:all',
+                operation: '*',
+                feature_keys: [],
+              },
+            ],
+            ui: [],
+            endpoints: [],
+          },
           'mini:all:system:all',
         ),
       ),
@@ -172,7 +187,7 @@ describe('permission selection normalization', () => {
       actionSelection(
         catalog(),
         action(
-          { builtin: 'all', ui: [], endpoints: [] },
+          { permission_scope: '*', ui: [], endpoints: [] },
           'unknown:all:system:all',
         ),
       ),

@@ -277,9 +277,9 @@ describe('scoped user permissions', () => {
     const receivedUser = await getUserInfoApi();
     expect(receivedUser.permission).toMatchObject({
       permission_scope: '*',
-      permission_scopes: ['user:update', 'role:read'],
       words: ['admin:read:system:user'],
     });
+    expect(receivedUser.permission).not.toHaveProperty('permission_scopes');
   });
   it('drops external and relative page paths and cross-page button identifiers', async () => {
     vi.mocked(authRequestClient.get).mockResolvedValue({

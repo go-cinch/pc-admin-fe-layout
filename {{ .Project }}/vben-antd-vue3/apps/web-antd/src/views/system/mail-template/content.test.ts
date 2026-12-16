@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { required } from '../../../../../../scripts/test-utils/required';
 import {
   cleanContent,
   cleanNames,
@@ -15,9 +16,9 @@ import {
 describe('email template content', () => {
   it('creates independent empty languages without default parameters', () => {
     const content = emptyContent();
-    content['zh-CN'].preview_values.code = '123456';
-    expect(content['en-US'].preview_values).toEqual({});
-    expect(content['zh-CN'].html).toBe('');
+    required(content['zh-CN']).preview_values.code = '123456';
+    expect(required(content['en-US']).preview_values).toEqual({});
+    expect(required(content['zh-CN']).html).toBe('');
   });
   it('finds exact selection ranges and deduplicates repeated placeholders', () => {
     const source = '<p>{{code}}</p>\n{{ code }} {{account}}';
@@ -36,7 +37,7 @@ describe('email template content', () => {
       text: 'plain',
       preview_values: { code: '<img src=x onerror=alert(1)>' },
     };
-    content['en-US'].html = '<p>English only</p>';
+    required(content['en-US']).html = '<p>English only</p>';
     const document = previewDocument(content['zh-CN'], 'zh-CN');
     expect(document).toContain('&lt;img');
     expect(document).toContain('{{unknown}}');
@@ -45,7 +46,7 @@ describe('email template content', () => {
     expect(renderSubject(content['zh-CN'])).toContain('<img');
   });
   it('isolates preview HTML from scripts, navigation and network resources', () => {
-    const item = emptyContent()['zh-CN'];
+    const item = required(emptyContent()['zh-CN']);
     item.html =
       '<script>alert(1)</script><iframe src="https://example.test"></iframe><a href="javascript:alert(1)" onclick="alert(1)">Link</a><img src="https://example.test/pixel"><style>p{color:red}</style><p>Safe</p>';
     const result = previewDocument(item, 'zh-CN');
@@ -57,22 +58,22 @@ describe('email template content', () => {
   });
   it('retains examples referenced by subject or text and prunes deleted parameters per language', () => {
     const content = emptyContent();
-    content['zh-CN'].subject = '{{subject_value}}';
-    content['zh-CN'].text = '{{plain_value}}';
-    content['zh-CN'].preview_values = {
+    required(content['zh-CN']).subject = '{{subject_value}}';
+    required(content['zh-CN']).text = '{{plain_value}}';
+    required(content['zh-CN']).preview_values = {
       subject_value: 'a',
       plain_value: 'b',
       removed: 'c',
     };
     const cleaned = cleanContent(content);
-    expect(cleaned['zh-CN'].preview_values).toEqual({
+    expect(required(cleaned['zh-CN']).preview_values).toEqual({
       subject_value: 'a',
       plain_value: 'b',
     });
-    expect(content['zh-CN'].preview_values.removed).toBe('c');
+    expect(required(content['zh-CN']).preview_values.removed).toBe('c');
   });
   it('renders embedded logo images and the configured brand logo while blocking untrusted remote and SVG sources', () => {
-    const item = emptyContent()['zh-CN'];
+    const item = required(emptyContent()['zh-CN']);
     const png = 'data:image/png;base64,iVBORw0KGgo=';
     const brandLogo = '[[scaffold .Computed.email_logo_url_final scaffold]]';
     item.html = `<img src="${png}" alt="Brand" width="36" height="36"><img src="${brandLogo}" alt="Logo" width="32" height="32"><img src="data:image/svg+xml;base64,PHN2Zz4=" alt="svg"><img src="https://example.test/logo.png" alt="remote"><div src="${png}">Text</div>`;
@@ -89,7 +90,7 @@ describe('email template content', () => {
     expect(result).toContain(`img-src data: ${brandLogo}`);
   });
   it('opens only absolute HTTP links in an isolated new tab', () => {
-    const item = emptyContent()['zh-CN'];
+    const item = required(emptyContent()['zh-CN']);
     item.html =
       '<a href="{{action_url}}" target="_top" ping="https://tracking.test" download>Confirm</a><a href="data:text/html,bad">Bad</a><a href="/relative">Relative</a><a href="https://user:password@example.test">Credentials</a>';
     item.preview_values.action_url =

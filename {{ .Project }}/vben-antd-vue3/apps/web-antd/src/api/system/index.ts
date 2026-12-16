@@ -508,6 +508,7 @@ export interface MetadataScopeAccess {
   scopes: string[];
 }
 export interface MetadataRecord {
+  revision?: number;
   revisions: MetadataRevisions;
   updated_at: number;
   value: MetadataDocument;
@@ -518,6 +519,7 @@ export interface ResourceCatalogPatch {
   buttons?: Record<string, null | ResourceFeature>;
 }
 export interface PublishMetadataPayload {
+  expected_revision?: number;
   expected_revisions?: MetadataRevisions;
   default_locale?: string;
   scopes?: MetadataScope[];
@@ -590,6 +592,7 @@ export interface ResourceNode {
   operations?: Record<string, ResourceOperation>;
 }
 export interface ResourceFeature {
+  permission_resource?: string;
   entry_keys?: string[];
   btn: string[];
   http: { method: string; path: string }[];

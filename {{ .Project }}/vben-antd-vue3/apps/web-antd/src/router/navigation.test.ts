@@ -10,7 +10,7 @@ describe('resource navigation', () => {
     {
       path: '/system',
       name: 'System',
-      meta: { title: 'menus.admin:menu:system', order: 1 },
+      meta: { title: 'resources.admin:system', order: 1 },
       children: [
         {
           path: 'user',
@@ -29,7 +29,7 @@ describe('resource navigation', () => {
     {
       path: '/audit',
       name: 'Audit',
-      meta: { title: 'menus.admin:menu:audit', order: 99 },
+      meta: { title: 'resources.admin:audit', order: 99 },
       children: [{ path: 'login', name: 'Logs', component: {} }],
     },
     { path: '/profile', name: 'Profile', component: {} },

@@ -495,7 +495,7 @@ onBeforeUnmount(() => {
         >
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'name'">
-              {{ displayName(record) }}
+              {{ displayName(record as MailTemplateSummary) }}
             </template>
             <template v-else-if="column.key === 'state'">
               <Tag :color="record.has_draft ? 'orange' : 'green'">

@@ -33,9 +33,8 @@ describe('business permission results', () => {
       all: false,
     });
   });
-  it('does not expand explicit empty features, invent menus from paths, or classify scoped capabilities as all access', () => {
+  it('does not expand explicit empty features or classify scoped capabilities as all access', () => {
     const result = permissionResult({
-      permission_scopes: ['admin:system:user:update'],
       bindings: [
         {
           resource_key: 'admin:system:user',
@@ -57,7 +56,7 @@ describe('business permission results', () => {
       features: [],
     });
   });
-  it('uses UI mappings for related menus without claiming they grant page entry', () => {
+  it('tracks explicit bindings and unknown feature selections accurately', () => {
     const result = permissionResult({
       bindings: [
         {
@@ -75,20 +74,13 @@ describe('business permission results', () => {
       ],
       endpoints: [],
     });
-    expect(result.menus).toEqual(['admin:menu:system:user']);
-    expect(
-      permissionResult({
-        bindings: [
-          {
-            resource_key: 'admin:default:session',
-            operation: 'read',
-            feature_keys: [],
-          },
-        ],
-        ui: [],
-        endpoints: [],
-      }).menus,
-    ).toEqual([]);
+    expect(result).toMatchObject({
+      resources: ['admin:system:user'],
+      operations: ['update'],
+      features: [],
+      featuresKnown: true,
+      available: true,
+    });
     expect(
       permissionResult({
         bindings: [
@@ -119,7 +111,6 @@ describe('business permission results', () => {
     });
     expect(
       permissionResult({
-        builtin: 'all',
         permission_scope: '*',
         ui: [],
         endpoints: [],

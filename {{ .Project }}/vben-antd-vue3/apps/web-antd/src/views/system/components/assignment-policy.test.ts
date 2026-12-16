@@ -109,7 +109,7 @@ describe('credential and grant boundaries', () => {
   });
   it('labels the grant capability as high risk without treating ordinary write permissions as grants', () => {
     expect(isHighRiskAction('admin:grant:system:permission-admin')).toBe(false);
-    expect(isHighRiskAction('admin:all:system:all', 'all')).toBe(true);
+    expect(isHighRiskAction('admin:all:system:all', undefined, '*')).toBe(true);
     expect(isHighRiskAction('admin:update:system:permission')).toBe(false);
   });
 });

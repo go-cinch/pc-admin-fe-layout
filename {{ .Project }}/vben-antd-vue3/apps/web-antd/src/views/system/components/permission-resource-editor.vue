@@ -124,7 +124,7 @@ const effectResources = computed(() => {
       ];
     });
     const entries = operations.flatMap((operation) =>
-      operation.config.ui.filter((entry) => entry.page_entry),
+      (operation.config.ui ?? []).filter((entry) => entry.page_entry),
     );
     return {
       key,

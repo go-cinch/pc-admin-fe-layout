@@ -64,8 +64,16 @@ describe('shared record layout', () => {
         record: {
           id: 8,
           name: 'Read dictionary',
-          resource:
-            'GET|/dictionary/{id}\nGRPC|/auth.v1.Dictionary/GetDictionary',
+          config: {
+            endpoints: [
+              { protocol: 'http', method: 'GET', path: '/dictionary/{id}' },
+              {
+                protocol: 'grpc',
+                method: 'GRPC',
+                path: '/auth.v1.Dictionary/GetDictionary',
+              },
+            ],
+          },
         },
       },
     });
@@ -76,7 +84,7 @@ describe('shared record layout', () => {
     expect(wrapper.text()).not.toContain('/auth.v1.Dictionary/GetDictionary');
     await wrapper.get('.detail-raw .ant-collapse-header').trigger('click');
     expect(wrapper.get('.detail-raw pre').text()).toContain(
-      'GRPC|/auth.v1.Dictionary/GetDictionary',
+      '/auth.v1.Dictionary/GetDictionary',
     );
     wrapper.unmount();
   });
@@ -109,7 +117,7 @@ describe('shared record layout', () => {
     ['user', ['username', 'password', 'role_id', 'action_codes']],
     ['role', ['name', 'word', 'action_codes']],
     ['user-group', ['name', 'word', 'user_ids', 'action_codes']],
-    ['action', ['name', 'group', 'word', 'resource', 'menu', 'button']],
+    ['action', ['name', 'group', 'word']],
     ['dictionary', ['key', 'name', 'value', 'description', 'enabled']],
   ] as const)(
     'renders every writable %s field once in creation mode',

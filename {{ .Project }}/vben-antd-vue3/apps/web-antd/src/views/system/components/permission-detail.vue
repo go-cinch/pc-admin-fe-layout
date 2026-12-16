@@ -237,9 +237,17 @@ watch(
     if (!catalog.value || !config.value) return;
     const result = permissionResult(props.actions[0]?.config ?? config.value);
     const owners = menuResourceKeys(catalog.value.resource_catalog);
+    const uiMenus = [
+      ...new Set(
+        (props.actions[0]?.config?.ui?.length
+          ? props.actions[0].config.ui
+          : (config.value.ui ?? [])
+        ).map((item) => item.menu_key),
+      ),
+    ];
     const keys = new Set(
       field === 'menu'
-        ? result.menus.map((menu) => owners.get(menu)).filter(Boolean)
+        ? uiMenus.map((menu) => owners.get(menu)).filter(Boolean)
         : result.features,
     );
     const attribute =

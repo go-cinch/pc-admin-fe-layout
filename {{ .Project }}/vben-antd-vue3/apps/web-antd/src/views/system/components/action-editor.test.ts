@@ -223,7 +223,7 @@ describe('permission resource editor', () => {
     expect(currentConfig().endpoints).toEqual([
       { protocol: 'http', method: 'GET', path: '/user' },
     ]);
-    expect(currentConfig().ui[0]).toMatchObject({
+    expect(currentConfig().ui?.[0]).toMatchObject({
       menu_key: 'admin:menu:system:user',
       menu_path: '/system/user',
       page_entry: true,
@@ -247,13 +247,13 @@ describe('permission resource editor', () => {
       { protocol: 'http', method: 'GET', path: '/user' },
       { protocol: 'http', method: 'PATCH', path: '/user/{id}' },
     ]);
-    expect(currentConfig().ui[0]?.page_entry).toBe(true);
+    expect(currentConfig().ui?.[0]?.page_entry).toBe(true);
 
     await selectOperation('read', false);
     expect(currentConfig().endpoints).toEqual([
       { protocol: 'http', method: 'PATCH', path: '/user/{id}' },
     ]);
-    expect(currentConfig().ui[0]).toMatchObject({
+    expect(currentConfig().ui?.[0]).toMatchObject({
       page_entry: false,
       button_keys: ['admin:btn:system:user:edit'],
     });

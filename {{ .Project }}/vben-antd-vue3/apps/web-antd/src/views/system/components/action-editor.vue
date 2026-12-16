@@ -183,7 +183,7 @@ const effectResources = computed(() => {
       ];
     });
     const entries = operations.flatMap((operation) =>
-      operation.config.ui.filter((entry) => entry.page_entry),
+      (operation.config.ui ?? []).filter((entry) => entry.page_entry),
     );
     return {
       key,
@@ -207,18 +207,18 @@ const effectResources = computed(() => {
 });
 function permissionPaths(config?: ActionConfig) {
   return {
-    btn: [...new Set(config?.ui.flatMap((entry) => entry.button_keys ?? []))],
-    http:
-      config?.endpoints
-        .filter((endpoint) => endpoint.protocol === 'http')
-        .map((endpoint) => ({
-          method: endpoint.method || '',
-          path: endpoint.path,
-        })) ?? [],
-    grpc:
-      config?.endpoints
-        .filter((endpoint) => endpoint.protocol === 'grpc')
-        .map((endpoint) => endpoint.path) ?? [],
+    btn: [
+      ...new Set((config?.ui ?? []).flatMap((entry) => entry.button_keys ?? [])),
+    ],
+    http: (config?.endpoints ?? [])
+      .filter((endpoint) => endpoint.protocol === 'http')
+      .map((endpoint) => ({
+        method: endpoint.method || '',
+        path: endpoint.path,
+      })),
+    grpc: (config?.endpoints ?? [])
+      .filter((endpoint) => endpoint.protocol === 'grpc')
+      .map((endpoint) => endpoint.path),
   };
 }
 const technicalGroups = computed(() =>

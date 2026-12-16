@@ -101,9 +101,16 @@ describe('management record projections', () => {
     expect(ruleColor(required(rules[3]))).toBe('default');
   });
   it('shows wildcard mappings only for explicitly configured wildcard definitions', () => {
-    expect(actionMapping({ resource: 'GET|/user' }, 'resource')).toBe(
-      'GET|/user',
-    );
+    expect(
+      actionMapping(
+        {
+          config: {
+            endpoints: [{ protocol: 'http', method: 'GET', path: '/user' }],
+          },
+        },
+        'resource',
+      ),
+    ).toBe('GET|/user');
     expect(
       actionMapping(
         { config: { permission_scope: '*', ui: [], endpoints: [] } },
@@ -112,7 +119,7 @@ describe('management record projections', () => {
     ).toBe('*');
     expect(
       actionMapping(
-        { config: { builtin: 'all', ui: [], endpoints: [] } },
+        { config: { permission_scope: '*', ui: [], endpoints: [] } },
         'button',
       ),
     ).toBe('*');

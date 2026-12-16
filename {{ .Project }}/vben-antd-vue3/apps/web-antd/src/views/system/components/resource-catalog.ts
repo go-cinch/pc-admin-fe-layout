@@ -100,8 +100,6 @@ export function resolveResourceConfig(
     if (selected.length > 0)
       throw new Error('Wildcard scope does not select features');
     return {
-      resource_key: key,
-      operation,
       permission_scope: '*',
       feature_keys: [],
       ui: [],

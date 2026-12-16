@@ -109,7 +109,7 @@ describe('resource permission catalog', () => {
       'read',
       ['admin:system:user:query'],
     );
-    expect(required(config.ui[0]).page_entry).toBe(true);
+    expect(required(config.ui?.[0]).page_entry).toBe(true);
     expect(config.endpoints).toEqual([
       { protocol: 'http', method: 'GET', path: '/user' },
     ]);
@@ -130,12 +130,12 @@ describe('resource permission catalog', () => {
     );
     expect(empty.feature_keys).toEqual([]);
     expect(empty.endpoints).toEqual([]);
-    expect(required(empty.ui[0]).button_keys).toEqual([]);
+    expect(required(empty.ui?.[0]).button_keys).toEqual([]);
     expect(
       required(
         resolveResourceConfig(catalogFixture, 'admin:system:user', 'update', [
           'admin:system:user:edit',
-        ]).ui[0],
+        ]).ui?.[0],
       ).page_entry,
     ).toBe(false);
   });
