@@ -27,11 +27,10 @@ export function useUserStore() {
 }
 export function useAuthStore() {
   return {
-    async fetchUserInfo(options?: unknown) {
-      void options
+    async fetchUserInfo(options?: { fresh?: boolean }) {
       const store = useArtUserStore()
       const owner = store.accessToken
-      const info = await fetchGetUserInfo()
+      const info = await fetchGetUserInfo(options)
       if (owner !== store.accessToken) return
       const changed = JSON.stringify(store.info.permission) !== JSON.stringify(info.permission)
       store.setUserInfo(info)

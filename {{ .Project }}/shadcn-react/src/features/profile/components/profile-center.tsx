@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icons } from '@/components/icons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useLocale } from '@/features/i18n/locale-context';
 import type { PermissionNavigation } from '@/features/auth/api';
 import { useCatalogLabels } from '@/features/permissions/catalog-context';
@@ -41,7 +42,11 @@ export default function ProfileCenter({ children }: { children: ReactNode }) {
   const text = useAdminText(),
     user = useAdminIdentity(),
     [tab, setTab] = useState<(typeof tabs)[number]['value']>(
-      pageParams.get('tab') === 'security' ? 'security' : 'overview'
+      pageParams.get('tab') === 'security' ||
+        pageParams.get('focus') === 'email' ||
+        pageParams.get('recover') === 'totp'
+        ? 'security'
+        : 'overview'
     ),
     [inbox, setInbox] = useState(false),
     [target, setTarget] = useState<Pick<Msg, 'id' | 'title'>>();
@@ -50,10 +55,13 @@ export default function ProfileCenter({ children }: { children: ReactNode }) {
   const inboxTrigger = useRef<HTMLElement>(null);
 
   const queryTab = pageParams.get('tab');
+  const queryFocus = pageParams.get('focus');
+  const queryRecover = pageParams.get('recover');
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- A recovery link can change the query without leaving the profile.
-    if (queryTab === 'security') setTab('security');
-  }, [queryTab]);
+    // oxlint-disable-next-line react/set-state-in-effect -- A recovery or focus link can change the query without leaving the profile.
+    if (queryTab === 'security' || queryFocus === 'email' || queryRecover === 'totp')
+      setTab('security');
+  }, [queryTab, queryFocus, queryRecover]);
 
   useEffect(() => {
     if (!inboxAllowed) {
@@ -363,9 +371,18 @@ function ProfileOverview({
               </AButton>
             </div>
           ) : messagesLoading && !messages.length ? (
-            <div className='mx-6 grid min-h-[200px] gap-2 pb-2'>
+            <div className='mx-6 min-h-[200px] divide-y pb-2' aria-hidden='true'>
               {[0, 1, 2].map((index) => (
-                <div className='h-14 animate-pulse rounded bg-muted' key={index} />
+                <div className='flex items-start gap-3.5 py-[18px]' key={index}>
+                  <Skeleton className='size-9 shrink-0 rounded-lg' />
+                  <div className='grid min-w-0 flex-1 gap-2'>
+                    <Skeleton className='h-4 w-3/4' />
+                    <div className='flex gap-3'>
+                      <Skeleton className='h-3 w-16' />
+                      <Skeleton className='h-3 w-28' />
+                    </div>
+                  </div>
+                </div>
               ))}
             </div>
           ) : messages.length ? (

@@ -46,7 +46,7 @@ export function StyledSelect({
       disabled={disabled}
       onValueChange={(next) => onChange(next === '__all__' || next == null ? '' : next)}
     >
-      <SelectTrigger id={id} aria-label={ariaLabel} className={cn('h-9', className)}>
+      <SelectTrigger id={id} aria-label={ariaLabel} className={cn('h-8', className)}>
         <SelectValue>{selectedLabel}</SelectValue>
       </SelectTrigger>
       <SelectContent>
@@ -108,13 +108,23 @@ export function RelationPicker({
           : await (async () => {
               const f =
                 resource === 'role'
-                  ? 'id,name,word'
+                  ? 'id,name,word,manageable'
                   : resource === 'user'
-                    ? 'id,username,code'
-                    : 'id,name,word,code';
+                    ? 'id,username,code,manageable'
+                    : 'id,name,word,code,manageable';
               const results = [await listRecords(resource, { p: 1, s: 20, q: query, f })];
+              const selectedSet = new Set(selectedKey.split('\u0000').filter(Boolean));
               return results
                 .flatMap((result) => result.items)
+                .filter((item) => {
+                  if (resource === 'role') {
+                    return item.manageable !== false || selectedSet.has(String(item.id));
+                  }
+                  if (resource === 'user') {
+                    return item.manageable !== false || selectedSet.has(String(item.id));
+                  }
+                  return true;
+                })
                 .map((item) => {
                   const option = {
                     value: resource === 'action' ? String(item.code) : Number(item.id),
@@ -174,7 +184,7 @@ export function RelationPicker({
             <Button
               type='button'
               variant='outline'
-              className='h-auto min-h-9 w-full justify-between whitespace-normal'
+              className='h-auto min-h-8 w-full justify-between whitespace-normal'
               aria-label={field.label}
             />
           }

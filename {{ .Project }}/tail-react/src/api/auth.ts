@@ -53,13 +53,14 @@ export interface UserInfo {
     email_binding_skipped?: boolean;
     language?: string;
     timezone?: string;
+    security_frozen_until?: number;
   };
+  securityFrozenUntil?: number;
   permission: {
     profile_actions?: string[];
     btns: string[];
     menus: string[];
     permission_scope?: "*";
-    permission_scopes?: string[];
     words?: string[];
     navigation?: PermissionNavigation[];
   };
@@ -181,7 +182,28 @@ export const verifySlider = (data: Record<string, unknown>) =>
     auth: false,
   });
 
-export async function getUserInfo(emailEnabled = false, preferences = false) {
+let recentUserInfo:
+  | { at: number; key: string; value: UserInfo }
+  | undefined;
+
+export function clearUserInfoCache() {
+  recentUserInfo = undefined;
+}
+
+export async function getUserInfo(
+  emailEnabled = false,
+  preferences = false,
+  options?: { fresh?: boolean },
+) {
+  const cacheKey = `${sessionIdentity() ?? ""}|${emailEnabled ? 1 : 0}|${preferences ? 1 : 0}`;
+  if (
+    !options?.fresh &&
+    recentUserInfo &&
+    recentUserInfo.key === cacheKey &&
+    Date.now() - recentUserInfo.at < 1000
+  ) {
+    return recentUserInfo.value;
+  }
   interface Menu {
     menu_key: string;
     menu_path: string;
@@ -222,10 +244,24 @@ export async function getUserInfo(emailEnabled = false, preferences = false) {
         ? [{ resource_key: node.resource_key, children }]
         : [];
     });
-  return {
+  const frozenUntil =
+    typeof raw.metadata?.security_frozen_until === "number" &&
+    raw.metadata.security_frozen_until > 0
+      ? raw.metadata.security_frozen_until
+      : undefined;
+  const result = {
     ...raw,
+    securityFrozenUntil: frozenUntil,
     permission: {
-      ...raw.permission,
+      ...(Array.isArray(raw.permission?.profile_actions)
+        ? { profile_actions: raw.permission.profile_actions }
+        : {}),
+      ...(raw.permission?.permission_scope === "*"
+        ? { permission_scope: "*" as const }
+        : {}),
+      ...(Array.isArray(raw.permission?.words)
+        ? { words: raw.permission.words }
+        : {}),
       navigation: Array.isArray(raw.permission.navigation)
         ? sanitize(raw.permission.navigation)
         : undefined,
@@ -249,6 +285,8 @@ export async function getUserInfo(emailEnabled = false, preferences = false) {
       ],
     },
   } as UserInfo;
+  recentUserInfo = { at: Date.now(), key: cacheKey, value: result };
+  return result;
 }
 
 export async function logout() {

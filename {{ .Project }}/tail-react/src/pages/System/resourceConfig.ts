@@ -84,9 +84,6 @@ export const resourceConfigs: Record<ResourceKind, ResourceConfig> = {
       { key: "group", label: "fields.group", type: "tags" },
       { key: "word", label: "fields.word", type: "tags" },
       { key: "code", label: "fields.code", type: "tags" },
-      { key: "resource", label: "fields.resource", type: "tags", splitLines: true },
-      { key: "menu", label: "fields.menuPaths", type: "tags", splitLines: true },
-      { key: "button", label: "fields.buttonPermission", type: "tags", splitLines: true },
     ],
   },
   role: {

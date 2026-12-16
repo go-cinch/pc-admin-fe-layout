@@ -65,7 +65,7 @@ const contentId = useId();
   place-items: center;
   width: 34px;
   height: 34px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 7%);
   border-radius: var(--radius);
 }

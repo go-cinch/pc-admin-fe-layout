@@ -26,6 +26,7 @@ import type { I18n, I18nOptions } from 'vue-i18n'
 import { LanguageEnum } from '@/enums/appEnum'
 import { getSystemStorage } from '@/utils/storage'
 import { StorageKeyManager } from '@/utils/storage/storage-key-manager'
+import { readArtLoginPagePreferences, resolveBrowserLocaleTag } from '@/utils/art-preferences'
 
 // 同步导入语言文件
 import enMessages from './langs/en.json'
@@ -55,6 +56,15 @@ export { languageOptions } from './choices'
  * @returns 语言设置，如果获取失败则返回默认语言
  */
 const getDefaultLanguage = (): LanguageEnum => {
+  // 优先读取登录页本地偏好缓存
+  const cached = readArtLoginPagePreferences().language
+  if (cached) {
+    const key = cached === 'en-US' ? LanguageEnum.EN : cached === 'zh-CN' ? LanguageEnum.ZH : cached
+    if (Object.values(LanguageEnum).includes(key as LanguageEnum)) {
+      return key as LanguageEnum
+    }
+  }
+
   // 尝试从版本化的存储中获取语言设置
   try {
     const storageKey = storageKeyManager.getStorageKey('user')
@@ -83,9 +93,9 @@ const getDefaultLanguage = (): LanguageEnum => {
     console.warn('[i18n] 从系统存储获取语言设置失败:', error)
   }
 
-  // 返回默认语言
-  console.debug('[i18n] 使用默认语言:', LanguageEnum.ZH)
-  return LanguageEnum.ZH
+  // 无缓存时读取浏览器/操作系统默认语言
+  const browserTag = resolveBrowserLocaleTag(['zh-CN', 'en-US'], 'zh-CN')
+  return browserTag === 'en-US' ? LanguageEnum.EN : LanguageEnum.ZH
 }
 
 /**

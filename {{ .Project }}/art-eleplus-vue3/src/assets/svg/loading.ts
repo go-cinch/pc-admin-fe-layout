@@ -21,6 +21,9 @@ export const fourDotsSpinnerSvg = `
         0%, 100% { opacity: 1; }
         50% { opacity: 0.5; }
       }
+      @media (prefers-reduced-motion: reduce) {
+        .spinner, .dot { animation: none; }
+      }
     </style>
     <g class="spinner">
       <circle class="dot" cx="20" cy="8" r="4"/>

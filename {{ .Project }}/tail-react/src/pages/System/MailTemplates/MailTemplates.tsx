@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 import PageMeta from "@/components/common/PageMeta";
 import Button from "@/components/ui/button/Button";
 import { PlusLineIcon } from "@/icons";
 import { useAuth } from "@/context/AuthContext";
+import { catalogDefaultLocale, usePublicCatalog } from "@/i18n/catalog";
 import { adminDate } from "@/utils/admin/model";
+import { scrollPaginationToTop } from "@/utils/scrollToTop";
 import {
   createTemplate,
   listTemplates,
@@ -19,7 +21,16 @@ import ResultToolbar, {
   type TableSettings,
 } from "../ResultToolbar";
 import SearchFilterInput from "../SearchFilterInput";
-import { emptyContent } from "./content";
+import SimpleSelect from "../SimpleSelect";
+import {
+  emptyContent,
+  enabledMailLocales,
+  resolveTemplateName,
+} from "./content";
+import {
+  clearMailTemplateEditorLocalePreference,
+  normalizeSystemMailLocale,
+} from "./editor-view-preferences";
 import Editor from "./Editor";
 import { ConfirmAction } from "./Dialog";
 
@@ -27,17 +38,16 @@ const categories: MailCategory[] = [
   "verification",
   "confirmation",
   "security",
+  "recovery",
   "notification",
 ];
-const selectClass =
-  "rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-800 dark:border-gray-700 dark:bg-gray-900 dark:text-white";
 const columns = [
-  { key: "name", width: "w-[18%]", placeholder: "w-3/4" },
-  { key: "templateID", width: "w-[22%]", placeholder: "w-5/6" },
-  { key: "category", width: "w-[14%]", placeholder: "w-16" },
-  { key: "status", width: "w-[12%]", placeholder: "w-12" },
+  { key: "name", width: "w-[17%]", placeholder: "w-3/4" },
+  { key: "templateID", width: "w-[21%]", placeholder: "w-5/6" },
+  { key: "category", width: "w-[12%]", placeholder: "w-16" },
+  { key: "status", width: "w-[11%]", placeholder: "w-12" },
   { key: "version", width: "w-[8%]", placeholder: "w-5" },
-  { key: "updatedAt", width: "w-[12%]", placeholder: "w-24" },
+  { key: "updatedAt", width: "w-[17%]", placeholder: "w-28" },
   { key: "operation", width: "w-[14%]", placeholder: "w-16" },
 ] as const;
 
@@ -46,20 +56,43 @@ const toolbarColumns = columns.map(({ key }) => ({
   label: "mail." + key,
 }));
 
-async function searchSuggestions(query: string, signal: AbortSignal) {
+async function searchSuggestions(
+  query: string,
+  signal: AbortSignal,
+  systemLocale: string,
+  defaultLocale: string,
+  locales: string[],
+) {
   const options = await listTemplates(
     new URLSearchParams({ p: "1", s: "8", q: query }),
     signal,
   );
   const needle = query.toLowerCase();
-  return options.items
-    .flatMap((template) => [template.name, template.template_id])
-    .filter((candidate) => candidate.toLowerCase().includes(needle));
+  return [
+    ...new Set(
+      options.items
+        .flatMap((template) => [
+          resolveTemplateName(template, systemLocale, defaultLocale, locales),
+          ...Object.values(template.names ?? {}),
+          template.name,
+          template.template_id,
+        ])
+        .filter((candidate) => candidate && candidate.toLowerCase().includes(needle)),
+    ),
+  ];
 }
 
 export default function MailTemplates() {
-  const { t } = useTranslation();
-  const { canButton } = useAuth();
+  const { t, i18n } = useTranslation();
+  const { canButton, user } = useAuth();
+  const publicCatalog = usePublicCatalog();
+  const locales = useMemo(
+    () => enabledMailLocales(publicCatalog?.locales),
+    [publicCatalog?.locales],
+  );
+  const defaultLocale = publicCatalog?.default_locale || catalogDefaultLocale();
+  const systemLocale = normalizeSystemMailLocale(i18n.language);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
   const timezone = useAdminTimezone();
   const can = (op: string) => canButton("admin:btn:system:mail-template:" + op);
   const [params, setParams] = useSearchParams();
@@ -106,19 +139,28 @@ export default function MailTemplates() {
       name: t("mail.untitled"),
     };
     const { id, key, name } = attempt.current;
+    const initialLocale = locales.includes(systemLocale)
+      ? systemLocale
+      : locales.includes(defaultLocale)
+        ? defaultLocale
+        : (locales[0] ?? "zh-CN");
+    const names = Object.fromEntries(
+      locales.map((tag) => [tag, tag === initialLocale ? name : ""]),
+    );
     setPending(true);
     setError("");
     try {
       const created = await createTemplate(
         {
           template_id: id,
-          name,
+          names,
           category: "notification",
-          content: emptyContent(),
+          content: emptyContent(locales),
         },
         key,
       );
       attempt.current = null;
+      clearMailTemplateEditorLocalePreference(user?.id);
       setParams({ template: String(created.id) });
     } catch (err) {
       setError(err instanceof Error ? err.message : t("mail.createFailed"));
@@ -211,7 +253,10 @@ export default function MailTemplates() {
         navigate={(target) => setParams({ template: String(target) })}
         navigationError={navigationError}
         retryNavigation={() => setNavigationRetry((n) => n + 1)}
-        back={() => setParams({})}
+        back={() => {
+          clearMailTemplateEditorLocalePreference(user?.id);
+          setParams({});
+        }}
       />
     );
   return (
@@ -225,15 +270,15 @@ export default function MailTemplates() {
         }
       >
         <form
-          className={panelClass + " mb-4 flex flex-wrap items-center gap-x-4 gap-y-3"}
+          className={panelClass + " mb-4 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3"}
           onSubmit={(e) => {
             e.preventDefault();
             commitSearch(search);
           }}
         >
-          <div className="flex w-full items-center gap-2 sm:w-auto">
+          <div className="flex min-w-0 w-full items-center gap-2 sm:w-auto">
             <span aria-hidden="true" className="shrink-0 text-sm after:content-[':']">{t("mail.name")}</span>
-            <div className="min-w-0 flex-1 sm:w-70">
+            <div className="min-w-0 flex-1 sm:w-64">
             <SearchFilterInput
               resource="mail-template"
               fieldKey="keyword"
@@ -252,30 +297,35 @@ export default function MailTemplates() {
                   );
                 }
               }}
-              loadSuggestions={searchSuggestions}
+              loadSuggestions={(query, signal) =>
+                searchSuggestions(query, signal, systemLocale, defaultLocale, locales)
+              }
             />
             </div>
           </div>
-          <label className="flex w-full items-center gap-2 text-sm sm:w-auto">
+          <div className="flex min-w-0 w-full items-center gap-2 text-sm sm:w-auto">
             <span className="shrink-0 after:content-[':']">{t("mail.category")}</span>
-            <select
-              aria-label={t("mail.category")}
-              className="h-8 min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2.5 text-gray-800 sm:w-40 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+            <SimpleSelect
+              ariaLabel={t("mail.category")}
+              className="min-w-0 flex-1 sm:w-44"
+              compact
+              clearable
+              placeholder={t("mail.selectCategory")}
               value={category}
-              onChange={(e) => {
-                setCategory(e.target.value);
+              onChange={(nextValue) => {
+                setCategory(String(nextValue));
                 setPage(1);
               }}
-            >
-              <option value="">{t("mail.selectCategory")}</option>
-              {categories.map((c) => (
-                <option key={c} value={c}>
-                  {t("mail." + c)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="ms-auto flex gap-2">
+              options={[
+                { value: "", label: t("mail.selectCategory") },
+                ...categories.map((c) => ({
+                  value: c,
+                  label: t("mail." + c),
+                })),
+              ]}
+            />
+          </div>
+          <div className="ms-auto flex shrink-0 flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="outline"
@@ -291,8 +341,8 @@ export default function MailTemplates() {
             <Button size="compact" type="submit">{t("mail.query")}</Button>
           </div>
         </form>
-        <section className={panelClass}>
-          <div className="mb-4 flex items-center justify-between">
+        <section className={panelClass + " min-w-0"}>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             {can("create") && (
               <Button
                 onClick={() => void createDraft()}
@@ -327,17 +377,18 @@ export default function MailTemplates() {
             </p>
           )}
           <div
-            className="h-[clamp(14rem,calc(100dvh-35rem),42rem)] overflow-auto"
+            ref={tableScrollRef}
+            className="overflow-x-auto"
             aria-busy={loading}
           >
-            <table className="w-full min-w-[46rem] table-fixed text-start text-sm">
+            <table className="w-full min-w-[54rem] table-fixed text-start text-sm">
               <thead
-                className={`${tableSettings.sticky ? "sticky top-0 z-1" : ""} bg-gray-50 dark:bg-gray-900`}
+                className={`${tableSettings.sticky ? "sticky top-0 z-20" : ""} bg-gray-50 dark:bg-gray-900`}
               >
                 <tr>
                   {displayedColumns.map(({ key, width }) => (
                     <th
-                      className={`${width} ${cellClass} border-b border-gray-200 text-start dark:border-gray-700`}
+                      className={`${width} ${cellClass} border-b border-gray-200 text-start whitespace-nowrap dark:border-gray-700`}
                       key={key}
                     >
                       {t("mail." + key)}
@@ -346,47 +397,56 @@ export default function MailTemplates() {
                 </tr>
               </thead>
               <tbody>
-                {loading &&
-                  !result &&
-                  Array.from({ length: size }, (_, row) => (
-                    <tr
-                      key={row}
-                      aria-hidden="true"
-                      className="h-[45px] border-b border-gray-100 dark:border-gray-800"
-                    >
-                      {displayedColumns.map(({ key, placeholder }) => (
-                        <td key={key} className={cellClass}>
-                          <span
-                            className={
-                              placeholder +
-                              " block h-3 max-w-full rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800"
-                            }
-                          />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                {result?.items.map((row, index) => (
+                {loading
+                  ? Array.from({ length: Math.min(size, 8) }, (_, row) => (
+                      <tr
+                        key={row}
+                        aria-hidden="true"
+                        className="h-[45px] border-b border-gray-100 dark:border-gray-800"
+                      >
+                        {displayedColumns.map(({ key, placeholder }) => (
+                          <td key={key} className={cellClass}>
+                            <span
+                              className={
+                                placeholder +
+                                " block h-3 max-w-full rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800"
+                              }
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    ))
+                  : result?.items.map((row, index) => (
                   <tr
                     key={row.id}
                     data-row-key={row.id}
                     className={`border-b border-gray-100 dark:border-gray-800 ${tableSettings.striped && index % 2 === 1 ? "bg-gray-50 dark:bg-white/3" : ""}`}
                   >
                     {visible.includes("name") && (
-                      <td className={cellClass + " break-words"}>{row.name}</td>
+                      <td className={cellClass + " break-words"}>
+                        {resolveTemplateName(
+                          row,
+                          systemLocale,
+                          defaultLocale,
+                          locales,
+                        )}
+                      </td>
                     )}
                     {visible.includes("templateID") && (
-                      <td className={cellClass + " font-mono break-all"}>
+                      <td
+                        className={cellClass + " max-w-[420px] truncate font-mono whitespace-nowrap"}
+                        title={row.template_id}
+                      >
                         {row.template_id}
                       </td>
                     )}
                     {visible.includes("category") && (
-                      <td className={cellClass}>{t("mail." + row.category)}</td>
+                      <td className={cellClass + " whitespace-nowrap"}>{t("mail." + row.category)}</td>
                     )}
                     {visible.includes("status") && (
-                      <td className={cellClass}>
+                      <td className={cellClass + " whitespace-nowrap"}>
                         <span
-                          className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${row.has_draft ? "bg-warning-50 text-warning-700 dark:bg-warning-500/10 dark:text-warning-400" : "bg-success-50 text-success-700 dark:bg-success-500/10 dark:text-success-400"}`}
+                          className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${row.has_draft ? "bg-warning-50 text-warning-700 dark:bg-warning-500/15 dark:text-warning-400" : "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-400"}`}
                         >
                           {t(
                             "mail." +
@@ -400,36 +460,39 @@ export default function MailTemplates() {
                       </td>
                     )}
                     {visible.includes("version") && (
-                      <td className={cellClass}>
+                      <td className={cellClass + " whitespace-nowrap tabular-nums"}>
                         {row.published_version
                           ? `v${row.published_version}`
                           : "—"}
                       </td>
                     )}
                     {visible.includes("updatedAt") && (
-                      <td className={cellClass}>
+                      <td className={cellClass + " whitespace-nowrap tabular-nums"}>
                         {adminDate(row.updated_at, timezone)}
                       </td>
                     )}
                     {visible.includes("operation") && (
-                      <td className={cellClass + " space-x-4"}>
-                        <button
-                          className="text-brand-500"
-                          onClick={() =>
-                            setParams({ template: String(row.id) })
-                          }
-                        >
-                          {t(can("edit") ? "mail.edit" : "mail.view")}
-                        </button>
-                        {can("delete") && (
+                      <td className={cellClass + " whitespace-nowrap"}>
+                        <div className="inline-flex items-center gap-4 whitespace-nowrap">
                           <button
-                            className="text-error-500"
-                            disabled={pending}
-                            onClick={() => setDeleting(row.id)}
+                            className="whitespace-nowrap text-brand-500 hover:underline"
+                            onClick={() => {
+                              clearMailTemplateEditorLocalePreference(user?.id);
+                              setParams({ template: String(row.id) });
+                            }}
                           >
-                            {t("mail.delete")}
+                            {t(can("edit") ? "mail.edit" : "mail.view")}
                           </button>
-                        )}
+                          {can("delete") && (
+                            <button
+                              className="whitespace-nowrap text-error-600 hover:underline dark:text-error-400"
+                              disabled={pending}
+                              onClick={() => setDeleting(row.id)}
+                            >
+                              {t("mail.delete")}
+                            </button>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>
@@ -440,7 +503,7 @@ export default function MailTemplates() {
               <p className="p-5 text-center">{t("common.none")}</p>
             )}
           </div>
-          <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
             <span
               role="status"
               className="text-sm text-gray-500 dark:text-gray-400"
@@ -450,34 +513,42 @@ export default function MailTemplates() {
                 : t("mail.total", { count: result?.t ?? 0 })}
             </span>
             <Button
+              size="compact"
               variant="outline"
               disabled={loading || page <= 1}
-              onClick={() => setPage(page - 1)}
+              onClick={() => {
+                setPage(page - 1);
+                scrollPaginationToTop(tableScrollRef.current, tableScrollRef.current);
+              }}
             >
               {t("mail.previous")}
             </Button>
             <Button
+              size="compact"
               variant="outline"
               disabled={loading || page >= pageCount}
-              onClick={() => setPage(page + 1)}
+              onClick={() => {
+                setPage(page + 1);
+                scrollPaginationToTop(tableScrollRef.current, tableScrollRef.current);
+              }}
             >
               {t("mail.next")}
             </Button>
-            <select
-              aria-label={t("table.pageSize")}
-              className={selectClass}
+            <SimpleSelect
+              ariaLabel={t("table.pageSize")}
+              className="w-28"
+              compact
               value={size}
-              onChange={(event) => {
-                setSize(Number(event.target.value));
+              onChange={(nextValue) => {
+                setSize(Number(nextValue));
                 setPage(1);
+                scrollPaginationToTop(tableScrollRef.current, tableScrollRef.current);
               }}
-            >
-              {[10, 20, 50, 100].map((count) => (
-                <option value={count} key={count}>
-                  {count} / {t("table.page")}
-                </option>
-              ))}
-            </select>
+              options={[10, 20, 50, 100].map((count) => ({
+                value: count,
+                label: `${count} / ${t("table.page")}`,
+              }))}
+            />
           </div>
         </section>
       </div>

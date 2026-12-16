@@ -8,6 +8,7 @@ import { PreferenceProvider } from '@/features/preferences/context';
 import { SensitiveDialog } from '@/features/auth/components/sensitive-dialog';
 import { ApplyTheme } from '@/features/preferences/theme';
 import { loadCatalog } from '@/features/permissions/catalog-context';
+import { initAutoHideScrollbars } from '@/lib/scrollbar';
 
 export default function Providers({
   activeThemeValue,
@@ -17,6 +18,7 @@ export default function Providers({
   children: React.ReactNode;
 }) {
   React.useEffect(loadCatalog, []);
+  React.useEffect(() => initAutoHideScrollbars(), []);
   return (
     <>
       <ActiveThemeProvider initialTheme={activeThemeValue}>

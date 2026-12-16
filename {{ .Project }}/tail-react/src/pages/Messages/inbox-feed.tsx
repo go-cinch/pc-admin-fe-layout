@@ -100,7 +100,7 @@ function InboxFeedContent({ onClose, initialId }: FeedProps) {
             role="combobox" aria-autocomplete="list" aria-controls="inbox-history-options" aria-expanded={suggestOpen && options.length > 0}
             aria-label={text("msg.searchMessages")}
             placeholder={text("msg.searchMessages")}
-            className="h-9.5 w-full rounded-md border border-gray-200 bg-transparent px-3 text-sm dark:border-gray-700"
+            className="h-9.5 w-full rounded-md border border-gray-300 bg-transparent px-3 text-sm text-gray-800 focus:border-brand-300 focus:ring-3 focus:ring-brand-500/10 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
             value={f.draft}
             onChange={(event) => {
               f.setDraft(event.target.value);
@@ -130,7 +130,7 @@ function InboxFeedContent({ onClose, initialId }: FeedProps) {
               {f.suggesting && (
                 <div
                   aria-busy="true"
-                  className="h-10 animate-pulse rounded bg-gray-100 dark:bg-gray-800"
+                  className="h-10 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800"
                 />
               )}
               {options.map((option) => (
@@ -139,7 +139,7 @@ function InboxFeedContent({ onClose, initialId }: FeedProps) {
                   role="option" data-testid={option.history ? "search-history-option" : "search-backend-result"}
                   aria-selected={false}
                   key={option.value}
-                  className="block w-full rounded p-2 text-start text-sm break-words hover:bg-gray-100 dark:bg-gray-800/50"
+                  className="block w-full rounded p-2 text-start text-sm break-words hover:bg-gray-100 dark:hover:bg-gray-800"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
                     f.setDraft(option.value);
@@ -274,12 +274,23 @@ function InboxFeedContent({ onClose, initialId }: FeedProps) {
           </div>
         )}
         {f.loading && !f.rows.length ? (
-          <div className="space-y-8 py-6">
+          <div className="divide-y divide-gray-200 py-2 dark:divide-gray-800">
             {[1, 2, 3, 4].map((id) => (
-              <div
-                key={id}
-                className="h-24 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800"
-              />
+              <div key={id} className="flex items-start gap-3 py-5">
+                <div className="size-8 shrink-0 rounded-full bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="h-3 w-12 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                      <div className="h-3 w-28 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                    </div>
+                    <div className="h-3 w-10 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  </div>
+                  <div className="h-4 w-3/4 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  <div className="h-3.5 w-full rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  <div className="h-3.5 w-2/3 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                </div>
+              </div>
             ))}
           </div>
         ) : !f.rows.length && !f.error ? (
@@ -331,7 +342,7 @@ function InboxFeedContent({ onClose, initialId }: FeedProps) {
                     className={`${mutedClass} flex flex-wrap items-center gap-2 text-xs`}
                   >
                     <span>{text(`msg.${row.type}`)}</span>
-                    <time>{adminDate(row.published_at, zone)}</time>
+                    <time className="whitespace-nowrap tabular-nums">{adminDate(row.published_at, zone)}</time>
                     <span
                       className={
                         !row.read_at ? "ms-auto text-brand-500" : "ms-auto"

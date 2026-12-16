@@ -27,6 +27,8 @@ export default function ResetPassword() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [skipping, setSkipping] = useState(false);
+  const actionPending = loading || skipping;
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
 
@@ -56,8 +58,9 @@ export default function ResetPassword() {
   return (
     <>
       <PageMeta
+        showSuffix
         title={`${t("auth.resetPassword")} | TailAdmin`}
-        description={t("auth.resetDescription")}
+        description={t("auth.resetHint")}
       />
       <AuthLayout>
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
@@ -65,18 +68,10 @@ export default function ResetPassword() {
             {t("auth.resetPassword")}
           </h1>
           <p className="mb-6 text-sm text-gray-500 dark:text-gray-400">
-            {t(
-              auth.requirements?.password_reset_reason === "admin_reset"
-                ? auth.requirements.password_reset_skip_allowed
-                  ? "security.adminResetOptional"
-                  : "security.adminResetRequired"
-                : auth.requirements?.password_reset_skip_allowed
-                  ? "auth.resetOptionalDescription"
-                  : "auth.resetDescription",
-            )}
+            {t("auth.resetHint")}
           </p>
           <form
-            aria-busy={loading}
+            aria-busy={actionPending}
             className="space-y-6"
             noValidate
             onSubmit={submit}
@@ -85,7 +80,7 @@ export default function ResetPassword() {
               <Label htmlFor="reset-password">{t("auth.newPassword")}</Label>
               <AuthPasswordInput
                 autoComplete="new-password"
-                disabled={loading}
+                disabled={actionPending}
                 error={Boolean(fieldErrors.password)}
                 hint={fieldErrors.password}
                 id="reset-password"
@@ -106,7 +101,7 @@ export default function ResetPassword() {
               </Label>
               <AuthPasswordInput
                 autoComplete="new-password"
-                disabled={loading}
+                disabled={actionPending}
                 error={Boolean(fieldErrors.confirmation)}
                 hint={fieldErrors.confirmation}
                 id="reset-confirm-password"
@@ -132,18 +127,28 @@ export default function ResetPassword() {
             )}
             <Button
               className="h-11 w-full rounded-sm!"
-              disabled={loading}
+              disabled={actionPending}
               type="submit"
+              startIcon={
+                loading ? (
+                  <span
+                    aria-hidden="true"
+                    className="size-4 rounded-full border-2 border-current border-e-transparent motion-safe:animate-spin"
+                  />
+                ) : undefined
+              }
             >
               {loading ? t("common.loading") : t("security.resetContinue")}
             </Button>
             {auth.requirements?.password_reset_skip_allowed && (
               <button
                 type="button"
-                className="h-11 w-full text-sm text-brand-500 hover:text-brand-600 disabled:opacity-50 dark:hover:text-brand-400"
-                disabled={loading}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 text-sm text-brand-500 hover:text-brand-600 disabled:opacity-50 dark:hover:text-brand-400"
+                disabled={actionPending}
                 onClick={async () => {
-                  setLoading(true);
+                  if (actionPending) return;
+                  setSkipping(true);
+                  setError("");
                   try {
                     await skipStep("password");
                     await advance();
@@ -152,16 +157,22 @@ export default function ResetPassword() {
                       err instanceof Error ? err.message : t("errors.network"),
                     );
                   } finally {
-                    setLoading(false);
+                    setSkipping(false);
                   }
                 }}
               >
+                {skipping && (
+                  <span
+                    aria-hidden="true"
+                    className="size-3.5 rounded-full border-2 border-current border-e-transparent motion-safe:animate-spin"
+                  />
+                )}
                 {t("security.skip")}
               </button>
             )}
             <button
               className="h-8 w-full text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50 dark:text-gray-400 dark:hover:text-gray-200"
-              disabled={loading}
+              disabled={actionPending}
               onClick={async () => {
                 await auth.logout();
                 navigate("/auth/login", { replace: true });

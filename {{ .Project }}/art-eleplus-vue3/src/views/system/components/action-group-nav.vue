@@ -276,7 +276,6 @@
   .group-items {
     max-height: clamp(360px, 52vh, 620px);
     overflow: auto;
-    scrollbar-gutter: stable;
     padding-block: 3px;
   }
   .group-row {
@@ -348,7 +347,7 @@
   .group-row[aria-pressed='true'],
   .group-row.is-selected {
     color: var(--el-color-primary);
-    background: hsl(var(--primary) / 0.08);
+    background: var(--el-color-primary-light-9);
   }
   .group-row:focus-visible,
   .group-select:focus-visible {

@@ -1,5 +1,12 @@
 import type React from "react";
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 export type LanguageCode = "en" | "zh";
@@ -63,21 +70,27 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({
     localStorage.setItem("language", language);
   }, [language, dir]);
 
-  const setLanguage = (code: LanguageCode) => {
-    i18n.changeLanguage(code);
-    setLanguageState(code);
-  };
+  const setLanguage = useCallback(
+    (code: LanguageCode) => {
+      i18n.changeLanguage(code);
+      setLanguageState(code);
+    },
+    [i18n],
+  );
+
+  const value = useMemo(
+    () => ({
+      language,
+      currentLanguage,
+      dir,
+      setLanguage,
+      availableLanguages: AVAILABLE_LANGUAGES,
+    }),
+    [language, currentLanguage, dir, setLanguage],
+  );
 
   return (
-    <LanguageContext.Provider
-      value={{
-        language,
-        currentLanguage,
-        dir,
-        setLanguage,
-        availableLanguages: AVAILABLE_LANGUAGES,
-      }}
-    >
+    <LanguageContext.Provider value={value}>
       {children}
     </LanguageContext.Provider>
   );

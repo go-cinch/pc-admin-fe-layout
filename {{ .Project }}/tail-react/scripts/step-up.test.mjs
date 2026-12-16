@@ -12,6 +12,7 @@ test("sensitive writes request verification before sending credentials or publis
     ["POST", "/user"],
     ["PATCH", "/role/4"],
     ["POST", "/totp/setup"],
+    ["PATCH", "/metadata"],
     ["POST", "/mail-template/2/publish"],
     ["DELETE", "/dictionary?q=a"],
   ]) {
@@ -27,10 +28,12 @@ test("sensitive writes request verification before sending credentials or publis
     assert.equal(needsSensitivePreflight(method, path, true), false);
   }
 });
-test("only the initiating operation receives the interactive verification result", async () => {
+test("concurrent operations share one interactive prompt and replay without reusable code", async () => {
   let prompt;
+  let opened = 0;
   const stop = subscribeVerification((req) => {
     prompt = req;
+    if (req) opened++;
   });
   try {
     const result = requestVerification(
@@ -38,23 +41,29 @@ test("only the initiating operation receives the interactive verification result
       async (headers) => headers,
       () => false,
     );
-    await assert.rejects(
-      requestVerification(
-        { email: true, totp: false },
-        async (headers) => headers,
-        () => false,
-      ),
+    const concurrent = requestVerification(
+      { email: true, totp: false },
+      async (headers) => headers,
+      () => false,
     );
+    assert.equal(opened, 1);
     await prompt.confirm({ "X-TOTP-Code": "example" });
     assert.deepEqual(await result, { "X-TOTP-Code": "example" });
+    assert.deepEqual(await concurrent, {});
     assert.equal(prompt, null);
     const cancelled = requestVerification(
       { email: false, totp: true },
       async (headers) => headers,
       () => false,
     );
+    const cancelledWaiter = requestVerification(
+      { email: false, totp: true },
+      async (headers) => headers,
+      () => false,
+    );
     dismissVerification();
     await assert.rejects(cancelled, { name: "AbortError" });
+    await assert.rejects(cancelledWaiter, { name: "AbortError" });
     assert.equal(prompt, null);
   } finally {
     stop();

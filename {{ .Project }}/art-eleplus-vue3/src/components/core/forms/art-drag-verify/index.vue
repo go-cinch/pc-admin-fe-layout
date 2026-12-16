@@ -88,7 +88,7 @@
     text: '按住滑块拖动',
     successText: 'success',
     background: '#eee',
-    progressBarBg: '#1385FF',
+    progressBarBg: 'var(--el-color-primary)',
     completedBg: '#57D187',
     circle: false,
     radius: 'calc(var(--custom-radius) / 3 + 2px)',

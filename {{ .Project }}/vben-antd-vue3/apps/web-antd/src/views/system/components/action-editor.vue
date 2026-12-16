@@ -641,7 +641,7 @@ onMounted(loadCatalog);
 }
 
 .scope-options .selected {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 8%);
   border-color: hsl(var(--primary));
 }
@@ -666,7 +666,7 @@ onMounted(loadCatalog);
 }
 
 .effect-heading :deep(svg) {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .effect-resources {

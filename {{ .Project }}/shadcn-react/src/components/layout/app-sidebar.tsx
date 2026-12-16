@@ -126,20 +126,22 @@ export default function AppSidebar() {
       }}
       onMouseLeave={() => setHovered(false)}
     >
-      <SidebarHeader className='h-[50px] justify-center p-2'>
-        <div className='flex items-center gap-2 px-1.5 font-semibold'>
-          <GoCinchLogo className='size-7' />
-          <span className='group-data-[collapsible=icon]:hidden'>Go Cinch Admin</span>
+      <SidebarHeader className='h-[50px] justify-center overflow-hidden p-2 group-data-[state=expanded]:min-w-[calc(var(--sidebar-width)-1px)]'>
+        <div className='flex items-center gap-2 px-2 font-semibold group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0'>
+          <GoCinchLogo className='size-7 shrink-0' />
+          <span className='truncate whitespace-nowrap group-data-[collapsible=icon]:hidden'>
+            Go Cinch Admin
+          </span>
         </div>
       </SidebarHeader>
       <SidebarContent>
-        <SidebarGroup>
+        <SidebarGroup className='group-data-[state=expanded]:min-w-[calc(var(--sidebar-width)-1px)]'>
           <SidebarMenu>
             {!navigation.length && allowed('/dashboard/overview') && (
               <SidebarMenuItem>
                 <SidebarMenuButton
                   render={<Link href='/dashboard/overview' aria-label={t('overview')} />}
-                  className='h-[42px]'
+                  className='h-[42px] px-3'
                   tooltip={t('overview')}
                   isActive={pathname === '/dashboard/overview'}
                 >
@@ -162,7 +164,7 @@ export default function AppSidebar() {
                   <SidebarMenuItem key={item.path}>
                     <SidebarMenuButton
                       render={<Link href={item.path} aria-label={t(item.key)} />}
-                      className='h-[42px]'
+                      className='h-[42px] px-3'
                       tooltip={t(item.key)}
                       isActive={pathname === item.path}
                     >
@@ -175,7 +177,7 @@ export default function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
       {!isMobile && (
-        <SidebarFooter className='flex-row items-center justify-between px-3 py-2'>
+        <SidebarFooter className='flex-row items-center justify-between px-3 py-2 group-data-[state=expanded]:min-w-[calc(var(--sidebar-width)-1px)] group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2'>
           {settings.sidebar?.collapsed_button !== false && (
             <Button
               variant='ghost'
@@ -234,7 +236,7 @@ function NavigationNode({
       <SidebarMenuItem>
         <SidebarMenuButton
           render={<Link href={node.menu_path} aria-label={title} />}
-          className={cn('h-[42px]', depth > 0 && 'ps-8')}
+          className={cn('h-[42px] px-3', depth > 0 && 'ps-9')}
           tooltip={title}
           isActive={pathname === node.menu_path}
         >
@@ -325,11 +327,11 @@ function NavigationGroup({
         aria-label={title}
         aria-expanded={expanded}
         aria-controls={id}
-        className={cn('h-[42px]', depth > 0 && 'ps-8')}
+        className={cn('h-[42px] px-3', depth > 0 && 'ps-9')}
         onClick={() => setManual({ path: expansionPath, expanded: !expanded })}
       >
         <GroupIcon />
-        <span>{title}</span>
+        <span className='min-w-0 flex-1 truncate whitespace-nowrap'>{title}</span>
         <Icons.chevronRight
           className={cn('ms-auto transition-transform', expanded ? '-rotate-90' : 'rotate-90')}
         />

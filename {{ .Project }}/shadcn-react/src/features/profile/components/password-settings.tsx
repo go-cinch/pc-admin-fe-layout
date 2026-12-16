@@ -19,7 +19,13 @@ import * as React from 'react';
 import { toast } from 'sonner';
 import { isValidPassword } from '@/features/auth/validation';
 
-export default function PasswordSettings({ onCancel }: { onCancel?: () => void }) {
+export default function PasswordSettings({
+  onCancel,
+  onBusy
+}: {
+  onCancel?: () => void;
+  onBusy?: (busy: boolean) => void;
+}) {
   const [oldPassword, setOldPassword] = React.useState('');
   const [newPassword, setNewPassword] = React.useState('');
   const [confirm, setConfirm] = React.useState('');
@@ -86,23 +92,24 @@ export default function PasswordSettings({ onCancel }: { onCancel?: () => void }
       nextErrors.confirm = pick('Please confirm the new password', '请确认新密码');
     if (newPassword && !isValidPassword(newPassword))
       nextErrors.new = pick('Password is required', '请输入密码');
-    if (confirm && newPassword.trim() !== confirm.trim())
+    if (confirm && newPassword !== confirm)
       nextErrors.confirm = pick('Passwords do not match', '两次输入的密码不一致');
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       requestAnimationFrame(() => document.getElementById(Object.keys(nextErrors)[0])?.focus());
       return;
     }
-    if (captcha && !verified) {
+    if (captcha && points.length !== captcha.target_count) {
       toast.error(pick('Complete point verification', '请完成点选验证'));
       return;
     }
     setErrors({});
     setBusy(true);
+    onBusy?.(true);
     try {
       await changePassword(
-        oldPassword.trim(),
-        newPassword.trim(),
+        oldPassword,
+        newPassword,
         captcha ? { id: captcha.captcha_id, points } : undefined
       );
       toast.success(pick('Password changed. Please sign in again.', '密码修改成功，请重新登录。'));
@@ -118,12 +125,18 @@ export default function PasswordSettings({ onCancel }: { onCancel?: () => void }
         setPoints([]);
         setVerified(false);
         setVerificationFailed(false);
+      } else if (data) {
+        setCaptcha(undefined);
+        setPoints([]);
+        setVerified(false);
+        setVerificationFailed(false);
       }
       toast.error(
         error instanceof Error ? error.message : pick('Password change failed', '密码修改失败')
       );
     } finally {
       setBusy(false);
+      onBusy?.(false);
     }
   }
   return (

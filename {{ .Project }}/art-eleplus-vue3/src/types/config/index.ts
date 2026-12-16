@@ -77,6 +77,8 @@ export interface FestivalConfig {
 export interface SystemBasicConfig {
   // 系统名称
   name: string
+  // 登录页展示名称
+  loginName?: string
   // 系统描述
   description?: string
   // 系统logo

@@ -16,9 +16,13 @@
   import { recordLoginAccount } from '@/utils/login-account-history'
   import LoginFactor from '@/components/business/auth/LoginFactor.vue'
   import { useAddressCode } from '@/components/business/auth/use-mail-code'
-  import { useCodeFeedback } from '@/components/business/auth/use-verification-code'
+  import {
+    useCodeFeedback,
+    waitVerificationSuccessCue
+  } from '@/components/business/auth/use-verification-code'
   import EmailCodeField from '@/components/business/auth/EmailCodeField.vue'
   import LoginAccountInput from '@/components/business/auth/LoginAccountInput.vue'
+  import { beginRouteLoading, closeRouteLoading } from '@/router/guards/beforeEach'
 
   const router = useRouter(),
     route = useRoute(),
@@ -33,6 +37,7 @@
   const captcha = ref<PointCaptchaChallenge>(),
     verifying = ref(false),
     busy = ref(false),
+    completing = ref(false),
     error = ref('')
   const identifierError = ref('')
   const passwordInvalid = ref(false)
@@ -49,8 +54,10 @@
     )
   )
   const ticket = ref('')
+  const codeVerified = ref(false)
   const mailbox = useAddressCode('login', username, () => emailMode.value)
   const { failures, clearFailure, failCode, captureInvalidCode } = useCodeFeedback(code)
+  let cueAbort: AbortController | undefined
   function editAddress() {
     mailbox.editAddress()
     code.value = ''
@@ -77,8 +84,10 @@
     [username, emailMode],
     () => {
       generation++
+      cueAbort?.abort()
       password.value = ''
       code.value = ''
+      codeVerified.value = false
       ticket.value = ''
       error.value = ''
       identifierError.value = ''
@@ -90,17 +99,27 @@
   watch(password, () => (passwordInvalid.value = false), { flush: 'sync' })
   onBeforeUnmount(() => {
     generation++
+    cueAbort?.abort()
     password.value = ''
     ticket.value = ''
   })
 
   async function finish(result: SessionResult) {
-    invalidateOnboarding()
-    store.acceptSession(result, true)
-    recordLoginAccount(username.value)
-    password.value = ''
-    ticket.value = ''
-    await router.replace(localDestination(route.query.redirect))
+    completing.value = true
+    beginRouteLoading()
+    try {
+      invalidateOnboarding()
+      store.acceptSession(result, true)
+      recordLoginAccount(username.value)
+      password.value = ''
+      ticket.value = ''
+      await router.replace(localDestination(route.query.redirect))
+    } catch (cause) {
+      closeRouteLoading()
+      throw cause
+    } finally {
+      completing.value = false
+    }
   }
   async function guarded(action: () => Promise<void>) {
     if (busy.value) return
@@ -177,6 +196,7 @@
   }
   watch([proof, points], verified)
   watch(code, (value) => {
+    codeVerified.value = false
     if (
       emailMode.value &&
       !ticket.value &&
@@ -203,7 +223,11 @@
         verification_id,
         verification_code: code.value
       })
-      if (current === generation) await finish(result)
+      if (current !== generation) return
+      codeVerified.value = true
+      cueAbort = new AbortController()
+      await waitVerificationSuccessCue(cueAbort.signal)
+      if (current === generation && !cueAbort.signal.aborted) await finish(result)
     })
   }
 
@@ -226,6 +250,7 @@
             :ticket="ticket"
             :username="username"
             :password="password"
+            :completing="completing"
             @success="finish"
             @cancel="cancelFactor"
           />
@@ -266,6 +291,7 @@
                 :address="username"
                 :busy="busy"
                 :verifying="verifying"
+                :verified="codeVerified"
                 :valid="mailbox.valid.value"
                 :remaining="mailbox.remaining.value"
                 :failures="failures"

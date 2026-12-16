@@ -9,18 +9,21 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select';
+import { useLocale } from '@/features/i18n/locale-context';
 import { useFieldContext, useFieldInvalid, type BaseFieldProps } from '@/lib/form-context';
 
 export function SelectField({
   label,
   description,
   required,
-  placeholder = 'Select',
+  placeholder,
   options
 }: BaseFieldProps & {
   placeholder?: string;
   options: { value: string; label: string; disabled?: boolean }[];
 }) {
+  const { pick } = useLocale();
+  const resolvedPlaceholder = placeholder ?? pick('Select', '请选择');
   const field = useFieldContext<string>();
   const isInvalid = useFieldInvalid();
 
@@ -41,7 +44,7 @@ export function SelectField({
           aria-invalid={isInvalid}
           aria-describedby={isInvalid ? `${field.name}-error` : undefined}
         >
-          <SelectValue placeholder={placeholder} />
+          <SelectValue placeholder={resolvedPlaceholder} />
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>

@@ -432,7 +432,7 @@ const facts = computed(() => {
 
 .detail-member :deep(.ant-avatar) {
   flex: none;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 10%);
 }
 

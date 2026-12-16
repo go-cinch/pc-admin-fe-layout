@@ -14,7 +14,7 @@ export default function AuthCodeLabel({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="mb-2 flex items-baseline justify-between gap-4">
+    <div className="code-label-row mb-2 flex items-baseline justify-between gap-4">
       <Label className="mb-0 shrink-0" htmlFor={inputID}>
         {t("security.code")}
       </Label>

@@ -19,6 +19,10 @@ import { useAuth } from "@/context/AuthContext";
 import AuthCodeLabel from "@/components/auth/AuthCodeLabel";
 import AuthPasswordInput from "@/components/auth/AuthPasswordInput";
 import AuthVerificationCodeInput from "@/components/auth/AuthVerificationCodeInput";
+import {
+  isVerificationCodeError,
+  waitVerificationSuccessCue,
+} from "@/components/auth/verificationCodeFeedback";
 import PageMeta from "@/components/common/PageMeta";
 import Button from "@/components/ui/button/Button";
 import Input from "@/components/form/input/InputField";
@@ -31,20 +35,32 @@ export default function VerifyAccount({
   onComplete,
   onCancel,
   onBusy,
+  onStage,
+  completing = false,
 }: {
   kind: "totp" | "email";
   onComplete?: () => Promise<void>;
   onCancel?: () => void;
   onBusy?: (busy: boolean) => void;
+  onStage?: (stage: "password" | "scan" | "recovery") => void;
+  completing?: boolean;
 }) {
   const auth = useAuth();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const draftKey = auth.user?.id ? `tail-email-binding:${auth.user.id}` : "";
   const [passwordRequired, setPasswordRequired] = useState<boolean>();
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => {
+    if (kind !== "email" || !draftKey) return "";
+    try {
+      return sessionStorage.getItem(draftKey) || "";
+    } catch {
+      return "";
+    }
+  });
   const [addressInvalid, setAddressInvalid] = useState(false);
   const [editingEmail, setEditingEmail] = useState(false);
   const [code, setCode] = useState("");
@@ -55,12 +71,49 @@ export default function VerifyAccount({
   const expired = !!expiresAt && expiresAt <= now;
   const [secret, setSecret] = useState("");
   const [uri, setUri] = useState("");
+  const [setupExpired, setSetupExpired] = useState(false);
   const [recovery, setRecovery] = useState<string[]>([]);
   const [copied, setCopied] = useState<"secret" | "recovery">();
   const [copyError, setCopyError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const [error, setError] = useState("");
+  const [codeError, setCodeError] = useState("");
+  const [codeFailures, setCodeFailures] = useState(0);
+  const [codeVerified, setCodeVerified] = useState(false);
   const requestVersion = useRef(0);
+  const setupExpiryTimer = useRef<number | undefined>(undefined);
+  const cueAbort = useRef<AbortController | null>(null);
+
+  const clearDraft = useCallback(() => {
+    if (!draftKey) return;
+    try {
+      sessionStorage.removeItem(draftKey);
+    } catch {
+      /* Optional storage. */
+    }
+  }, [draftKey]);
+
+  const scheduleSetupExpiry = useCallback((expiredAt?: number) => {
+    window.clearTimeout(setupExpiryTimer.current);
+    setSetupExpired(false);
+    if (typeof expiredAt === "number" && Number.isFinite(expiredAt)) {
+      const delay = Math.max(0, expiredAt - Date.now());
+      if (delay === 0) setSetupExpired(true);
+      else
+        setupExpiryTimer.current = window.setTimeout(() => {
+          setSetupExpired(true);
+        }, delay);
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(setupExpiryTimer.current);
+      cueAbort.current?.abort();
+    },
+    [],
+  );
   const applyTicket = useCallback((value: EmailTicket) => {
     setTicket(
       value.verification_id &&
@@ -106,7 +159,7 @@ export default function VerifyAccount({
   const maySkip = isTotp
     ? auth.requirements?.totp_skip_allowed
     : !auth.requirements?.email_binding_required;
-  const keepOpen = busy || recovery.length > 0;
+  const keepOpen = busy || skipping || completing || recovery.length > 0;
 
   useEffect(() => {
     onBusy?.(keepOpen);
@@ -115,18 +168,36 @@ export default function VerifyAccount({
 
   useEffect(() => {
     if (!isTotp) return;
+    if (recovery.length > 0) onStage?.("recovery");
+    else if (secret || passwordRequired === false) onStage?.("scan");
+    else onStage?.("password");
+  }, [isTotp, recovery.length, secret, passwordRequired, onStage]);
+
+  useEffect(() => {
+    if (!isTotp) return;
     let active = true;
     totpRequirements()
       .then(async (status) => {
         if (!active) return;
         setPasswordRequired(status.password_required);
-        if (onboarding && !status.password_required) {
+        if (!status.password_required) {
           setBusy(true);
           try {
             const setup = await beginSetup();
             if (active) {
               setSecret(setup.secret);
               setUri(setup.uri);
+              scheduleSetupExpiry(setup.expired_at);
+            }
+          } catch (err) {
+            if (!active) return;
+            if (
+              err instanceof ApiError &&
+              err.data.error_code === "AUTH_INCORRECT_PASSWORD"
+            ) {
+              setPasswordRequired(true);
+            } else if (!(err instanceof DOMException && err.name === "AbortError")) {
+              setError(err instanceof Error ? err.message : t("errors.network"));
             }
           } finally {
             if (active) setBusy(false);
@@ -139,7 +210,7 @@ export default function VerifyAccount({
     return () => {
       active = false;
     };
-  }, [isTotp, onboarding]);
+  }, [isTotp, scheduleSetupExpiry, t]);
 
   async function advance() {
     if (onComplete) {
@@ -159,6 +230,19 @@ export default function VerifyAccount({
       await action();
     } catch (err) {
       if (
+        isTotp &&
+        !passwordRequired &&
+        err instanceof ApiError &&
+        err.data.error_code === "AUTH_INCORRECT_PASSWORD"
+      ) {
+        setPasswordRequired(true);
+        setSecret("");
+        setUri("");
+        setSetupExpired(false);
+        window.clearTimeout(setupExpiryTimer.current);
+        return;
+      }
+      if (
         !isTotp &&
         err instanceof ApiError &&
         typeof err.data.server_time === "number" &&
@@ -169,16 +253,63 @@ export default function VerifyAccount({
           emailRetryDeadline(err.data.server_time, err.data.retry_at, current),
         );
       }
-      setError(err instanceof Error ? err.message : t("errors.network"));
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        setError(err instanceof Error ? err.message : t("errors.network"));
+      }
     } finally {
       setBusy(false);
     }
   }
 
+  async function refreshQr() {
+    if (busy) return;
+    window.clearTimeout(setupExpiryTimer.current);
+    setCode("");
+    setCodeError("");
+    setCodeFailures(0);
+    setError("");
+    if (passwordRequired) {
+      setSecret("");
+      setUri("");
+      setSetupExpired(false);
+      return;
+    }
+    await run(async () => {
+      const setup = await beginSetup();
+      setSecret(setup.secret);
+      setUri(setup.uri);
+      scheduleSetupExpiry(setup.expired_at);
+    });
+  }
+
   async function sendCode() {
     ++requestVersion.current;
-    applyTicket(await sendEmailCode("bind", { email: email.trim() }));
+    const trimmed = email.trim();
+    const previousId = ticket?.verification_id;
+    let next: EmailTicket;
+    try {
+      next = await sendEmailCode("bind", { email: trimmed });
+    } catch (err) {
+      const status = err instanceof ApiError ? err.status : undefined;
+      if (status && status !== 502 && status !== 504) throw err;
+      const recovered = await readEmailCode("bind", trimmed).catch(
+        () => undefined,
+      );
+      if (
+        recovered?.verification_id &&
+        recovered.verification_id !== previousId &&
+        (!recovered.expired_at || recovered.expired_at > recovered.server_time)
+      ) {
+        next = recovered;
+      } else {
+        throw err;
+      }
+    }
+    applyTicket(next);
     setCode("");
+    setCodeError("");
+    setCodeFailures(0);
+    setCodeVerified(false);
   }
 
   async function copy(value: "secret" | "recovery") {
@@ -202,12 +333,8 @@ export default function VerifyAccount({
       : t(ticket ? "security.resend" : "security.send");
   const sendButton = (
     <button
-      className={
-        onboarding
-          ? "h-8 self-end text-sm text-brand-500 hover:text-brand-600 disabled:text-gray-400 dark:hover:text-brand-400"
-          : "h-10 shrink-0 rounded-md border border-gray-300 px-4 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
-      }
-      disabled={busy || !addressValid || cooldown > now}
+      className="h-8 justify-self-end self-end text-sm text-brand-500 hover:text-brand-600 disabled:text-gray-400 dark:hover:text-brand-400"
+      disabled={busy || skipping || !addressValid || cooldown > now}
       type="button"
       onClick={() => void run(sendCode)}
     >
@@ -224,33 +351,56 @@ export default function VerifyAccount({
     : passwordRequired && secret
       ? 1
       : 0;
-  let submitLabel = "security.send";
+  let submitLabel = "security.next";
   if (isTotp)
     submitLabel = secret
       ? "security.confirm"
       : onboarding
         ? "security.authenticatorStep"
         : "security.setup";
-  else if (ticket || !onboarding)
+  else if (ticket)
     submitLabel = onboarding ? "security.confirmLinkEmail" : "security.confirm";
   if (recovery.length) submitLabel = "security.recoveryCodesSaved";
 
   const form = (
     <form
       data-testid={isTotp ? "totp-enrollment" : "email-binding"}
-      aria-busy={busy || (isTotp && passwordRequired === undefined)}
+      aria-busy={busy || skipping || (isTotp && passwordRequired === undefined)}
       className={
         onboarding
           ? `mx-auto flex w-full flex-col gap-4 ${isTotp && !recovery.length ? "max-w-sm" : "max-w-md"}`
           : "grid w-full max-w-110 gap-4"
       }
-      noValidate={onboarding && !isTotp}
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         if (!isTotp && !ticket && !addressValid) {
           setAddressInvalid(true);
           return;
         }
+        if (isTotp && secret) {
+          if (setupExpired) return;
+          if (!/^\d{6}$/.test(code)) {
+            setError("");
+            setCodeError(t("security.codeRequired"));
+            setCodeFailures((n) => n + 1);
+            return;
+          }
+        } else if (!isTotp && ticket?.verification_id) {
+          if (expiresAt > 0 && expiresAt <= Date.now()) {
+            setError("");
+            setCodeError(t("security.codeExpired"));
+            setCodeFailures((n) => n + 1);
+            return;
+          }
+          if (!/^\d{6}$/.test(code)) {
+            setError("");
+            setCodeError(t("security.codeRequired"));
+            setCodeFailures((n) => n + 1);
+            return;
+          }
+        }
+        setCodeError("");
         void run(async () => {
           if (recovery.length) return advance();
           if (isTotp) {
@@ -262,24 +412,69 @@ export default function VerifyAccount({
               setShowPassword(false);
               setSecret(setup.secret);
               setUri(setup.uri);
+              setCodeError("");
+              setCodeFailures(0);
+              scheduleSetupExpiry(setup.expired_at);
             } else {
-              if (code.length !== 6)
-                throw new Error(t("security.codeRequired"));
-              const session = await confirmSetup(code);
-              acceptSession(session);
-              setRecovery(session.recovery_codes);
-              setCode("");
-              setSecret("");
-              setUri("");
+              if (setupExpired) return;
+              try {
+                const session = await confirmSetup(code);
+                acceptSession(session);
+                window.clearTimeout(setupExpiryTimer.current);
+                setSetupExpired(false);
+                setCodeError("");
+                setCodeFailures(0);
+                setCodeVerified(true);
+                const controller = new AbortController();
+                cueAbort.current = controller;
+                await waitVerificationSuccessCue(controller.signal);
+                if (controller.signal.aborted) return;
+                setCodeVerified(false);
+                setRecovery(session.recovery_codes);
+                setCode("");
+                setSecret("");
+                setUri("");
+              } catch (err) {
+                if (isVerificationCodeError(err)) {
+                  setCodeError(
+                    err instanceof Error ? err.message : t("errors.network"),
+                  );
+                  setCodeFailures((n) => n + 1);
+                  return;
+                }
+                throw err;
+              }
             }
           } else if (ticket?.verification_id) {
             if (expiresAt > 0 && expiresAt <= Date.now()) return;
-            if (code.length !== 6) throw new Error(t("security.codeRequired"));
-            acceptSession(
-              await bindEmail(email.trim(), ticket.verification_id, code),
-            );
-            await advance();
-          } else if (onboarding && addressValid) await sendCode();
+            try {
+              const session = await bindEmail(
+                email.trim().toLowerCase(),
+                ticket.verification_id,
+                code,
+              );
+              acceptSession(session);
+              clearDraft();
+              setCodeError("");
+              setCodeFailures(0);
+              setCodeVerified(true);
+              const controller = new AbortController();
+              cueAbort.current = controller;
+              await waitVerificationSuccessCue(controller.signal);
+              if (controller.signal.aborted) return;
+              setCodeVerified(false);
+              await advance();
+            } catch (err) {
+              if (isVerificationCodeError(err)) {
+                setCodeError(
+                  err instanceof Error ? err.message : t("errors.network"),
+                );
+                setCodeFailures((n) => n + 1);
+                return;
+              }
+              throw err;
+            }
+          } else if (addressValid) await sendCode();
         });
       }}
     >
@@ -379,7 +574,7 @@ export default function VerifyAccount({
           {secret && (
             <div className="grid justify-items-center gap-3">
               {uri && (
-                <div className="totp-qr-frame rounded-lg border border-gray-200 bg-white p-1 dark:border-gray-700">
+                <div className="totp-qr-frame relative rounded-lg border border-gray-200 bg-white p-1 dark:border-gray-700">
                   <QRCodeCanvas
                     value={uri}
                     level="M"
@@ -388,6 +583,19 @@ export default function VerifyAccount({
                     role="img"
                     aria-label={t("security.scanAuthenticator")}
                   />
+                  {setupExpired && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-lg bg-white/92 text-sm text-gray-800">
+                      <span>{t("security.qrExpired")}</span>
+                      <Button
+                        size="compact"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void refreshQr()}
+                      >
+                        {t("security.refreshQr")}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
               <details className="group w-full">
@@ -408,6 +616,7 @@ export default function VerifyAccount({
                   <button
                     type="button"
                     data-testid="totp-copy-secret"
+                    disabled={setupExpired}
                     aria-label={t(
                       copied === "secret"
                         ? "security.copied"
@@ -431,56 +640,53 @@ export default function VerifyAccount({
               </details>
             </div>
           )}
-          {!isTotp && (!onboarding || !ticket) && (
+          {!isTotp && !ticket && (
             <div>
               <Label htmlFor="bind-email">
                 {t(onboarding ? "security.email" : "security.emailAddress")}
               </Label>
-              <div
-                className={
-                  onboarding
-                    ? undefined
-                    : "grid items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]"
-                }
-              >
-                <Input
-                  id="bind-email"
-                  type="email"
-                  required
-                  disabled={busy}
-                  autoComplete="email"
-                  autoCapitalize="none"
-                  aria-invalid={addressInvalid || undefined}
-                  error={addressInvalid}
-                  hint={addressInvalid ? t("mail.recipientInvalid") : undefined}
-                  spellCheck={false}
-                  placeholder="name@example.com"
-                  value={email}
-                  onChange={(event) => {
-                    setEmail(event.target.value);
-                    setAddressInvalid(false);
-                    setTicket(undefined);
-                    setCooldown(0);
-                    setExpiresAt(0);
-                    setCode("");
-                    setEditingEmail(false);
-                  }}
-                  onBlur={() =>
-                    setAddressInvalid(!!email.trim() && !addressValid)
+              <Input
+                id="bind-email"
+                type="email"
+                required
+                disabled={busy}
+                autoComplete="email"
+                autoCapitalize="none"
+                aria-invalid={addressInvalid || undefined}
+                error={addressInvalid}
+                hint={addressInvalid ? t("mail.recipientInvalid") : undefined}
+                spellCheck={false}
+                placeholder="name@example.com"
+                value={email}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setEmail(next);
+                  if (draftKey) {
+                    try {
+                      sessionStorage.setItem(draftKey, next);
+                    } catch {
+                      /* Optional storage. */
+                    }
                   }
-                  onKeyDown={(event) => {
-                    if (onboarding || event.key !== "Enter") return;
-                    event.preventDefault();
-                    if (addressValid && cooldown <= now) void run(sendCode);
-                  }}
-                />
-                {!onboarding && sendButton}
-              </div>
+                  setAddressInvalid(false);
+                  setTicket(undefined);
+                  setCooldown(0);
+                  setExpiresAt(0);
+                  setCode("");
+                  setCodeError("");
+                  setCodeFailures(0);
+                  setCodeVerified(false);
+                  setEditingEmail(false);
+                }}
+                onBlur={() =>
+                  setAddressInvalid(!!email.trim() && !addressValid)
+                }
+              />
             </div>
           )}
-          {(secret || (!isTotp && (ticket || !onboarding))) && (
+          {(secret || (!isTotp && ticket)) && (
             <div>
-              {onboarding && !isTotp ? (
+              {!isTotp ? (
                 <AuthCodeLabel
                   account={email}
                   inputID="bind-code"
@@ -490,6 +696,9 @@ export default function VerifyAccount({
                     setEditingEmail(true);
                     setTicket(undefined);
                     setCode("");
+                    setCodeError("");
+                    setCodeFailures(0);
+                    setCodeVerified(false);
                     setError("");
                   }}
                 />
@@ -498,14 +707,28 @@ export default function VerifyAccount({
               )}
               <AuthVerificationCodeInput
                 id="bind-code"
-                disabled={busy || (!isTotp && (!ticket || expired))}
-                autoFocus={onboarding && !isTotp}
-                compact={!onboarding && !isTotp}
+                disabled={
+                  busy ||
+                  codeVerified ||
+                  (isTotp ? setupExpired : !ticket || expired)
+                }
+                autoFocus={!isTotp}
                 name={isTotp ? "totp_code" : "email_binding_code"}
-                error={!!error}
+                error={Boolean(codeError || (!isTotp && ticket && expired))}
+                success={codeVerified}
+                animationAttempt={codeFailures}
+                hiddenHint
+                hint={
+                  !isTotp && ticket && expired
+                    ? t("security.codeExpired")
+                    : codeError
+                }
                 value={code}
                 onChange={(next) => {
                   setCode(next);
+                  setCodeError("");
+                  setCodeFailures(0);
+                  setCodeVerified(false);
                   setError("");
                 }}
               />
@@ -523,17 +746,12 @@ export default function VerifyAccount({
           {t("security.copied")}
         </span>
       )}
-      {!isTotp && ticket && expired && (
-        <p role="status" className="text-sm text-error-600">
-          {t("security.codeExpired")}
-        </p>
-      )}
       {error && (
         <p role="alert" className="text-sm text-error-600 dark:text-error-400">
           {error}
         </p>
       )}
-      {onboarding && !isTotp && ticket && sendButton}
+      {!isTotp && ticket && sendButton}
       <div
         className={onboarding ? "grid" : "flex flex-wrap items-center gap-3"}
       >
@@ -541,7 +759,10 @@ export default function VerifyAccount({
           <button
             className={`h-8 rounded-md px-3 text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 ${isTotp ? "" : "order-last"}`}
             disabled={busy}
-            onClick={onCancel}
+            onClick={() => {
+              if (!isTotp) clearDraft();
+              onCancel();
+            }}
             type="button"
           >
             {t("common.cancel")}
@@ -551,16 +772,30 @@ export default function VerifyAccount({
           className={onboarding ? "h-11 rounded-sm!" : "h-8 w-fit rounded-md!"}
           data-testid={recovery.length ? "totp-save-recovery" : undefined}
           type="submit"
+          startIcon={
+            busy || completing ? (
+              <span
+                aria-hidden="true"
+                className="size-4 rounded-full border-2 border-current border-e-transparent motion-safe:animate-spin"
+              />
+            ) : undefined
+          }
           disabled={
             busy ||
-            (isTotp && passwordRequired === undefined) ||
+            skipping ||
+            completing ||
+            (isTotp && (passwordRequired === undefined || (Boolean(secret) && setupExpired))) ||
             (!isTotp &&
               (ticket
                 ? expired || (!onboarding && code.length !== 6)
-                : !onboarding || cooldown > now))
+                : (!onboarding && !addressValid) || cooldown > now))
           }
         >
-          {t(submitLabel)}
+          {!isTotp && !ticket && cooldown > now
+            ? t("security.resendInSeconds", {
+                count: Math.ceil((cooldown - now) / 1000),
+              })
+            : t(submitLabel)}
         </Button>
         {!onboarding && recovery.length > 0 && (
           <Button
@@ -588,22 +823,37 @@ export default function VerifyAccount({
       {onboarding && maySkip && !recovery.length && (
         <button
           type="button"
-          className="h-8 text-sm text-brand-500 hover:text-brand-600 disabled:opacity-50 dark:hover:text-brand-400"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
+          className="inline-flex h-8 items-center justify-center gap-2 text-sm text-brand-500 hover:text-brand-600 disabled:opacity-50 dark:hover:text-brand-400"
+          disabled={busy || skipping}
+          onClick={async () => {
+            if (busy || skipping) return;
+            setSkipping(true);
+            setError("");
+            try {
               await skipStep(kind);
               await advance();
-            })
-          }
+            } catch (err) {
+              if (!(err instanceof DOMException && err.name === "AbortError")) {
+                setError(err instanceof Error ? err.message : t("errors.network"));
+              }
+            } finally {
+              setSkipping(false);
+            }
+          }}
         >
+          {skipping && (
+            <span
+              aria-hidden="true"
+              className="size-3.5 rounded-full border-2 border-current border-e-transparent motion-safe:animate-spin"
+            />
+          )}
           {t("security.skip")}
         </button>
       )}
       {!onComplete && (
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || skipping}
           className="h-8 text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50 dark:text-gray-400 dark:hover:text-gray-200"
           onClick={() =>
             void run(async () => {

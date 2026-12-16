@@ -8,6 +8,7 @@
   import PasswordStrength from '@/components/business/auth/PasswordStrength.vue'
   import PointCaptcha from '@/components/business/auth/PointCaptcha.vue'
   import { useUserStore } from '@/store/modules/user'
+  import { usePermissions } from '@/composables/use-permissions'
   import { $t } from '@/locales'
   import SecurityMethods from './SecurityMethods.vue'
   import ProfileCenter from './ProfileCenter.vue'
@@ -17,13 +18,15 @@
   defineOptions({ name: 'Profile' })
 
   const store = useUserStore()
+  const { hasButton, hasProfileAction } = usePermissions()
   const formRef = ref<FormInstance>()
   const passwordSection = ref<InstanceType<typeof ProfileSecuritySection>>()
   const submitting = ref(false)
   const captcha = ref<PointCaptchaChallenge>()
   const passwordOpen = ref(false)
-  const canChangePassword = computed(() =>
-    store.info.permission?.profile_actions?.includes('change_password')
+  const canChangePassword = computed(
+    () =>
+      hasButton('admin:btn:account:profile:change-password') && hasProfileAction('change_password')
   )
   const form = reactive({
     oldPassword: '',
@@ -90,14 +93,21 @@
       )
       resetPasswordForm()
       ElMessage.success($t('profile.password.success'))
-      await store.logOut()
+      await store.logOut(false)
     } catch (error) {
       const data =
         error instanceof AxiosError
-          ? (error.response?.data as { captcha?: PointCaptchaChallenge; msg?: string })
+          ? (error.response?.data as {
+              captcha_required?: boolean
+              captcha?: PointCaptchaChallenge
+              msg?: string
+            })
           : undefined
-      if (data?.captcha) {
+      if (data?.captcha_required && data.captcha) {
         captcha.value = data.captcha
+        form.points = []
+      } else if (data) {
+        captcha.value = undefined
         form.points = []
       }
     } finally {
@@ -111,7 +121,7 @@
 <template>
   <div class="profile-page">
     <ProfileCenter>
-      <SecurityMethods>
+      <SecurityMethods :can-change-password="canChangePassword">
         <template #password>
           <ProfileSecuritySection
             v-if="canChangePassword"

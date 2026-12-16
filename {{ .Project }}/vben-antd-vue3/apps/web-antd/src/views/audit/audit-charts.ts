@@ -33,11 +33,12 @@ export function activityOption(
       color: [primary, failure],
       animationDuration: 200,
       tooltip: { trigger: 'axis', renderMode: 'richText' },
-      grid: { left: 75, right: 20, top: 12, bottom: 26 },
+      grid: { left: 16, right: 20, top: 12, bottom: 26, containLabel: true },
       xAxis: { type: 'value', minInterval: 1 },
       yAxis: {
         type: 'category',
         inverse: true,
+        axisLabel: { interval: 0 },
         data: summary?.modules?.map((m) => $t(`audit.modules.${m.name}`)) ?? [],
       },
       series: visibleSeries([

@@ -2,7 +2,7 @@
 import { useEffect } from 'react';
 import { useTheme } from 'next-themes';
 import { useThemeConfig } from '@/components/themes/active-theme';
-import { THEMES } from '@/components/themes/theme.config';
+import { DEFAULT_THEME, THEMES } from '@/components/themes/theme.config';
 import { usePreferences } from './context';
 
 export function ApplyTheme() {
@@ -16,13 +16,19 @@ export function ApplyTheme() {
       setTheme(mode === 'auto' ? 'system' : mode);
   }, [mode, setTheme]);
   useEffect(() => {
-    if (typeof palette === 'string' && THEMES.some((theme) => theme.value === palette))
+    if (typeof palette === 'string' && THEMES.some((theme) => theme.value === palette)) {
       setActiveTheme(palette);
-  }, [palette, setActiveTheme]);
+    } else if (palette === undefined && settings.theme) {
+      setActiveTheme(DEFAULT_THEME);
+    }
+  }, [palette, settings.theme, setActiveTheme]);
   useEffect(() => {
     const radius = settings.theme?.radius;
-    if (typeof radius === 'string' && ['0', '0.25', '0.5', '0.75', '1'].includes(radius))
+    if (typeof radius === 'string' && ['0', '0.25', '0.5', '0.75', '1'].includes(radius)) {
       document.documentElement.style.setProperty('--radius', radius + 'rem');
+    } else {
+      document.documentElement.style.removeProperty('--radius');
+    }
   }, [settings.theme?.radius]);
   return null;
 }

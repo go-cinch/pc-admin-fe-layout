@@ -24,6 +24,7 @@
 
   import {
     actionResourceBindings,
+    isResourceHidden,
     permissionOperations,
     resolveResourceBindings,
     resolveResourceSelectionConfig,
@@ -430,6 +431,9 @@
           <template #title="node">
             <span
               class="resource-title"
+              :class="{
+                'is-hidden': !node.referenceTarget && isResourceHidden(catalog.resources, node.key)
+              }"
               :data-permission-resource-key="node.referenceTarget ? undefined : node.key"
               :title="breadcrumb(node.referenceTarget ?? node.key)"
             >
@@ -691,6 +695,11 @@
     line-height: 22px;
     white-space: normal;
   }
+  .resource-title.is-hidden {
+    color: var(--el-text-color-secondary);
+    opacity: 0.72;
+    border-bottom: 1px dashed color-mix(in srgb, var(--el-border-color) 85%, transparent);
+  }
   .reference-tag {
     display: inline-flex;
     align-items: center;
@@ -906,14 +915,14 @@
   .read-only .feature-options {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
   }
-  .read-only :deep(.el-checkbox-disabled > span:last-child) {
+  .read-only :deep(.el-checkbox.is-disabled .el-checkbox__label) {
     color: var(--el-text-color-primary);
   }
-  .read-only :deep(.el-checkbox-disabled.el-checkbox-checked .el-checkbox-inner) {
+  .read-only :deep(.el-checkbox.is-disabled.is-checked .el-checkbox__inner) {
     border-color: var(--el-color-primary);
     background-color: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
   }
-  .read-only :deep(.el-checkbox-disabled.el-checkbox-checked .el-checkbox-inner::after) {
+  .read-only :deep(.el-checkbox.is-disabled.is-checked .el-checkbox__inner::after) {
     border-color: var(--el-color-primary);
   }
   @media (max-width: 640px) {

@@ -536,7 +536,7 @@
         transition: color 0.2s ease;
 
         &:hover {
-          color: var(--ElColor-primary);
+          color: var(--el-color-primary);
         }
 
         span {

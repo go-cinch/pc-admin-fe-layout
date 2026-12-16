@@ -115,21 +115,45 @@
         :label="option.value"
         :value="option.value"
       >
-        <span>{{ option.value }}</span
-        ><ElButton
-          v-if="source === 'history'"
-          link
-          :aria-label="$t('pc.system.suggestions.removeHistory', { value: option.value })"
-          @mousedown.stop.prevent
-          @click.stop="
-            () => {
-              emit('removeHistory', option.value)
-              filter(query)
-            }
-          "
-          ><ArtSvgIcon icon="lucide:x"
-        /></ElButton>
+        <div class="multi-value-option">
+          <span class="multi-value-option-label" :title="option.value">{{ option.value }}</span>
+          <ElButton
+            v-if="source === 'history'"
+            link
+            class="multi-value-option-remove"
+            :aria-label="$t('pc.system.suggestions.removeHistory', { value: option.value })"
+            @mousedown.stop.prevent
+            @click.stop="
+              () => {
+                emit('removeHistory', option.value)
+                filter(query)
+              }
+            "
+            ><ArtSvgIcon icon="lucide:x"
+          /></ElButton>
+        </div>
       </ElOption>
     </ElOptionGroup>
   </ElSelect>
 </template>
+<style scoped>
+  .multi-value-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .multi-value-option-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .multi-value-option-remove {
+    flex: none;
+    padding: 2px;
+  }
+</style>

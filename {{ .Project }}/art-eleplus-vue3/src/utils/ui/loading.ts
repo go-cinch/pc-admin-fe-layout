@@ -36,7 +36,7 @@ import { fourDotsSpinnerSvg } from '@/assets/svg/loading'
  */
 const getLoadingBackground = (): string => {
   const isDark = document.documentElement.classList.contains('dark')
-  return isDark ? 'rgba(7, 7, 7, 0.85)' : '#fff'
+  return isDark ? 'rgba(13, 14, 18, 0.88)' : 'rgba(255, 255, 255, 0.92)'
 }
 
 const DEFAULT_LOADING_CONFIG = {
@@ -73,12 +73,20 @@ export const loadingService = {
   },
 
   /**
+   * 当前是否处于 loading 状态
+   */
+  isLoading(): boolean {
+    return loadingInstance !== null
+  },
+
+  /**
    * 隐藏 loading
    */
   hideLoading(): void {
     if (loadingInstance) {
-      loadingInstance.close()
+      const instance = loadingInstance
       loadingInstance = null
+      instance.close()
     }
   }
 }

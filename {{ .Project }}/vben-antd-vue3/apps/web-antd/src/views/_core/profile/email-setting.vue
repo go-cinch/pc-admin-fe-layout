@@ -234,7 +234,7 @@ onDeactivated(() => {
 
 <style scoped>
 .email-binding-cue {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   border-color: hsl(var(--primary));
   animation: email-binding-cue 450ms ease-out 2;
 }

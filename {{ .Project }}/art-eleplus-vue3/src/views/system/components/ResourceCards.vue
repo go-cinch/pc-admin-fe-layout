@@ -71,7 +71,9 @@
       :disabled="loading || !selectable.length"
       :aria-label="$t('pc.system-insights.selectAllPage')"
       @change="(checked) => emit('selectAll', checked === true)"
-    />
+    >
+      {{ $t('pc.system-insights.selectAllPage') }}
+    </ElCheckbox>
     <span v-if="selected.length">
       {{ $t('pc.system-insights.selected', { count: selected.length }) }}
     </span>
@@ -83,12 +85,44 @@
   >
     <div v-if="loading" class="card-grid" aria-busy="true">
       <ElCard v-for="id in 10" :key="id" class="resource-card" shadow="never">
-        <div class="card-content">
-          <ElSkeleton animated :rows="resource === 'dictionary' ? 7 : 5" />
-        </div>
-        <div class="card-footer">
-          <ElSkeleton animated :rows="2" />
-        </div>
+        <ElSkeleton animated style="display: contents">
+          <template #template>
+            <div class="card-content">
+              <div class="card-head">
+                <ElSkeletonItem variant="rect" style="width: 40px; height: 40px; border-radius: 6px; flex: none" />
+                <div class="card-identity">
+                  <ElSkeletonItem variant="text" style="width: 72%; height: 16px" />
+                  <ElSkeletonItem variant="text" style="width: 48%; height: 12px; margin-top: 8px" />
+                </div>
+                <ElSkeletonItem variant="rect" style="width: 16px; height: 16px; border-radius: 4px; flex: none" />
+              </div>
+              <div class="card-skeleton-body">
+                <ElSkeletonItem variant="text" style="width: 58%; height: 22px" />
+                <div class="card-skeleton-pills">
+                  <ElSkeletonItem variant="rect" style="width: 64px; height: 22px; border-radius: 4px" />
+                  <ElSkeletonItem variant="rect" style="width: 78px; height: 22px; border-radius: 4px" />
+                  <ElSkeletonItem variant="rect" style="width: 52px; height: 22px; border-radius: 4px" />
+                </div>
+                <ElSkeletonItem
+                  v-if="resource === 'dictionary'"
+                  variant="rect"
+                  style="width: 100%; height: 84px; border-radius: 6px"
+                />
+                <ElSkeletonItem v-else variant="text" style="width: 82%; height: 13px" />
+              </div>
+            </div>
+            <div class="card-footer">
+              <div class="card-skeleton-dates">
+                <ElSkeletonItem variant="text" style="width: 100%; height: 12px" />
+                <ElSkeletonItem variant="text" style="width: 88%; height: 12px" />
+              </div>
+              <div class="card-actions">
+                <ElSkeletonItem variant="text" style="width: 36px; height: 14px" />
+                <ElSkeletonItem variant="text" style="width: 36px; height: 14px" />
+              </div>
+            </div>
+          </template>
+        </ElSkeleton>
       </ElCard>
     </div>
     <ElEmpty v-else-if="!cards.length" :description="$t('pc.system-cards.empty')" />
@@ -109,17 +143,18 @@
               <ArtSvgIcon :icon="resourceIcons[resource]" />
             </span>
             <div class="card-identity">
-              <h3>
+              <h3 :title="name">
                 <ElButton
                   text
                   class="record-name"
+                  :title="name"
                   :disabled="!canDetail"
                   @click="emit('detail', record)"
                 >
                   {{ name }}
                 </ElButton>
               </h3>
-              <p>{{ identifier }}</p>
+              <p :title="String(identifier ?? '')">{{ identifier }}</p>
             </div>
             <ElCheckbox
               :disabled="!canSelectRecord(record)"
@@ -149,6 +184,7 @@
                   .filter(Boolean)"
                 :key="rule"
                 effect="plain"
+                :title="rule"
                 :type="record.category === 0 ? 'primary' : 'success'"
               >
                 {{ rule }}
@@ -187,6 +223,7 @@
                 :key="action.code"
                 size="small"
                 effect="plain"
+                :title="action.name || catalogLabel('actions', action.code)"
               >
                 {{ action.name || catalogLabel('actions', action.code) }}
               </ElTag>
@@ -227,6 +264,7 @@
             <ElButton
               v-if="canEdit && canEditRecord(record)"
               link
+              type="primary"
               size="small"
               @click="emit('edit', record)"
             >
@@ -259,15 +297,31 @@
   }
 
   .resource-cards {
-    height: clamp(360px, 52vh, 620px);
-    overflow: auto;
-    scrollbar-gutter: stable;
+    min-width: 0;
   }
 
   .card-grid {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 16px;
+  }
+
+  .card-skeleton-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .card-skeleton-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .card-skeleton-dates {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
 
   @media (max-width: 1200px) {
@@ -283,7 +337,8 @@
   }
 
   .resource-card {
-    height: var(--card-height);
+    min-height: var(--card-height);
+    height: 100%;
   }
 
   .resource-card.is-selected {
@@ -301,8 +356,8 @@
   .card-content {
     flex: 1;
     min-height: 0;
-    padding: 20px;
-    overflow: auto;
+    padding: 18px 18px 16px;
+    overflow: visible;
   }
 
   .card-head {
@@ -323,7 +378,7 @@
     width: 40px;
     height: 40px;
     font-size: 20px;
-    color: var(--el-color-primary);
+    color: var(--art-primary-text, var(--el-color-primary));
     background: var(--el-color-primary-light-9);
     border-radius: var(--el-border-radius-base);
   }
@@ -352,12 +407,19 @@
 
   .record-name :deep(span) {
     min-width: 0;
-    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: break-word;
+    word-break: break-word;
   }
 
   .card-identity p {
     margin: 4px 0 0;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .card-state {
@@ -403,7 +465,7 @@
   }
 
   .card-members .el-avatar {
-    color: var(--el-color-primary);
+    color: var(--art-primary-text, var(--el-color-primary));
     background: var(--el-color-primary-light-9);
   }
 
@@ -427,8 +489,15 @@
     height: auto;
     padding: 3px 7px;
     line-height: 1.5;
-    overflow-wrap: anywhere;
-    white-space: normal;
+    overflow: hidden;
+  }
+
+  .card-tags :deep(.el-tag__content) {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .card-footer {
@@ -446,15 +515,20 @@
 
   .card-dates div {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 4px 8px;
     justify-content: space-between;
+  }
+
+  .card-dates dt {
+    white-space: nowrap;
   }
 
   .card-dates dd {
     margin: 0;
     margin-inline-start: auto;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
     text-align: end;
   }
 

@@ -506,7 +506,7 @@ const compactItems = computed(() =>
                 "
                 @click="emit('group', group)"
               >
-                <span class="bar-label">{{ group.name }}</span
+                <span class="bar-label" :title="group.name">{{ group.name }}</span
                 ><span class="bar-track"
                   ><i
                     :style="{ width: `${(group.count / groupMaximum) * 100}%` }"
@@ -529,7 +529,14 @@ const compactItems = computed(() =>
                 data-testid="management-role-group"
                 @click="emit('permissionGroup', group.name)"
               >
-                <span class="bar-label">{{
+                <span
+                  class="bar-label"
+                  :title="
+                    group.name
+                      ? catalogLabel('groups', group.name)
+                      : $t('system-insights.ungrouped')
+                  "
+                  >{{
                   group.name
                     ? catalogLabel('groups', group.name)
                     : $t('system-insights.ungrouped')
@@ -1023,13 +1030,15 @@ button:disabled {
 
 .group-bar[aria-pressed='true'] .bar-label,
 .group-bar[aria-pressed='true'] strong {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .bar-label {
   min-width: 0;
+  overflow: hidden;
   color: hsl(var(--muted-foreground));
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bar-track {
@@ -1097,7 +1106,7 @@ button:disabled {
   padding: 4px 0;
   font-size: 11px;
   line-height: 1.5;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   text-align: left;
   text-underline-offset: 4px;
   cursor: pointer;
@@ -1151,7 +1160,7 @@ button:disabled {
 }
 
 .compact-filters button[aria-pressed='true'] {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 7%);
   border-color: hsl(var(--primary) / 30%);
 }

@@ -201,7 +201,7 @@ defineExpose({ open });
           class="rounded-md px-3 py-1.5 text-sm transition-colors"
           :class="
             region === item
-              ? 'bg-primary/10 text-primary'
+              ? 'bg-primary/10 text-primary-text'
               : 'text-muted-foreground hover:bg-accent'
           "
           :aria-pressed="region === item"
@@ -241,7 +241,7 @@ defineExpose({ open });
         >
           <button
             type="button"
-            class="text-primary rounded-md border px-4 py-2"
+            class="text-primary-text rounded-md border px-4 py-2"
             @click="loadOptions"
           >
             {{ $t('ui.widgets.timezone.retry') }}

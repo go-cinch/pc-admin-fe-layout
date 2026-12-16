@@ -17,21 +17,35 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/features/auth/auth-context';
 import { request } from '@/features/auth/api';
 import { useLocale } from '@/features/i18n/locale-context';
+import { useCatalogLabels } from '@/features/permissions/catalog-context';
 import { adminDate } from '@/features/admin/model';
 import { useDefaultPageSize } from '@/features/admin/page-size';
 import ResultToolbar, { type Density } from '@/features/system/components/result-toolbar';
 import ResultPagination from '@/features/system/components/result-pagination';
+import { StyledSelect } from '@/features/system/components/record-selects';
 import { cn } from '@/lib/utils';
 import {
-  emptyContent,
   cleanContent,
-  mailLocales,
+  cleanNames,
+  emptyContent,
+  emptyTranslation,
+  enabledMailLanguages,
+  enabledMailLocales,
+  mailLanguageLabel,
+  normalizeContent,
+  normalizeNames,
   parameterNames,
   previewDocument,
   renderSubject,
+  resolveTemplateName,
   validateTemplate,
-  templateIDPattern
+  type MailLanguageOption
 } from './content';
+import {
+  clearMailTemplateEditorLocalePreference,
+  readMailTemplateEditorViewPreferences,
+  writeMailTemplateEditorViewPreferences
+} from './editor-view-preferences';
 import type {
   MailCategory,
   MailLocale,
@@ -42,10 +56,15 @@ import type {
 import en from './en-US.json';
 import zh from './zh-CN.json';
 
-const categories: MailCategory[] = ['verification', 'confirmation', 'security', 'notification'];
+const categories: MailCategory[] = [
+  'verification',
+  'confirmation',
+  'security',
+  'recovery',
+  'notification'
+];
 const route = '/system/mail-template';
 const service = '/mail-template';
-const selectClass = 'h-9 rounded-md border bg-background px-3 text-sm';
 const templateColumns = [
   'templateID',
   'name',
@@ -72,11 +91,16 @@ export function MailTemplates() {
 function TemplateList() {
   const t = useText(),
     can = useGrants(),
+    auth = useAuth(),
     router = useRouter();
+  const { catalog } = useCatalogLabels();
   const defaultSize = useDefaultPageSize();
   const [sizeOverride, setSize] = useState<number>();
   const size = sizeOverride ?? defaultSize;
-  const { pick, timezone } = useLocale();
+  const { locale, pick, timezone } = useLocale();
+  const enabledLocales = useMemo(() => enabledMailLocales(catalog?.locales), [catalog?.locales]);
+  const defaultLocale = catalog?.default_locale || 'zh-CN';
+  const owner = auth.user?.id;
   const [query, setQuery] = useState(''),
     [term, setTerm] = useState(''),
     [history, setHistory] = useState<string[]>([]),
@@ -115,8 +139,16 @@ function TemplateList() {
     window.addEventListener('keydown', exit);
     return () => window.removeEventListener('keydown', exit);
   }, [fullscreen]);
-  const pending = useRef<{ id: string; key: string } | null>(null);
-  const open = (id: number) => router.push(route + '?template=' + id);
+  const pending = useRef<{
+    id: string;
+    names: Record<string, string>;
+    content: ReturnType<typeof emptyContent>;
+    key: string;
+  } | null>(null);
+  const open = (id: number) => {
+    clearMailTemplateEditorLocalePreference({ owner });
+    router.push(route + '?template=' + id);
+  };
   useEffect(() => {
     let current = true;
     // oxlint-disable-next-line react/set-state-in-effect -- Clear stale rows when the filter or page changes.
@@ -140,16 +172,30 @@ function TemplateList() {
     if (busy) return;
     setBusy(true);
     setError('');
-    pending.current ??= { id: 'draft.' + crypto.randomUUID(), key: crypto.randomUUID() };
+    if (!pending.current) {
+      const initialLocale = enabledLocales.includes(locale)
+        ? locale
+        : enabledLocales.includes(defaultLocale)
+          ? defaultLocale
+          : (enabledLocales[0] ?? 'zh-CN');
+      pending.current = {
+        id: 'draft.' + crypto.randomUUID(),
+        names: Object.fromEntries(
+          enabledLocales.map((tag) => [tag, tag === initialLocale ? t('untitled') : ''])
+        ),
+        content: emptyContent(enabledLocales),
+        key: crypto.randomUUID()
+      };
+    }
     try {
       const draft = await request<MailTemplate>(service, {
         method: 'POST',
         headers: { 'x-idempotent': pending.current.key },
         body: JSON.stringify({
           template_id: pending.current.id,
-          name: t('untitled'),
+          names: pending.current.names,
           category: 'notification',
-          content: emptyContent()
+          content: pending.current.content
         })
       });
       pending.current = null;
@@ -184,24 +230,25 @@ function TemplateList() {
           onSearch={search}
           onRemoveHistory={(value) => setHistory((history) => history.filter((item) => item !== value))}
         />
-        <label className='flex w-full items-center gap-2 text-sm sm:w-auto'>
-          {t('category')}
-          <select
-            className={cn(selectClass, 'min-w-0 flex-1 sm:w-40')}
+        <div className='flex w-full items-center gap-2 text-sm sm:w-auto'>
+          <Label htmlFor='mail-template-category' className='shrink-0 whitespace-nowrap'>
+            {t('category')}
+          </Label>
+          <StyledSelect
+            id='mail-template-category'
+            ariaLabel={t('category')}
+            className='min-w-0 flex-1 sm:w-44 sm:flex-none'
             value={category}
-            onChange={(e) => {
-              setCategory(e.target.value);
+            onChange={(value) => {
+              setCategory(value);
               setPage(1);
             }}
-          >
-            <option value=''>{t('selectCategory')}</option>
-            {categories.map((c) => (
-              <option value={c} key={c}>
-                {t(c)}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={[
+              { value: '', label: t('selectCategory') },
+              ...categories.map((c) => ({ value: c, label: t(c) }))
+            ]}
+          />
+        </div>
         <div className='ms-auto flex flex-wrap items-center gap-2'>
           <Button
             type='button'
@@ -268,15 +315,15 @@ function TemplateList() {
             </Button>
           </div>
         )}
-        <div className='h-[calc(clamp(360px,52vh,620px)+2.5rem)] overflow-auto'>
+        <div className='max-h-[calc(clamp(360px,52vh,620px)+2.5rem)] overflow-auto rounded-md border-b'>
           <table
             aria-busy={loading}
             className={cn('w-full text-left text-sm', bordered && '[&_td]:border [&_th]:border')}
           >
-            <thead className={cn('bg-muted', sticky && 'sticky top-0 z-1')}>
+            <thead className={cn('bg-muted', sticky && 'sticky top-0 z-10')}>
               <tr>
                 {[...shownColumns, 'operation' as const].map((key) => (
-                  <th className={cellPadding} key={key}>
+                  <th className={cn(cellPadding, 'font-medium whitespace-nowrap')} key={key}>
                     {t(key)}
                   </th>
                 ))}
@@ -291,7 +338,11 @@ function TemplateList() {
                   {shownColumns.map((column) => {
                     const values = {
                       templateID: <span className='font-mono'>{record.template_id}</span>,
-                      name: <span className='font-medium'>{record.name}</span>,
+                      name: (
+                        <span className='font-medium'>
+                          {resolveTemplateName(record, locale, defaultLocale, enabledLocales)}
+                        </span>
+                      ),
                       category: t(record.category),
                       status: (
                         <Badge variant='secondary'>
@@ -307,8 +358,20 @@ function TemplateList() {
                       version: record.published_version ? `v${record.published_version}` : '—',
                       updatedAt: adminDate(record.updated_at, timezone)
                     };
+                    const nowrapColumn =
+                      column === 'updatedAt' ||
+                      column === 'version' ||
+                      column === 'status' ||
+                      column === 'category';
                     return (
-                      <td key={column} className={cn('max-w-56 wrap-anywhere', cellPadding)}>
+                      <td
+                        key={column}
+                        className={cn(
+                          nowrapColumn ? 'whitespace-nowrap' : 'max-w-56 wrap-anywhere',
+                          column === 'updatedAt' && 'tabular-nums',
+                          cellPadding
+                        )}
+                      >
                         {values[column]}
                       </td>
                     );
@@ -321,6 +384,7 @@ function TemplateList() {
                       <Button
                         variant='ghost'
                         size='sm'
+                        className='text-destructive hover:text-destructive'
                         disabled={busy}
                         onClick={() => setConfirmDelete(record)}
                       >
@@ -330,16 +394,38 @@ function TemplateList() {
                   </td>
                 </tr>
               ))}
-              {!records && !error && (
-                <tr>
-                  <td
-                    aria-label={pick('Loading templates', '正在加载模板')}
-                    colSpan={shownColumns.length + 1}
-                    className='h-24 animate-pulse bg-muted/40'
+              {!records &&
+                !error &&
+                Array.from({ length: 6 }, (_, rowIndex) => (
+                  <tr
+                    key={`skeleton-${rowIndex}`}
+                    aria-label={rowIndex === 0 ? pick('Loading templates', '正在加载模板') : undefined}
                     aria-busy='true'
-                  />
-                </tr>
-              )}
+                    className='border-b last:border-0'
+                  >
+                    {shownColumns.map((column) => (
+                      <td key={column} className={cellPadding}>
+                        <Skeleton
+                          className={
+                            column === 'status'
+                              ? 'h-5 w-16 rounded-full'
+                              : column === 'version'
+                                ? 'h-4 w-10'
+                                : column === 'updatedAt'
+                                  ? 'h-4 w-32'
+                                  : 'h-4 w-28 max-w-full'
+                          }
+                        />
+                      </td>
+                    ))}
+                    <td className={cellPadding}>
+                      <div className='flex items-center gap-2'>
+                        <Skeleton className='h-4 w-10' />
+                        <Skeleton className='h-4 w-10' />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
               {records?.items.length === 0 && (
                 <tr>
                   <td
@@ -411,11 +497,22 @@ function TemplateList() {
 function Editor({ id }: { id: number }) {
   const t = useText(),
     can = useGrants(),
+    auth = useAuth(),
     router = useRouter(),
-    { timezone } = useLocale();
+    { locale: systemLocale, timezone } = useLocale(),
+    { catalog } = useCatalogLabels();
+  const languages = useMemo(() => enabledMailLanguages(catalog?.locales), [catalog?.locales]);
+  const locales = useMemo(() => languages.map((item) => item.tag), [languages]);
+  const defaultLocale = catalog?.default_locale || 'zh-CN';
+  const owner = auth.user?.id;
+  const initialView = useMemo(
+    () => readMailTemplateEditorViewPreferences(locales, systemLocale, defaultLocale, { owner }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Read initial view preferences on mount for this template.
+    [id]
+  );
   const [saved, setSaved] = useState<MailTemplate>(),
     [draft, setDraft] = useState<MailTemplate>(),
-    [lang, setLang] = useState<MailLocale>('zh-CN');
+    [lang, setLangState] = useState<MailLocale>(initialView.locale);
   const [mode, setMode] = useState<'html' | 'text'>('html'),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -424,7 +521,54 @@ function Editor({ id }: { id: number }) {
     [versionRefresh, setVersionRefresh] = useState(0),
     [history, setHistory] = useState<{ key: string; items: Omit<MailVersion, 'content'>[] | null }>(),
     [version, setVersion] = useState<MailVersion>(),
-    [narrow, setNarrow] = useState(false);
+    [narrow, setNarrowState] = useState(initialView.viewport === 'narrow');
+  const setLang = useCallback(
+    (next: MailLocale) => {
+      setLangState(next);
+      writeMailTemplateEditorViewPreferences({ locale: next, systemLocale }, { owner });
+    },
+    [owner, systemLocale]
+  );
+  const setNarrow = useCallback(
+    (isNarrow: boolean) => {
+      setNarrowState(isNarrow);
+      writeMailTemplateEditorViewPreferences(
+        { viewport: isNarrow ? 'narrow' : 'desktop' },
+        { owner }
+      );
+    },
+    [owner]
+  );
+  const prevSystemLocale = useRef(systemLocale);
+  useEffect(() => {
+    if (prevSystemLocale.current === systemLocale) return;
+    prevSystemLocale.current = systemLocale;
+    clearMailTemplateEditorLocalePreference({ owner });
+    if (locales.includes(systemLocale)) setLangState(systemLocale);
+  }, [locales, owner, systemLocale]);
+  useEffect(() => {
+    if (!locales.includes(lang)) {
+      setLangState(
+        locales.includes(systemLocale)
+          ? systemLocale
+          : locales.includes(defaultLocale)
+            ? defaultLocale
+            : (locales[0] ?? 'zh-CN')
+      );
+    }
+  }, [defaultLocale, lang, locales, systemLocale]);
+  const normalizeRecord = useCallback(
+    (value: MailTemplate): MailTemplate => ({
+      ...value,
+      names: normalizeNames(value.names, locales, value.name, defaultLocale),
+      content: normalizeContent(value.content, locales)
+    }),
+    [defaultLocale, locales]
+  );
+  useEffect(() => {
+    setSaved((prev) => (prev ? normalizeRecord(prev) : prev));
+    setDraft((prev) => (prev ? normalizeRecord(prev) : prev));
+  }, [normalizeRecord]);
   const latest = useRef(draft),
     saving = useRef(false);
   const [tool, setTool] = useState<'send' | 'insert' | 'compare' | 'publish' | 'discard'>();
@@ -502,8 +646,13 @@ function Editor({ id }: { id: number }) {
       window.removeEventListener('go-cinch-before-navigate', intercept);
     };
   }, [dirty, id]);
-  const editable = can('edit');
-  const item = draft?.content[lang];
+  const editable = Boolean(can('edit'));
+  const canPublish = Boolean(can('publish'));
+  const canEditTemplateID = Boolean(editable && (!saved?.published_version || canPublish));
+  const publishedTemplateIDChanged = Boolean(
+    saved?.published_version && draft && draft.template_id.trim() !== saved.template_id.trim()
+  );
+  const item = draft ? (draft.content[lang] ?? emptyTranslation()) : undefined;
   const [sampleName, setSampleName] = useState<string>();
   const [restoreSource, setRestoreSource] = useState<MailVersion>();
   useEffect(() => {
@@ -511,8 +660,9 @@ function Editor({ id }: { id: number }) {
     request<MailTemplate>(base)
       .then((record) => {
         if (active) {
-          setSaved(record);
-          setDraft(record);
+          const normalized = normalizeRecord(record);
+          setSaved(normalized);
+          setDraft(normalized);
           setError('');
         }
       })
@@ -522,7 +672,7 @@ function Editor({ id }: { id: number }) {
     return () => {
       active = false;
     };
-  }, [base, retry]);
+  }, [base, retry, normalizeRecord]);
   const preview = useMemo(() => (item ? previewDocument(item, lang) : ''), [item, lang]);
   useEffect(() => {
     if (!dirty) return;
@@ -532,55 +682,75 @@ function Editor({ id }: { id: number }) {
     window.addEventListener('beforeunload', before);
     return () => window.removeEventListener('beforeunload', before);
   }, [dirty]);
-  const save = useCallback(async () => {
-    const pending = latest.current;
-    if (
-      !pending ||
-      !saved ||
-      saving.current ||
-      !editable ||
-      !pending.name.trim() ||
-      !templateIDPattern.test(pending.template_id)
-    )
-      return;
-    saving.current = true;
-    setBusy(true);
-    setError('');
-    try {
-      const result = await request<MailTemplate>(base, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          name: pending.name,
-          template_id: pending.template_id,
-          category: pending.category,
-          revision: saved.revision,
-          content: cleanContent(pending.content)
-        })
-      });
-      setSaved(result);
-      setDraft((current) =>
-        current === pending ? result : current && { ...current, revision: result.revision }
-      );
-      return result;
-    } catch (err) {
-      const reason = (err as { data?: { error_code?: string } }).data?.error_code;
-      setError(
-        reason === 'MAIL_TEMPLATE_DUPLICATE'
-          ? t('duplicate')
-          : reason === 'MAIL_TEMPLATE_CONFLICT'
-            ? t('conflict')
-            : (err as Error).message
-      );
-    } finally {
-      saving.current = false;
-      setBusy(false);
-    }
-  }, [base, saved, editable]);
+  const save = useCallback(
+    async (automatic = false) => {
+      const pending = latest.current;
+      if (!pending || !saved || saving.current || !editable) return;
+      if (automatic && publishedTemplateIDChanged) return;
+      const issue = validateTemplate(pending, false, locales);
+      if (issue) {
+        if (!automatic) {
+          setError(t(issue.key));
+          setActiveTab('content');
+          if ('locale' in issue && issue.locale) setLang(issue.locale);
+          if ('field' in issue && (issue.field === 'html' || issue.field === 'text'))
+            setMode(issue.field);
+        }
+        return;
+      }
+      saving.current = true;
+      setBusy(true);
+      setError('');
+      try {
+        const result = await request<MailTemplate>(base, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            names: cleanNames(pending.names, locales),
+            ...(canEditTemplateID ? { template_id: pending.template_id.trim() } : {}),
+            category: pending.category,
+            revision: saved.revision,
+            content: cleanContent(pending.content, locales)
+          })
+        });
+        const normalized = normalizeRecord(result);
+        setSaved(normalized);
+        setDraft((current) =>
+          current === pending
+            ? normalized
+            : current && { ...current, revision: normalized.revision }
+        );
+        return normalized;
+      } catch (err) {
+        const reason = (err as { data?: { error_code?: string } }).data?.error_code;
+        setError(
+          reason === 'MAIL_TEMPLATE_DUPLICATE'
+            ? t('duplicate')
+            : reason === 'MAIL_TEMPLATE_CONFLICT'
+              ? t('conflict')
+              : (err as Error).message
+        );
+      } finally {
+        saving.current = false;
+        setBusy(false);
+      }
+    },
+    [
+      base,
+      canEditTemplateID,
+      editable,
+      locales,
+      normalizeRecord,
+      publishedTemplateIDChanged,
+      saved,
+      setLang,
+      t
+    ]
+  );
   useEffect(() => {
-    if (!dirty || busy || error) return;
-    const timer = setTimeout(() => void save(), 500);
+    if (!dirty || busy || error || publishedTemplateIDChanged) return;
+    const timer = setTimeout(() => void save(true), 500);
     return () => clearTimeout(timer);
-  }, [draft, dirty, busy, error, save]);
+  }, [draft, dirty, busy, error, publishedTemplateIDChanged, save]);
   async function act(action: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -612,8 +782,12 @@ function Editor({ id }: { id: number }) {
         variant='link'
         className='px-0'
         onClick={() => {
-          if (dirty) setLeave(() => () => router.push(route));
-          else router.push(route);
+          const go = () => {
+            clearMailTemplateEditorLocalePreference({ owner });
+            router.push(route);
+          };
+          if (dirty) setLeave(() => go);
+          else go();
         }}
       >
         <Icons.arrowLeft />
@@ -673,13 +847,21 @@ function Editor({ id }: { id: number }) {
                 {can('publish') && <Button disabled>{t('publish')}</Button>}
               </div>
             </div>
-            <div className='flex gap-2 border-b'>
-              <Button disabled variant='outline'>
+            <div className='flex gap-5 border-b'>
+              <button
+                type='button'
+                disabled
+                className='border-b-2 border-primary pb-2.5 text-sm text-primary'
+              >
                 {t('content')}
-              </Button>
-              <Button disabled variant='ghost'>
+              </button>
+              <button
+                type='button'
+                disabled
+                className='border-b-2 border-transparent pb-2.5 text-sm text-muted-foreground'
+              >
                 {t('versions')}
-              </Button>
+              </button>
             </div>
             <div className='grid min-w-0 items-start gap-4 min-[1051px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]'>
               <div className='grid content-start gap-4 rounded-xl border p-4'>
@@ -710,7 +892,11 @@ function Editor({ id }: { id: number }) {
       </section>
     );
   const readOnly = !editable;
-  const languageLabel = lang === 'zh-CN' ? '中文' : 'English';
+  const languageLabel = mailLanguageLabel(lang, languages, catalog?.locales);
+  const headingName =
+    draft.names?.[lang]?.trim() ||
+    resolveTemplateName(draft, defaultLocale, defaultLocale, locales) ||
+    t('untitled');
   const change = (patch: Partial<typeof item>) => {
     setError('');
     setFormatError(false);
@@ -723,7 +909,7 @@ function Editor({ id }: { id: number }) {
       source.current &&
       sourceMode.current.lang === lang &&
       sourceMode.current.mode === 'html' &&
-      latest.current?.content[lang].html === before;
+      (latest.current?.content[lang]?.html ?? '') === before;
     setFormatting(true);
     setFormatError(false);
     try {
@@ -733,7 +919,10 @@ function Editor({ id }: { id: number }) {
         (current) =>
           current && {
             ...current,
-            content: { ...current.content, [lang]: { ...current.content[lang], html } }
+            content: {
+              ...current.content,
+              [lang]: { ...(current.content[lang] ?? emptyTranslation()), html }
+            }
           }
       );
       requestAnimationFrame(() => {
@@ -756,7 +945,7 @@ function Editor({ id }: { id: number }) {
       <div className='flex flex-wrap items-center justify-between gap-4'>
         <div className='min-w-0'>
           <div className='flex flex-wrap items-center gap-2.5'>
-            <h1 className='min-w-0 text-xl font-semibold wrap-anywhere'>{draft.name}</h1>
+            <h1 className='min-w-0 text-xl font-semibold wrap-anywhere'>{headingName}</h1>
             <Badge variant='secondary'>
               {t(dirty ? 'dirty' : draft.has_draft ? 'draft' : 'published')}
             </Badge>
@@ -794,13 +983,14 @@ function Editor({ id }: { id: number }) {
               {t('discardDraft')}
             </Button>
           )}
-          {can('publish') && (
+          {canPublish && (
             <Button
               disabled={busy || (!dirty && !draft.has_draft && draft.published_version > 0)}
               onClick={() => {
-                const issue = validateTemplate(draft, true);
+                const issue = validateTemplate(draft, true, locales);
                 if (issue) {
                   setError(t(issue.key));
+                  setActiveTab('content');
                   if ('locale' in issue && issue.locale) setLang(issue.locale);
                   if ('field' in issue && (issue.field === 'html' || issue.field === 'text'))
                     setMode(issue.field);
@@ -922,6 +1112,7 @@ function Editor({ id }: { id: number }) {
         <VersionPreview
           version={version}
           lang={lang}
+          languages={languages}
           onLanguageChange={setLang}
           close={() => setVersion(undefined)}
         />
@@ -936,7 +1127,8 @@ function Editor({ id }: { id: number }) {
           <DialogContent>
             <DialogTitle>{t('restore')}</DialogTitle>
             <p>
-              v{restoreSource.version} · {restoreSource.name}
+              v{restoreSource.version} ·{' '}
+              {resolveTemplateName(restoreSource, lang, defaultLocale, locales)}
             </p>
             <DialogFooter>
               <Button variant='outline' onClick={() => setRestoreSource(undefined)}>
@@ -949,14 +1141,26 @@ function Editor({ id }: { id: number }) {
                     const result = await request<MailTemplate>(base, {
                       method: 'PATCH',
                       body: JSON.stringify({
-                        name: restoreSource.name,
+                        names: cleanNames(
+                          normalizeNames(
+                            restoreSource.names,
+                            locales,
+                            restoreSource.name,
+                            defaultLocale
+                          ),
+                          locales
+                        ),
                         category: restoreSource.category,
-                        content: restoreSource.content,
+                        content: cleanContent(
+                          normalizeContent(restoreSource.content, locales),
+                          locales
+                        ),
                         revision: saved.revision
                       })
                     });
-                    setSaved(result);
-                    setDraft(result);
+                    const normalized = normalizeRecord(result);
+                    setSaved(normalized);
+                    setDraft(normalized);
                     setRestoreSource(undefined);
                   })
                 }
@@ -972,19 +1176,19 @@ function Editor({ id }: { id: number }) {
           <div className='grid min-w-0 content-start gap-4 rounded-xl border p-4'>
             <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-3'>
               <h2 className='font-semibold'>{t('content')}</h2>
-              <div className='flex gap-2'>
-                {mailLocales.map((l) => (
+              <div className='flex flex-wrap gap-2'>
+                {languages.map((l) => (
                   <Button
                     size='sm'
-                    variant={lang === l ? 'default' : 'outline'}
-                    key={l}
-                    aria-pressed={lang === l}
+                    variant={lang === l.tag ? 'default' : 'outline'}
+                    key={l.tag}
+                    aria-pressed={lang === l.tag}
                     onClick={() => {
-                      setLang(l);
+                      setLang(l.tag);
                       setFormatError(false);
                     }}
                   >
-                    {l === 'zh-CN' ? '中文' : 'English'}
+                    {l.name}
                   </Button>
                 ))}
               </div>
@@ -993,43 +1197,51 @@ function Editor({ id }: { id: number }) {
               <label className='grid gap-2 text-sm'>
                 {t('name')}
                 <Input
-                  value={draft.name}
+                  value={draft.names?.[lang] ?? ''}
                   maxLength={100}
                   disabled={readOnly}
                   onChange={(e) => {
                     setError('');
-                    setDraft({ ...draft, name: e.target.value });
+                    setDraft({
+                      ...draft,
+                      names: { ...(draft.names ?? {}), [lang]: e.target.value }
+                    });
                   }}
                 />
               </label>
-              <label className='grid gap-2 text-sm'>
-                {t('category')}
-                <select
-                  className={selectClass}
+              <div className='grid gap-2 text-sm'>
+                <Label htmlFor='mail-editor-category'>{t('category')}</Label>
+                <StyledSelect
+                  id='mail-editor-category'
+                  ariaLabel={t('category')}
                   disabled={readOnly}
                   value={draft.category}
-                  onChange={(e) => setDraft({ ...draft, category: e.target.value as MailCategory })}
-                >
-                  {categories.map((c) => (
-                    <option key={c} value={c}>
-                      {t(c)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  onChange={(value) => setDraft({ ...draft, category: value as MailCategory })}
+                  options={categories.map((c) => ({ value: c, label: t(c) }))}
+                />
+              </div>
             </div>
-            <label className='grid gap-2 text-sm'>
-              {t('templateID')}
-              <Input
-                value={draft.template_id}
-                maxLength={100}
-                disabled={readOnly}
-                onChange={(e) => {
-                  setError('');
-                  setDraft({ ...draft, template_id: e.target.value });
-                }}
-              />
-            </label>
+            <div className='grid gap-2 text-sm'>
+              <label className='grid gap-2 text-sm'>
+                {t('templateID')}
+                <Input
+                  value={draft.template_id}
+                  maxLength={100}
+                  disabled={readOnly || !canEditTemplateID}
+                  onChange={(e) => {
+                    setError('');
+                    setDraft({ ...draft, template_id: e.target.value });
+                  }}
+                />
+              </label>
+              {saved.published_version > 0 && !canPublish ? (
+                <p className='text-xs text-muted-foreground'>{t('templateIDPublishRequired')}</p>
+              ) : publishedTemplateIDChanged ? (
+                <p className='text-xs text-muted-foreground'>
+                  {t('templateIDPublishedChangeHint')}
+                </p>
+              ) : null}
+            </div>
             <Label htmlFor='mail-subject'>{t('subject')}</Label>
             <Input
               id='mail-subject'
@@ -1201,6 +1413,7 @@ function Editor({ id }: { id: number }) {
           existing={sampleName}
           draft={draft}
           lang={lang}
+          languages={languages}
           field={mode}
           start={0}
           end={0}
@@ -1209,12 +1422,18 @@ function Editor({ id }: { id: number }) {
         />
       )}
       {tool === 'send' && editable && (
-        <SendTest draft={draft} language={lang} close={() => setTool(undefined)} />
+        <SendTest
+          draft={draft}
+          language={lang}
+          languages={languages}
+          close={() => setTool(undefined)}
+        />
       )}
       {tool === 'insert' && !readOnly && (
         <InsertParameter
           draft={draft}
           lang={lang}
+          languages={languages}
           field={mode}
           start={position.start}
           end={position.end}
@@ -1222,7 +1441,9 @@ function Editor({ id }: { id: number }) {
           close={() => setTool(undefined)}
         />
       )}
-      {tool === 'compare' && <CompareDraft draft={draft} close={() => setTool(undefined)} />}
+      {tool === 'compare' && (
+        <CompareDraft draft={draft} languages={languages} close={() => setTool(undefined)} />
+      )}
       {(tool === 'publish' || tool === 'discard') && (
         <Dialog
           open
@@ -1232,7 +1453,7 @@ function Editor({ id }: { id: number }) {
         >
           <DialogContent>
             <DialogTitle>{t(tool === 'publish' ? 'publishConfirm' : 'discardDraft')}</DialogTitle>
-            <p>{t(tool === 'publish' ? 'publishHint' : 'discardDraftHint')}</p>
+            {tool === 'discard' && <p>{t('discardDraftHint')}</p>}
             <DialogFooter>
               <Button variant='outline' disabled={busy} onClick={() => setTool(undefined)}>
                 {t('cancel')}
@@ -1249,8 +1470,9 @@ function Editor({ id }: { id: number }) {
                           method: 'PATCH',
                           body: JSON.stringify({ revision: saved.revision, discard_draft: true })
                         });
-                    setSaved(result);
-                    setDraft(result);
+                    const normalized = normalizeRecord(result);
+                    setSaved(normalized);
+                    setDraft(normalized);
                   })
                 }
               >
@@ -1267,16 +1489,18 @@ function Editor({ id }: { id: number }) {
 function VersionPreview({
   version,
   lang,
+  languages,
   onLanguageChange,
   close
 }: {
   version: MailVersion;
   lang: MailLocale;
+  languages: MailLanguageOption[];
   onLanguageChange: (locale: MailLocale) => void;
   close: () => void;
 }) {
   const t = useText();
-  const item = version.content[lang],
+  const item = version.content[lang] ?? emptyTranslation(),
     preview = useMemo(() => previewDocument(item, lang), [item, lang]);
   return (
     <Dialog
@@ -1287,15 +1511,15 @@ function VersionPreview({
     >
       <DialogContent className='sm:max-w-[800px]'>
         <DialogTitle>v{version.version}</DialogTitle>
-        <div className='flex gap-2'>
-          {mailLocales.map((l) => (
+        <div className='flex flex-wrap gap-2'>
+          {languages.map((l) => (
             <Button
-              variant={lang === l ? 'default' : 'outline'}
-              aria-pressed={lang === l}
-              key={l}
-              onClick={() => onLanguageChange(l)}
+              variant={lang === l.tag ? 'default' : 'outline'}
+              aria-pressed={lang === l.tag}
+              key={l.tag}
+              onClick={() => onLanguageChange(l.tag)}
             >
-              {l === 'zh-CN' ? '中文' : 'English'}
+              {l.name}
             </Button>
           ))}
         </div>

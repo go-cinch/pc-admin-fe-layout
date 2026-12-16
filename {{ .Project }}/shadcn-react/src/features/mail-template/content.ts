@@ -1,17 +1,140 @@
-import type { MailLocale, MailContent, MailTranslation, MailTemplate } from './types';
+import type {
+  MailContent,
+  MailLocale,
+  MailNames,
+  MailTemplate,
+  MailTemplateSummary,
+  MailTranslation
+} from './types';
+
+export interface MailLanguageOption {
+  tag: MailLocale;
+  name: string;
+}
+
+export interface CatalogLocaleInput {
+  tag: string;
+  name?: string;
+  enabled?: boolean;
+}
+
+export const fallbackMailLanguages: MailLanguageOption[] = [
+  { tag: 'zh-CN', name: '中文' },
+  { tag: 'en-US', name: 'English' }
+];
 
 export const mailLocales: MailLocale[] = ['zh-CN', 'en-US'];
 export const templateIDPattern = /^[a-z][a-z0-9_.-]{0,99}$/;
 export const parameterNamePattern = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
-export function emptyContent(): MailContent {
-  const translation = (): MailTranslation => ({
+
+export function enabledMailLanguages(catalogLocales?: CatalogLocaleInput[]): MailLanguageOption[] {
+  const enabled = (catalogLocales ?? [])
+    .filter((item) => item.enabled && item.tag)
+    .map((item) => ({
+      tag: item.tag,
+      name: item.name?.trim() || item.tag
+    }));
+  return enabled.length > 0 ? enabled : fallbackMailLanguages;
+}
+
+export function enabledMailLocales(catalogLocales?: CatalogLocaleInput[]): MailLocale[] {
+  return enabledMailLanguages(catalogLocales).map((item) => item.tag);
+}
+
+export function mailLanguageLabel(
+  locale: MailLocale,
+  languages: MailLanguageOption[] = fallbackMailLanguages,
+  catalogLocales?: CatalogLocaleInput[]
+): string {
+  const found =
+    languages.find((item) => item.tag === locale) ??
+    (catalogLocales ?? []).find((item) => item.tag === locale);
+  if (found?.name?.trim()) return found.name.trim();
+  if (locale === 'zh-CN') return '中文';
+  if (locale === 'en-US') return 'English';
+  return locale;
+}
+
+export function emptyTranslation(): MailTranslation {
+  return {
     subject: '',
     html: '',
     text: '',
     preview_values: {}
-  });
-  return { 'zh-CN': translation(), 'en-US': translation() };
+  };
 }
+
+export function emptyContent(locales: MailLocale[] = mailLocales): MailContent {
+  return Object.fromEntries(locales.map((locale) => [locale, emptyTranslation()]));
+}
+
+export function normalizeNames(
+  names: MailNames | undefined,
+  locales: MailLocale[] = mailLocales,
+  fallbackName = '',
+  defaultLocale = 'zh-CN'
+): MailNames {
+  const result: MailNames = {};
+  for (const locale of locales) {
+    result[locale] = names?.[locale] ?? '';
+  }
+  const hasValue = locales.some((locale) => result[locale]?.trim());
+  const trimmedFallback = fallbackName.trim();
+  if (!hasValue && trimmedFallback) {
+    const target = locales.includes(defaultLocale) ? defaultLocale : locales[0];
+    if (target) result[target] = trimmedFallback;
+  }
+  return result;
+}
+
+export function normalizeContent(
+  content: MailContent | undefined,
+  locales: MailLocale[] = mailLocales
+): MailContent {
+  const result: MailContent = {};
+  for (const locale of locales) {
+    const item = content?.[locale];
+    result[locale] = item
+      ? {
+          subject: item.subject ?? '',
+          html: item.html ?? '',
+          text: item.text ?? '',
+          preview_values: { ...item.preview_values }
+        }
+      : emptyTranslation();
+  }
+  return result;
+}
+
+export function cleanNames(
+  names: MailNames | undefined,
+  locales: MailLocale[] = mailLocales
+): MailNames {
+  return Object.fromEntries(locales.map((locale) => [locale, (names?.[locale] ?? '').trim()]));
+}
+
+export function resolveTemplateName(
+  record: Pick<MailTemplateSummary, 'name' | 'names'>,
+  locale: string,
+  defaultLocale = 'zh-CN',
+  locales: MailLocale[] = mailLocales
+): string {
+  const names = record.names ?? {};
+  const direct = names[locale]?.trim();
+  if (direct) return direct;
+  const fallbackDefault = names[defaultLocale]?.trim();
+  if (fallbackDefault) return fallbackDefault;
+  for (const tag of locales) {
+    const value = names[tag]?.trim();
+    if (value) return value;
+  }
+  for (const value of Object.values(names)) {
+    const trimmed = value?.trim();
+    if (trimmed) return trimmed;
+  }
+  return record.name?.trim() ?? '';
+}
+
 export function parameterMatches(source: string) {
   return [...source.matchAll(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g)].flatMap((match) => {
     const name = match[1];
@@ -24,14 +147,19 @@ export function parameterMatches(source: string) {
 export function parameterNames(source: string) {
   return [...new Set(parameterMatches(source).map((match) => match.name))];
 }
-export function cleanContent(content: MailContent): MailContent {
-  const result: MailContent = JSON.parse(JSON.stringify(content));
-  for (const locale of mailLocales) {
-    const item = result[locale];
+export function cleanContent(
+  content: MailContent,
+  locales: MailLocale[] = mailLocales
+): MailContent {
+  const result: MailContent = {};
+  for (const locale of locales) {
+    const source = content[locale] ?? emptyTranslation();
+    const item: MailTranslation = JSON.parse(JSON.stringify(source));
     const names = new Set(parameterNames(`${item.subject}\n${item.html}\n${item.text}`));
     item.preview_values = Object.fromEntries(
       Object.entries(item.preview_values ?? {}).filter(([key]) => names.has(key))
     );
+    result[locale] = item;
   }
   return result;
 }
@@ -49,7 +177,9 @@ export function renderSubject(item: MailTranslation) {
     (full, key: string) => item.preview_values?.[key] ?? full
   );
 }
-// Preview links open in a separate tab; scripts, forms and remote resources stay blocked.
+const trustedPreviewImageUrl = '[[scaffold .Computed.email_logo_url_final scaffold]]';
+
+// Preview links open in a separate tab; scripts, forms and untrusted remote resources stay blocked.
 // Delivery integration must implement its own server-side rendering contract.
 export function previewDocument(item: MailTranslation, locale: MailLocale) {
   const source = item.html.replaceAll(
@@ -63,6 +193,7 @@ export function previewDocument(item: MailTranslation, locale: MailLocale) {
       'script,iframe,object,embed,form,input,button,textarea,select,link,meta,base,svg,math,video,audio'
     )
     .forEach((element) => element.remove());
+  let allowTrustedLogo = false;
   holder.content.querySelectorAll('*').forEach((element) => {
     const href = element.tagName === 'A' ? element.getAttribute('href') : null;
     let safeLink: string | undefined;
@@ -78,14 +209,16 @@ export function previewDocument(item: MailTranslation, locale: MailLocale) {
     for (const attribute of element
       .getAttributeNames()
       .map((name) => ({ name, value: element.getAttribute(name) ?? '' }))) {
-      // Embedded raster images render without network access. Keep remote and
-      // SVG sources blocked, as well as src attributes on non-image elements.
-      if (
-        element.tagName === 'IMG' &&
-        attribute.name === 'src' &&
-        /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z\d+/]+={0,2}$/i.test(attribute.value)
-      ) {
-        continue;
+      // Embedded raster images and the configured brand logo render safely.
+      // Keep untrusted remote and SVG sources blocked, as well as src on non-image elements.
+      if (element.tagName === 'IMG' && attribute.name === 'src') {
+        if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z\d+/]+={0,2}$/i.test(attribute.value)) {
+          continue;
+        }
+        if (trustedPreviewImageUrl && attribute.value === trustedPreviewImageUrl) {
+          allowTrustedLogo = true;
+          continue;
+        }
       }
       if (
         /^on/i.test(attribute.name) ||
@@ -110,7 +243,8 @@ export function previewDocument(item: MailTranslation, locale: MailLocale) {
       element.setAttribute('referrerpolicy', 'no-referrer');
     }
   });
-  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>body{margin:0;overflow-wrap:anywhere}table,img{max-width:100%}</style></head><body>${holder.innerHTML}</body></html>`;
+  const imgSrc = allowTrustedLogo ? `data: ${trustedPreviewImageUrl}` : 'data:';
+  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${imgSrc}; form-action 'none'; base-uri 'none'"><style>body{margin:0;overflow-wrap:anywhere}table,img{max-width:100%}</style></head><body>${holder.innerHTML}</body></html>`;
 }
 
 /** Read an entry whose presence is an invariant of the current operation. */
@@ -201,14 +335,31 @@ export function correspondingRange(
 }
 
 
-export function validateTemplate(record: Pick<MailTemplate,'name'|'template_id'|'content'>, publishing:boolean){
-  if(!record.name.trim())return {key:'nameRequired'} as const;
-  if(!templateIDPattern.test(record.template_id))return {key:'idInvalid'} as const;
-  for (const locale of mailLocales){
-    const value=record.content[locale];
-    for(const field of ['subject','html','text'] as const){
-      if(publishing && field!=='text' && !value[field].trim())return {key:field==='subject'?'subjectRequired':'htmlRequired',locale,field} as const;
-      if(value[field].replaceAll(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g,'').includes('{{'))return {key:'parameterInvalid',locale,field} as const;
+export function validateTemplate(
+  record: Pick<MailTemplate, 'name' | 'names' | 'template_id' | 'content'>,
+  publishing: boolean,
+  locales: MailLocale[] = mailLocales
+) {
+  const names = record.names ?? normalizeNames(undefined, locales, record.name);
+  if (publishing) {
+    for (const locale of locales) {
+      if (!names[locale]?.trim()) return { key: 'nameRequired', locale } as const;
+    }
+  } else if (!locales.some((locale) => names[locale]?.trim())) {
+    return { key: 'nameRequired' } as const;
+  }
+  if (!templateIDPattern.test(record.template_id.trim())) return { key: 'idInvalid' } as const;
+  for (const locale of locales) {
+    const value = record.content[locale] ?? emptyTranslation();
+    for (const field of ['subject', 'html', 'text'] as const) {
+      if (publishing && field !== 'text' && !value[field].trim())
+        return {
+          key: field === 'subject' ? 'subjectRequired' : 'htmlRequired',
+          locale,
+          field
+        } as const;
+      if (value[field].replaceAll(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g, '').includes('{{'))
+        return { key: 'parameterInvalid', locale, field } as const;
     }
   }
 }

@@ -254,7 +254,7 @@ onBeforeUnmount(() => {
 }
 
 .message-row:hover .message-title {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .message-row:focus-visible {

@@ -105,11 +105,15 @@
                   ...(props.excludeGroup ? { exclude_user_group_id: props.excludeGroup } : {})
                 })
           if (run !== generation) return
-          for (const record of result.items) cache.set(String(key(record)), record)
+          const items =
+            props.resource === 'user' && props.kind !== 'recipient'
+              ? result.items.filter((item) => item.manageable !== false)
+              : result.items
+          for (const record of items) cache.set(String(key(record)), record)
           rows.value =
             page.value === 1
-              ? result.items
-              : [...new Map([...rows.value, ...result.items].map((row) => [row.id, row])).values()]
+              ? items
+              : [...new Map([...rows.value, ...items].map((row) => [row.id, row])).values()]
           total.value = result.t
         } catch {
           if (run === generation) error.value = true
@@ -232,6 +236,7 @@
           :placeholder="searchLabel"
           :disabled="!canBrowse"
           clearable
+          @keydown.esc.stop.prevent
           @input="
             () => {
               page = 1
@@ -250,47 +255,62 @@
           <ElButton size="small" @click="retry++">{{ $t('pc.system-cards.retry') }}</ElButton>
         </ElAlert>
       </div>
-      <div v-loading="loading" class="association-options" :aria-busy="loading">
-        <ElCheckbox
-          v-for="record in rows"
-          :key="record.id"
-          class="association-option"
-          :model-value="modelValue.includes(key(record)) || chosen.includes(key(record))"
-          :disabled="loading || !canBrowse || modelValue.includes(key(record))"
-          :aria-label="recordName(record) + ' #' + record.id"
-          @change="toggle(key(record))"
-        >
-          <span class="association-identity">
-            <strong>{{ recordName(record) }}</strong>
-            <small>{{
-              kind === 'recipient' ? '#' + record.id : (record.word ?? record.code)
-            }}</small>
-            <ElTag
-              v-if="resource === 'action' && String(record.resource ?? '').includes('*')"
-              type="warning"
-              size="small"
-            >
-              <ArtSvgIcon icon="lucide:triangle-alert" />
-              {{ $t('pc.system-editor.highRiskPermission') }}
-            </ElTag>
-          </span>
-          <ElTag v-if="modelValue.includes(key(record))" type="info" size="small">{{
-            $t('pc.system-editor.alreadyAdded')
-          }}</ElTag>
-        </ElCheckbox>
-        <p v-if="!loading && !error && !rows.length" class="association-empty">{{
-          $t('pc.system-editor.noMatches')
-        }}</p>
-        <ElButton
-          v-if="rows.length < total && !error"
-          class="association-more"
-          link
-          type="primary"
-          :loading="loading"
-          @click="page++"
-        >
-          {{ $t('pc.system-editor.loadMore') }}
-        </ElButton>
+      <div v-skeleton="loading && rows.length > 0" class="association-options" :aria-busy="loading">
+        <template v-if="loading && !rows.length">
+          <div v-for="idx in 5" :key="idx" class="association-option-skeleton" aria-hidden="true">
+            <ElSkeleton animated style="display: contents">
+              <template #template>
+                <ElSkeletonItem variant="rect" style="width: 16px; height: 16px; border-radius: 4px; flex: none" />
+                <div class="association-identity">
+                  <ElSkeletonItem variant="text" style="width: 54%; height: 14px" />
+                  <ElSkeletonItem variant="text" style="width: 34%; height: 11px; margin-top: 4px" />
+                </div>
+              </template>
+            </ElSkeleton>
+          </div>
+        </template>
+        <template v-else>
+          <ElCheckbox
+            v-for="record in rows"
+            :key="record.id"
+            class="association-option"
+            :model-value="modelValue.includes(key(record)) || chosen.includes(key(record))"
+            :disabled="loading || !canBrowse || modelValue.includes(key(record))"
+            :aria-label="recordName(record) + ' #' + record.id"
+            @change="toggle(key(record))"
+          >
+            <span class="association-identity">
+              <strong>{{ recordName(record) }}</strong>
+              <small>{{
+                kind === 'recipient' ? '#' + record.id : (record.word ?? record.code)
+              }}</small>
+              <ElTag
+                v-if="resource === 'action' && (record as any).config?.permission_scope === '*'"
+                type="warning"
+                size="small"
+              >
+                <ArtSvgIcon icon="lucide:triangle-alert" />
+                {{ $t('pc.system-editor.highRiskPermission') }}
+              </ElTag>
+            </span>
+            <ElTag v-if="modelValue.includes(key(record))" type="info" size="small">{{
+              $t('pc.system-editor.alreadyAdded')
+            }}</ElTag>
+          </ElCheckbox>
+          <p v-if="!loading && !error && !rows.length" class="association-empty">{{
+            $t('pc.system-editor.noMatches')
+          }}</p>
+          <ElButton
+            v-if="rows.length < total && !error"
+            class="association-more"
+            link
+            type="primary"
+            :loading="loading"
+            @click="page++"
+          >
+            {{ $t('pc.system-editor.loadMore') }}
+          </ElButton>
+        </template>
       </div>
       <footer>
         <span aria-live="polite">{{
@@ -418,9 +438,11 @@
     border-top: 1px solid var(--el-border-color);
   }
 
-  .association-options .association-option {
+  .association-options .association-option,
+  .association-option-skeleton {
     display: flex;
     align-items: center;
+    gap: 10px;
     width: 100%;
     height: auto;
     min-height: 42px;

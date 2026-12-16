@@ -15,6 +15,13 @@ const REFRESH_KEY = 'go-cinch-refresh-token';
 let accessToken = '';
 let sessionEpoch = 0;
 let refreshing: Promise<LoginResult> | null = null;
+let recentUserInfo: {
+  at: number;
+  emailEnabled: boolean;
+  epoch: number;
+  preferences: boolean;
+  value: UserInfo;
+} | null = null;
 
 export interface LoginResult {
   access_token: string;
@@ -36,16 +43,22 @@ export interface UserInfo {
   role?: { id: number; name: string; word: string };
   scope: string;
   email_verified_at?: number;
+  email_binding_required?: boolean;
+  securityFrozenUntil?: number;
   ui_preferences?: Record<string, Settings>;
   email?: string | null;
-  metadata?: { email_binding_skipped?: boolean; language?: string; timezone?: string };
+  metadata?: {
+    email_binding_skipped?: boolean;
+    language?: string;
+    security_frozen_until?: number;
+    timezone?: string;
+  };
   permission: {
     profile_actions?: string[];
     btns: string[];
     menus: string[];
     words: string[];
     permission_scope?: '*';
-    permission_scopes?: string[];
     navigation?: PermissionNavigation[];
     entries: { menu_key: string; menu_path: string; parent_menu_key?: string; btns: string[] }[];
   };
@@ -149,28 +162,47 @@ async function refreshSession() {
   return result;
 }
 
+export interface AuthRequestInit extends RequestInit {
+  prepareBody?: () => Promise<unknown>;
+}
+
 export async function request<T>(
   path: string,
-  init: RequestInit = {},
+  init: AuthRequestInit = {},
   authenticated = true,
   retry = true
 ): Promise<T> {
+  const { prepareBody, ...fetchInit } = init;
   const owner = sessionEpoch;
-  const method = (init.method ?? 'GET').toUpperCase();
+  const method = (fetchInit.method ?? 'GET').toUpperCase();
   const sensitive = authenticated && sensitiveTarget(method, path);
-  const send = (proof: Record<string, string>) => {
+  const send = async (proof: Record<string, string>) => {
     if (owner !== sessionEpoch) throw new Error('Session changed');
-    const headers = new Headers(init.headers);
+    const body = prepareBody ? JSON.stringify(await prepareBody()) : fetchInit.body;
+    if (owner !== sessionEpoch) throw new Error('Session changed');
+    const headers = new Headers(fetchInit.headers);
     for (const [key, value] of Object.entries(proof)) headers.set(key, value);
-    return sendAuthRequest(path, { ...init, headers }, authenticated);
+    const res = await sendAuthRequest(path, { ...fetchInit, body, headers }, authenticated);
+    if (
+      authenticated &&
+      res.ok &&
+      /^\/(?:email\/(?:bind|change)|totp\/(?:confirm|recovery\/confirm)|reset\/pwd)$/.test(
+        path.split('?')[0]
+      )
+    ) {
+      const payload = await res
+        .clone()
+        .json()
+        .catch(() => null);
+      const data = payload?.data ?? payload;
+      if (data?.access_token && data?.refresh_token) acceptSession(data, false);
+    }
+    return res;
   };
-  const authorized = (force = false) => (sensitive ? sendSensitiveRequest(send, force) : send({}));
+  const authorized = (force = false) =>
+    sensitive || force ? sendSensitiveRequest(send, force) : send({});
   let response = await authorized();
-  if (
-    sensitive &&
-    response.status === 403 &&
-    response.headers.get('X-Verification-Required') === 'true'
-  ) {
+  if (authenticated && response.status === 403) {
     const detail = await response
       .clone()
       .json()
@@ -199,6 +231,9 @@ export async function request<T>(
       emitAuthEvent('go-cinch-password-reset-required');
     throw error;
   }
+  if (method !== 'GET' && method !== 'HEAD' && /^\/info(?:\?|$)/.test(path)) {
+    recentUserInfo = null;
+  }
   const text = await response.text();
   if (!text) return undefined as T;
   if (response.headers.get('content-type')?.includes('text/csv')) return text as T;
@@ -208,6 +243,7 @@ export async function request<T>(
 export function acceptSession(result: LoginResult, replace = true) {
   if (replace) {
     sessionEpoch++;
+    recentUserInfo = null;
     sessionStorage.removeItem('shadcn_pc:email-login');
   }
   accessToken = result.access_token;
@@ -259,12 +295,33 @@ export async function logout() {
       false
     ).catch(() => undefined);
   accessToken = '';
+  recentUserInfo = null;
   localStorage.removeItem(REFRESH_KEY);
 }
 
-export const getUserInfo = async (emailEnabled = false, preferences = false): Promise<UserInfo> => {
+export function clearUserInfoCache() {
+  recentUserInfo = null;
+}
+
+export const getUserInfo = async (
+  emailEnabled = false,
+  preferences = false,
+  fresh = false
+): Promise<UserInfo> => {
+  const now = Date.now();
+  const epoch = sessionEpoch;
+  if (
+    !fresh &&
+    recentUserInfo &&
+    recentUserInfo.epoch === epoch &&
+    recentUserInfo.emailEnabled === emailEnabled &&
+    (!preferences || recentUserInfo.preferences) &&
+    now - recentUserInfo.at < 1000
+  ) {
+    return recentUserInfo.value;
+  }
   const user = await request<
-    Omit<UserInfo, 'permission'> & {
+    Omit<UserInfo, 'permission' | 'securityFrozenUntil'> & {
       permission: {
         profile_actions?: string[];
         menus?: {
@@ -275,7 +332,6 @@ export const getUserInfo = async (emailEnabled = false, preferences = false): Pr
         }[];
         words?: string[];
         permission_scope?: '*';
-        permission_scopes?: string[];
         navigation?: PermissionNavigation[];
       };
     }
@@ -319,8 +375,11 @@ export const getUserInfo = async (emailEnabled = false, preferences = false): Pr
   const btns = entries.flatMap((menu) => menu.btns);
   // Compatibility names are derived from validated page-scoped controls, never words.
   const aliases = btns.map((key) => key.replace(/^admin:btn:/, '').replaceAll(':', '.'));
-  return {
+  const frozenUntil = user.metadata?.security_frozen_until;
+  const result: UserInfo = {
     ...user,
+    securityFrozenUntil:
+      typeof frozenUntil === 'number' && frozenUntil > 0 ? frozenUntil : undefined,
     permission: {
       ...user.permission,
       words: user.permission.words ?? [],
@@ -330,6 +389,16 @@ export const getUserInfo = async (emailEnabled = false, preferences = false): Pr
       btns: [...new Set([...btns, ...aliases])]
     }
   };
+  if (epoch === sessionEpoch) {
+    recentUserInfo = {
+      at: Date.now(),
+      emailEnabled,
+      epoch,
+      preferences,
+      value: result
+    };
+  }
+  return result;
 };
 
 export async function createPasswordCredential(password: string) {
@@ -341,13 +410,16 @@ export async function changePassword(
   newPassword: string,
   captcha?: { id: string; points: CaptchaPoint[] }
 ) {
-  const encrypted = await encryptCredential('password_change', {
-    old_password: oldPassword,
-    new_password: newPassword,
-    captcha_id: captcha?.id,
-    captcha_points: captcha?.points
+  return request('/change/pwd', {
+    method: 'PATCH',
+    prepareBody: () =>
+      encryptCredential('password_change', {
+        old_password: oldPassword,
+        new_password: newPassword,
+        captcha_id: captcha?.id,
+        captcha_points: captcha?.points
+      })
   });
-  return request('/change/pwd', { method: 'PATCH', body: JSON.stringify(encrypted) });
 }
 
 export async function resetRequiredPassword(newPassword: string) {
@@ -365,6 +437,7 @@ export async function resetRequiredPassword(newPassword: string) {
 
 export function clearSession() {
   sessionEpoch++;
+  recentUserInfo = null;
   accessToken = '';
   localStorage.removeItem(REFRESH_KEY);
 }

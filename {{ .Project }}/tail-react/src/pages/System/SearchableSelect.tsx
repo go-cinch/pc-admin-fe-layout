@@ -189,13 +189,13 @@ export default function SearchableSelect({
         </div>
       )}
       <div className="relative">
-        <SearchIcon className="pointer-events-none absolute end-3 top-3 size-5 text-gray-400" />
+        <SearchIcon className="pointer-events-none absolute start-3 top-3 size-5 text-gray-500 dark:text-gray-400" />
         <input
           aria-autocomplete="list"
           aria-controls={listboxId}
           aria-expanded={open}
           autoComplete="off"
-          className={inputClass}
+          className={`${inputClass} ps-10`}
           id={id}
           name={name}
           onChange={(event) => {
@@ -245,7 +245,7 @@ export default function SearchableSelect({
           )}
           {!loading && customOption && (
             <button
-              className="block w-full rounded-lg px-3 py-2 text-start text-sm text-brand-600 hover:bg-brand-50 dark:hover:bg-brand-500/10"
+              className="block w-full rounded-lg px-3 py-2 text-start text-sm text-brand-600 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/10"
               onClick={() => choose(customOption)}
               role="option"
               type="button"

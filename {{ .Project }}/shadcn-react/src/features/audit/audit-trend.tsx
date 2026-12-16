@@ -77,13 +77,28 @@ export default function AuditTrend({
             if (interactive && point) onScope(point.at, finish(point));
           }}
         >
-          <CartesianGrid strokeDasharray='3 3' vertical={false} />
+          <CartesianGrid strokeDasharray='3 3' stroke='var(--border)' vertical={false} />
           <XAxis
             dataKey='at'
+            tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
+            stroke='var(--border)'
             tickFormatter={(value) => adminDate(Number(value), timezone).slice(5, 16)}
           />
-          <YAxis allowDecimals={false} />
-          <Tooltip labelFormatter={(value) => adminDate(Number(value), timezone)} />
+          <YAxis
+            allowDecimals={false}
+            tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
+            stroke='var(--border)'
+          />
+          <Tooltip
+            labelFormatter={(value) => adminDate(Number(value), timezone)}
+            contentStyle={{
+              backgroundColor: 'var(--popover)',
+              borderColor: 'var(--border)',
+              color: 'var(--popover-foreground)',
+              borderRadius: '0.5rem'
+            }}
+            labelStyle={{ color: 'var(--popover-foreground)' }}
+          />
           {result !== 'failure' && (
             <Area
               dot={dot}
@@ -107,6 +122,8 @@ export default function AuditTrend({
           <Brush
             dataKey='at'
             height={24}
+            stroke='var(--border)'
+            fill='var(--muted)'
             tickFormatter={(value) => adminDate(Number(value), timezone).slice(11, 16)}
             onChange={(range) => {
               if (range.startIndex === undefined || range.endIndex === undefined) return;

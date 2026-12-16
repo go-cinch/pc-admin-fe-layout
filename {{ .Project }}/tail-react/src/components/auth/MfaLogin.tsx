@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { jsonRequest, type LoginResult } from "@/api/client";
 import Button from "@/components/ui/button/Button";
@@ -6,6 +6,7 @@ import { ChevronLeftIcon } from "@/icons";
 import AuthCodeLabel from "./AuthCodeLabel";
 import AuthVerificationCodeInput from "./AuthVerificationCodeInput";
 import RecoveryDialog from "./RecoveryDialog";
+import { waitVerificationSuccessCue } from "./verificationCodeFeedback";
 
 interface Props {
   ticket: string;
@@ -24,32 +25,43 @@ export default function MfaLogin({
   const { t } = useTranslation();
   const [code, setCode] = useState(""),
     [error, setError] = useState(""),
+    [codeFailures, setCodeFailures] = useState(0),
+    [verified, setVerified] = useState(false),
     [busy, setBusy] = useState(false),
     [recovery, setRecovery] = useState(false);
   const submitting = useRef(false);
+  const cueAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => cueAbort.current?.abort(), []);
   async function verify(pin: string) {
-    if (submitting.current) return;
+    if (submitting.current || verified) return;
     if (!/^\d{6}$/.test(pin)) {
       setError(t("security.codeRequired"));
+      setCodeFailures((n) => n + 1);
       return;
     }
     submitting.current = true;
     setBusy(true);
     setError("");
     try {
-      await onSuccess(
-        await jsonRequest<LoginResult>(
-          "/pub/login",
-          "POST",
-          {},
-          {
-            auth: false,
-            headers: { "X-MFA-Ticket": ticket, "X-TOTP-Code": pin },
-          },
-        ),
+      const session = await jsonRequest<LoginResult>(
+        "/pub/login",
+        "POST",
+        {},
+        {
+          auth: false,
+          headers: { "X-MFA-Ticket": ticket, "X-TOTP-Code": pin },
+        },
       );
+      setVerified(true);
+      const controller = new AbortController();
+      cueAbort.current = controller;
+      await waitVerificationSuccessCue(controller.signal);
+      if (controller.signal.aborted) return;
+      await onSuccess(session);
     } catch (err) {
+      setVerified(false);
       setError(err instanceof Error ? err.message : t("errors.network"));
+      setCodeFailures((n) => n + 1);
     } finally {
       setBusy(false);
       submitting.current = false;
@@ -89,19 +101,34 @@ export default function MfaLogin({
           <AuthVerificationCodeInput
             id="mfa-code"
             autoFocus
-            disabled={busy}
+            disabled={busy || verified}
             error={!!error}
+            success={verified}
+            animationAttempt={codeFailures}
             hiddenHint
             hint={error}
             value={code}
             onChange={(pin) => {
               setCode(pin);
               setError("");
+              setCodeFailures(0);
               if (pin.length === 6) void verify(pin);
             }}
           />
         </div>
-        <Button className="h-11 rounded-sm!" type="submit" disabled={busy}>
+        <Button
+          className="h-11 rounded-sm!"
+          type="submit"
+          disabled={busy || verified}
+          startIcon={
+            busy || verified ? (
+              <span
+                aria-hidden="true"
+                className="size-4 rounded-full border-2 border-current border-e-transparent motion-safe:animate-spin"
+              />
+            ) : undefined
+          }
+        >
           {t("security.verify")}
         </Button>
       </form>
@@ -112,6 +139,7 @@ export default function MfaLogin({
         className="mt-3 h-8 text-sm text-gray-500 hover:text-gray-800 disabled:opacity-50 dark:text-gray-400 dark:hover:text-gray-200"
         onClick={() => {
           setError("");
+          setCodeFailures(0);
           setCode("");
           setRecovery(true);
         }}

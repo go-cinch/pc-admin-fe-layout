@@ -13,7 +13,7 @@
           :key="route.path"
           :step="route.path === '/auth/bind-totp' ? 'totp' : 'email'"
           onboarding
-          @complete="router.replace(localDestination(route.query.redirect))"
+          :on-advance="() => router.replace(localDestination(route.query.redirect))"
         /> </div
     ></div>
   </div>

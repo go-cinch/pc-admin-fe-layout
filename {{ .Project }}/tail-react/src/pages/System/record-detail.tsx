@@ -3,7 +3,9 @@ import PermissionEditor from "./PermissionEditor";
 import { type ActionConfig, type UserPermissionSource } from "@/api/system";
 import { PencilIcon } from "@/icons";
 import { useTranslation } from "react-i18next";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { scrollPaginationToTop } from "@/utils/scrollToTop";
+import SimpleSelect from "./SimpleSelect";
 import {
   AButton,
   AdminDrawer,
@@ -87,10 +89,24 @@ export default function RecordDetail({
       }
     >
       {loading ? (
-        <div
-          aria-busy="true"
-          className="h-64 animate-pulse rounded bg-gray-100 dark:bg-gray-800"
-        />
+        <div aria-busy="true" className="space-y-5">
+          <div className="h-5 w-28 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[1, 2, 3, 4, 5, 6].map((item) => (
+              <div
+                key={item}
+                className="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700"
+              >
+                <div className="h-3.5 w-20 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                <div className="h-5 w-3/4 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              </div>
+            ))}
+          </div>
+          <div className="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+            <div className="h-4 w-32 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            <div className="h-24 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+          </div>
+        </div>
       ) : error ? (
         <div role="alert">
           {text("system-cards.loadError")}
@@ -119,6 +135,7 @@ export default function RecordDetail({
                       "role_summary",
                       "config",
                       "names",
+                      "manageable",
                     ].includes(key),
                 )
                 .map(([key, value]) => (
@@ -129,7 +146,7 @@ export default function RecordDetail({
                     <dt className={mutedClass}>{text(fieldKey(key))}</dt>
                     <dd className="mt-2 break-words">
                       {key.endsWith("_at") ? (
-                        adminDate(value, timezone)
+                        <span className="whitespace-nowrap tabular-nums">{adminDate(value, timezone)}</span>
                       ) : ["value", "metadata"].includes(key) ? (
                         <pre
                           aria-label={text(fieldKey(key))}
@@ -221,8 +238,11 @@ export function MemberList({
   removed?: number[];
   onRemove?: (member: AdminRecord) => void;
 }) {
+  const { t } = useTranslation();
   const text = useAdminText();
+  const sectionRef = useRef<HTMLElement>(null);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<AdminRecord[]>([]);
   const [total, setTotal] = useState(count);
@@ -234,7 +254,7 @@ export function MemberList({
     setLoading(true);
     setError(false);
     const timer = setTimeout(() => {
-      getGroupMembers(id, { p: page, s: 20, q: query.trim() })
+      getGroupMembers(id, { p: page, s: pageSize, q: query.trim() })
         .then((value) => {
           if (active) {
             setRows(value.items);
@@ -252,9 +272,15 @@ export function MemberList({
       active = false;
       clearTimeout(timer);
     };
-  }, [id, page, query, retry]);
+  }, [id, page, pageSize, query, retry]);
+  const changePage = (nextPage: number, nextSize = pageSize) => {
+    setPage(nextPage);
+    setPageSize(nextSize);
+    scrollPaginationToTop(sectionRef.current);
+  };
   return (
     <section
+      ref={sectionRef}
       aria-label={text("system-editor.members")}
       className="space-y-3"
       data-testid="group-members"
@@ -263,7 +289,7 @@ export function MemberList({
         {text("system-members.count", { count: total })}
       </h3>
       <input
-        className="w-full rounded-lg border bg-transparent p-2"
+        className="h-10 w-full rounded-lg border border-gray-300 bg-transparent px-3.5 py-2 text-sm text-gray-800 shadow-theme-xs placeholder:text-gray-400 focus:border-brand-300 focus:ring-3 focus:ring-brand-500/10 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
         aria-label={text("system-editor.searchMember")}
         placeholder={text("system-editor.searchMember")}
         value={query}
@@ -281,7 +307,17 @@ export function MemberList({
         </div>
       ) : (
         <div aria-busy={loading} className="min-h-24 space-y-2">
-          {rows.map((member) => (
+          {loading && !rows.length
+            ? [1, 2, 3].map((item) => (
+                <div
+                  key={item}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700"
+                >
+                  <div className="h-4 w-44 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  <div className="h-7 w-16 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                </div>
+              ))
+            : rows.map((member) => (
             <article
               key={member.id}
               className="flex items-center justify-between gap-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700"
@@ -315,23 +351,41 @@ export function MemberList({
           {!loading && !rows.length && <p>{text("system-cards.noMembers")}</p>}
         </div>
       )}
-      <div className="flex justify-between gap-2">
-        <AButton
-          disabled={loading || page === 1}
-          onClick={() => setPage((value) => value - 1)}
-        >
-          {text("system.common.previous")}
-        </AButton>
-        <span>
-          {page} / {Math.max(1, Math.ceil(total / 20))}
-        </span>
-        <AButton
-          disabled={loading || page * 20 >= total}
-          onClick={() => setPage((value) => value + 1)}
-        >
-          {text("system.common.next")}
-        </AButton>
-      </div>
+      {total > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="text-xs text-gray-500 tabular-nums dark:text-gray-400">
+            {t("table.total", { count: total })}
+          </span>
+          <div className="flex items-center gap-2">
+            <SimpleSelect
+              ariaLabel={t("table.pageSize")}
+              className="w-24"
+              compact
+              value={pageSize}
+              onChange={(v) => changePage(1, Number(v))}
+              options={[10, 20, 50, 100].map((size) => ({
+                value: size,
+                label: `${size} / ${t("table.page")}`,
+              }))}
+            />
+            <AButton
+              disabled={loading || page === 1}
+              onClick={() => changePage(page - 1)}
+            >
+              {text("system.common.previous")}
+            </AButton>
+            <span className="text-xs tabular-nums">
+              {page} / {Math.max(1, Math.ceil(total / pageSize))}
+            </span>
+            <AButton
+              disabled={loading || page * pageSize >= total}
+              onClick={() => changePage(page + 1)}
+            >
+              {text("system.common.next")}
+            </AButton>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

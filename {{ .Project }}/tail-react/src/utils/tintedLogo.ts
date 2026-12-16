@@ -40,8 +40,8 @@ function writeCachedTintedLogo(key: string, src: string, color: string, href: st
   }
 }
 
-/** Active accent color; Tailwind maps it from `data-accent`. */
-export const BRAND_LOGO_COLOR = "var(--color-brand-500)";
+/** Active accent color; uses WCAG-lifted chart color so dark/neutral accents remain legible on dark surfaces. */
+export const BRAND_LOGO_COLOR = "var(--color-brand-chart, var(--color-brand-500))";
 
 /** 135° gradient: lighter top-left, the theme color, darker bottom-right. */
 export function tintedLogoGradient(color: string): string {
@@ -128,7 +128,10 @@ let faviconRevision = 0;
  * a separate document, so the CSS variable is resolved to a literal color.
  */
 export async function syncBrandFavicon() {
-  const color = getComputedStyle(document.documentElement).getPropertyValue("--color-brand-500").trim();
+  const rootStyle = getComputedStyle(document.documentElement);
+  const color =
+    rootStyle.getPropertyValue("--color-brand-chart").trim() ||
+    rootStyle.getPropertyValue("--color-brand-500").trim();
   if (!color) return;
   const revision = ++faviconRevision;
   const cached = readCachedTintedLogo(BRAND_FAVICON_CACHE_KEY, BRAND_LOGO_SRC, color);

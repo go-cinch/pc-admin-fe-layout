@@ -22,20 +22,20 @@
   content: '';
   background: linear-gradient(
     90deg,
-    var(--el-fill-color-light) 25%,
-    hsl(var(--border)) 50%,
-    var(--el-fill-color-light) 75%
+    var(--el-fill-color, rgba(148, 163, 184, 0.14)) 25%,
+    var(--el-fill-color-darker, rgba(148, 163, 184, 0.28)) 50%,
+    var(--el-fill-color, rgba(148, 163, 184, 0.14)) 75%
   );
   background-size: 400% 100%;
-  border-radius: calc(var(--radius) * 0.5);
+  border-radius: var(--el-border-radius-base, 6px);
   animation: layout-skeleton-wave 1.8s ease infinite;
 }
 
 /* Replaced elements cannot host pseudo elements. */
 :is(svg, img, canvas, input, textarea).layout-skeleton-shape {
-  background: var(--el-fill-color-light) !important;
+  background: var(--el-fill-color, rgba(148, 163, 184, 0.14)) !important;
   border-color: transparent !important;
-  border-radius: calc(var(--radius) * 0.5);
+  border-radius: var(--el-border-radius-base, 6px);
   fill: transparent !important;
 }
 

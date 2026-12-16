@@ -41,8 +41,11 @@
   import { parseDateTime } from '@/utils/msg-date-time'
   import MultiValueFilter from './MultiValueFilter.vue'
   import { desktopOptions } from '@/store/art-preferences'
+  import { sanitizeActionConfig } from '@/api/permission-catalog'
+  import { scrollPaginationToTop } from '@/utils/ui/scroll-to-top'
   import { resetManagedPassword, resetManagedTotp, setManagedLock } from '@/api/system-service'
   import { publicOptions } from '@/api/onboarding'
+  import { sensitivePrompt } from '@/api/sensitive-operation'
   import { useUserStore } from '@/store/modules/user'
   import type { ResourceKind, SystemRecord, UserRecord } from '@/api/system-service'
 
@@ -145,8 +148,8 @@
     confirmation.value = ''
     resetAttempted.value = false
   }
-  function openPasswordReset(user: Pick<UserRecord, 'id' | 'username'>) {
-    if (resetBusy.value || !canControl('reset-password')) return
+  function openPasswordReset(user: Pick<UserRecord, 'id' | 'username' | 'manageable'>) {
+    if (resetBusy.value || !canControl('reset-password') || !manageable(user)) return
     closePasswordReset()
     resetTarget.value = user
   }
@@ -172,8 +175,9 @@
       resetBusy.value = false
     }
   }
-  async function resetFactor(user: Pick<UserRecord, 'id' | 'username'>) {
-    if (!publicOptions.value?.totp_enabled || !canControl('reset-totp')) return
+  async function resetFactor(user: Pick<UserRecord, 'id' | 'username' | 'manageable'>) {
+    if (!publicOptions.value?.totp_enabled || !canControl('reset-totp') || !manageable(user))
+      return
     try {
       await ElMessageBox.confirm(
         $t('gate.resetFactorWarning', { name: user.username }),
@@ -182,7 +186,7 @@
     } catch {
       return
     }
-    if (!canControl('reset-totp')) return
+    if (!canControl('reset-totp') || !manageable(user)) return
     await resetManagedTotp(user.id)
     await afterCredentialReset(user.id)
   }
@@ -243,7 +247,6 @@
   })
   const access = {
     hasButton: permissions.hasButton,
-    canManagePermission: permissions.canManagePermission,
     get hasAllPermissions() {
       return permissions.hasAllPermissions.value
     },
@@ -373,12 +376,17 @@
   const memberAdded = ref<number[]>([]),
     memberRemoved = ref<number[]>([])
   const initialForm = shallowRef<Record<string, unknown>>({})
-  const editorDirty = computed(
-    () =>
-      JSON.stringify(form) !== JSON.stringify(initialForm.value) ||
+  const editorDirty = computed(() => {
+    const normalized =
+      props.resource === 'action' && form.config
+        ? { ...form, config: sanitizeActionConfig(form.config) }
+        : form
+    return (
+      JSON.stringify(normalized) !== JSON.stringify(initialForm.value) ||
       memberAdded.value.length > 0 ||
       memberRemoved.value.length > 0
-  )
+    )
+  })
   const loadError = ref(false)
   let listRun = 0
   const loading = ref(false)
@@ -408,15 +416,7 @@
       return [raw]
     }
   })
-  const multiFields = new Set([
-    'code',
-    'word',
-    'group',
-    'resource',
-    'menu',
-    'button',
-    'action_code'
-  ])
+  const multiFields = new Set(['code', 'word', 'group', 'action_code'])
   const dialog = reactive({ open: false, record: null as SystemRecord | null })
   const form = reactive<Record<string, any>>({})
   const formRef = ref<FormInstance>()
@@ -460,10 +460,7 @@
         { key: 'name', label: 'system.fields.name' },
         { key: 'group', label: 'system.fields.group' },
         { key: 'word', label: 'system.fields.word' },
-        { key: 'code', label: 'system.fields.code' },
-        { key: 'resource', label: 'system.fields.resource' },
-        { key: 'menu', label: 'system.fields.menuPath' },
-        { key: 'button', label: 'system.fields.buttonPermission' }
+        { key: 'code', label: 'system.fields.code' }
       ]
     },
     role: {
@@ -623,14 +620,38 @@
     ...displayColumns.value.map((column) => ({ key: column.key, title: $t(column.label) }))
   ])
   const adaptiveFormats = new Set<Column['format']>(['actions', 'json', 'rules', 'tags', 'users'])
+  const flexibleColumnKeys = new Set([
+    'name',
+    'username',
+    'email',
+    'key',
+    'word',
+    'resource',
+    'menu',
+    'button',
+    'action_codes',
+    'description',
+    'users',
+    'value',
+    'metadata'
+  ])
+  const singleLineColumnKeys = new Set(['username', 'email', 'code', 'word', 'key'])
   const columns = computed(() =>
     displayColumns.value
       .filter((item) => visibleColumns.value.includes(item.key))
-      .map((item) => ({
-        ...item,
-        width: view.value === 'matrix' ? matrixColumnWidths[item.key] : adaptiveColumnWidth(item),
-        minWidth: undefined
-      }))
+      .map((item) => {
+        const computedWidth =
+          view.value === 'matrix' ? matrixColumnWidths[item.key] : adaptiveColumnWidth(item)
+        const flexible =
+          view.value === 'matrix' ||
+          item.minWidth !== undefined ||
+          flexibleColumnKeys.has(item.key)
+        return {
+          ...item,
+          width: flexible ? undefined : computedWidth,
+          minWidth: flexible ? computedWidth : undefined
+        }
+      })
   )
   function allowed(operation: 'create' | 'read' | 'update' | 'delete') {
     if (operation === 'read') return permissions.hasPage(`/system/${props.resource}`)
@@ -643,7 +664,7 @@
       view: view.value,
       columns: displayColumns.value,
       visible: visibleColumns.value,
-      canAssignPermissions: permissions.canAssignPermissions.value,
+      canAssignPermissions: canAssign.value,
       canDelete: allowed('delete'),
       canDeleteSelected: canControl('delete-selected')
     })
@@ -933,7 +954,10 @@
   async function searchRoles(query = '') {
     if (!permissions.hasPage('/system/role')) return
     const result = await associationOptions('role', { q: query, p: 1, s: 20 })
-    relation.roles = result.items
+    const selectedRoleId = form.role_id
+    relation.roles = result.items.filter(
+      (item) => item.manageable !== false || item.id === selectedRoleId
+    )
   }
   async function openEditor(target?: SystemRecord | number) {
     const id = typeof target === 'number' ? target : target?.id
@@ -944,10 +968,7 @@
     editorLoading.value = true
     try {
       const full = id === undefined ? undefined : await getAdminRecord(props.resource, id)
-      const groups =
-        props.resource === 'action'
-          ? await (await import('@/api/system-service')).actionGroups().catch(() => [])
-          : []
+      const groups = props.resource === 'action' ? catalogGroupWords() : []
       if (
         !currentSession() ||
         (replacingDraft && !dialog.open) ||
@@ -984,7 +1005,11 @@
           form[field.key] = []
       }
       relation.roles = (record as any)?.role ? [(record as any).role] : []
-      initialForm.value = structuredClone(toRaw(form))
+      const snapshot = structuredClone(toRaw(form))
+      if (props.resource === 'action' && snapshot.config) {
+        snapshot.config = sanitizeActionConfig(snapshot.config)
+      }
+      initialForm.value = snapshot
       dialog.open = true
       await nextTick()
       formRef.value?.clearValidate()
@@ -1019,7 +1044,7 @@
         names: form.names,
         word: form.word.trim(),
         group: form.group,
-        config: form.config
+        config: sanitizeActionConfig(form.config)
       })
     if (props.resource === 'dictionary') {
       try {
@@ -1190,22 +1215,54 @@
       !batch && ids.length === 1 ? rows.value.find((row) => row.id === ids[0]) : undefined
     const description = item
       ? $t('system.confirm.deleteRecord', { name: recordName(item as unknown as AdminRecord) })
-      : $t('system.confirm.deleteDescription', { count: ids.length })
-    const title = $t(batch ? 'pc.system.confirm.deleteSelected' : 'system.common.confirm')
+      : $t('system.confirm.deleteSelected', { count: ids.length })
+    const title = $t('system.common.confirm')
     try {
       await ElMessageBox.confirm(description, title, {
         type: 'warning',
         confirmButtonText: batch ? elementText('el.messagebox.confirm') : $t('system.common.confirm'),
-        cancelButtonText: $t('system.common.cancel')
+        cancelButtonText: $t('system.common.cancel'),
+        beforeClose: async (action, instance, done) => {
+          if (action !== 'confirm') {
+            done()
+            return
+          }
+          if (!currentSession()) {
+            done()
+            return
+          }
+          let closed = false
+          const finish = () => {
+            if (closed) return
+            closed = true
+            done()
+          }
+          const stopWatch = watch(
+            sensitivePrompt,
+            (prompt) => {
+              if (prompt) finish()
+            },
+            { flush: 'sync' }
+          )
+          instance.confirmButtonLoading = true
+          try {
+            await remove(ids, control)
+            finish()
+          } catch (error) {
+            if (error instanceof DOMException && error.name === 'AbortError') finish()
+          } finally {
+            stopWatch()
+            instance.confirmButtonLoading = false
+          }
+        }
       })
     } catch {
       return
     }
-    if (currentSession()) await remove(ids, control)
   }
 
-  function approve(user: Pick<UserRecord, 'id' | 'username'>) {
-    if (props.resource !== 'user' || !canControl('approve')) return
+  function approve(user: Pick<UserRecord, 'id' | 'username' | 'manageable'>) {
+    if (props.resource !== 'user' || !canControl('approve') || !manageable(user)) return
     reviewTarget.value = user
     reviewDecision.value = 'approve'
     reason.value = ''
@@ -1238,8 +1295,8 @@
       reviewBusy.value = false
     }
   }
-  function lock(user: Pick<UserRecord, 'id' | 'username'>) {
-    if (props.resource !== 'user' || !canControl('lock')) return
+  function lock(user: Pick<UserRecord, 'id' | 'username' | 'manageable'>) {
+    if (props.resource !== 'user' || !canControl('lock') || !manageable(user)) return
     lockTarget.value = user
     lockMode.value = 'until'
     lockDate.value = formatDate(Math.floor((Date.now() + 86_400_000) / 60_000) * 60_000)
@@ -1265,11 +1322,19 @@
   }
 
   async function unlock(user: UserRecord) {
-    if (props.resource !== 'user' || !canControl('unlock')) return
+    if (props.resource !== 'user' || !canControl('unlock') || !manageable(user)) return
     await setManagedLock(user.id)
     ElMessage.success($t('system.messages.unlocked'))
     summaryRevision.value++
     await load()
+  }
+
+  function handlePaginationChange() {
+    scrollPaginationToTop(
+      tableWrap.value,
+      resultsTable.value?.$el?.querySelector?.('.el-scrollbar__wrap') as HTMLElement | null
+    )
+    void load()
   }
 
   function disablePastLockDate(date: Date) {
@@ -1321,6 +1386,15 @@
       labels.reduce((width, label) => width + (label ? estimatedTextWidth(label, 400) : 0), 24)
     )
   })
+  const skeletonRows = computed(() =>
+    Array.from({ length: Math.min(page.size || 10, 8) }, (_, index) => ({
+      __skeleton: true,
+      id: -(index + 1)
+    }))
+  )
+  function isSkeletonRow(row: any): boolean {
+    return Boolean(row?.__skeleton)
+  }
   function adaptiveColumnWidth(column: Column) {
     const maxWidth = column.format === 'json' ? 360 : adaptiveFormats.has(column.format) ? 560 : 280
     let width = Math.min(column.width || column.minWidth || 120, maxWidth)
@@ -1328,15 +1402,38 @@
     width = Math.max(width, titleWidth)
     for (const row of rows.value as Array<Record<string, any>>) {
       let values: string[] = []
+      let pillPadding = 0
       if (column.format === 'users') values = (row.users || []).map((user: any) => user.username)
       else if (column.format === 'json') values = formatJson(row[column.key]).split('\n')
-      else values = listValues(row[column.key])
+      else if (column.format === 'date') {
+        values = [
+          column.key === 'last_logged_in_at' && !row[column.key]
+            ? $t('pc.system-insights.neverLoggedIn')
+            : formatDate(row[column.key])
+        ]
+      } else if (column.format === 'status') {
+        values = [statusLabel(row.status)]
+        pillPadding = 20
+      } else if (column.format === 'category') {
+        values = [$t(row.category === 0 ? 'system.category.permission' : 'system.category.jwt')]
+        pillPadding = 20
+      } else if (column.format === 'boolean') {
+        values = [$t(row[column.key] ? 'system.enabled.yes' : 'system.enabled.no')]
+        pillPadding = 20
+      } else if (column.format === 'role') {
+        values = [row.role?.name || '-']
+      } else if (column.format === 'actions') {
+        values = listValues(row[column.key]).map((code) => catalogLabel('actions', code))
+      } else {
+        values = listValues(row[column.key])
+      }
 
       const valueWidth =
-        column.format === 'tags' || column.format === 'users'
+        column.format === 'tags' || column.format === 'users' || column.format === 'actions'
           ? values.reduce((total, value) => total + estimatedTextWidth(value, 220) + 6, 0)
           : values.reduce(
-              (widest, value) => Math.max(widest, estimatedTextWidth(value, maxWidth - 32)),
+              (widest, value) =>
+                Math.max(widest, estimatedTextWidth(value, maxWidth - 32) + pillPadding),
               0
             )
       width = Math.max(width, valueWidth + 32)
@@ -1591,13 +1688,15 @@
             v-if="allowed('read') && config.filters.length > 3"
             link
             type="primary"
+            class="management-search-toggle"
             :aria-expanded="searchExpanded"
             @click="searchExpanded = !searchExpanded"
           >
             {{ $t(searchExpanded ? 'system.common.less' : 'system.common.more') }}
             <ArtSvgIcon
-              class="ml-1"
-              :icon="searchExpanded ? 'lucide:chevron-up' : 'lucide:chevron-down'"
+              class="ml-1 management-search-toggle-icon"
+              :class="{ 'is-expanded': searchExpanded }"
+              icon="lucide:chevron-down"
             />
           </ElButton>
         </div>
@@ -1634,22 +1733,6 @@
         @remove="removePermissionGroup"
       />
       <ElCard shadow="never" class="management-section">
-        <div v-if="resource !== 'user'" class="result-caption" data-testid="management-result-caption">
-          <ElSegmented
-            v-model="view"
-            :options="viewOptions"
-            :aria-label="$t('pc.system-insights.resultView')"
-            class="management-view-switch"
-            data-testid="management-view-switch"
-          >
-            <template #default="{ item }">
-              <span :data-testid="`management-view-${item.value}`" class="management-view-label">
-                <ArtSvgIcon :icon="item.icon" aria-hidden="true" />
-                {{ item.label }}
-              </span>
-            </template>
-          </ElSegmented>
-        </div>
         <div class="toolbar">
           <div class="toolbar-actions">
             <ElButton v-if="allowed('create')" type="primary" @click="openEditor()">
@@ -1675,23 +1758,45 @@
               {{ buttonLabel('delete-selected', 'pc.system.common.deleteSelected') }}
             </ElButton>
           </div>
-          <ResultToolbar
-            v-model:size="tableSize"
-            v-model:visible="visibleColumns"
-            v-model:bordered="tableBordered"
-            v-model:striped="tableStriped"
-            v-model:sticky="tableSticky"
-            :fullscreen="fullscreen"
-            :columns="columnOptions"
-            :can-refresh="view === 'cards' || canControl('refresh')"
-            :refresh-label="view === 'cards'
-              ? $t('system.common.refresh')
-              : buttonLabel('refresh', 'system.common.refresh')"
-            :loading="loading"
-            :table-controls="view !== 'cards'"
-            @refresh="refreshFromToolbar"
-            @fullscreen="toggleFullscreen"
-          />
+          <div class="toolbar-right">
+            <div
+              v-if="resource !== 'user'"
+              class="result-caption"
+              data-testid="management-result-caption"
+            >
+              <ElSegmented
+                v-model="view"
+                :options="viewOptions"
+                :aria-label="$t('pc.system-insights.resultView')"
+                class="management-view-switch"
+                data-testid="management-view-switch"
+              >
+                <template #default="{ item }">
+                  <span :data-testid="`management-view-${item.value}`" class="management-view-label">
+                    <ArtSvgIcon :icon="item.icon" aria-hidden="true" />
+                    {{ item.label }}
+                  </span>
+                </template>
+              </ElSegmented>
+            </div>
+            <ResultToolbar
+              v-model:size="tableSize"
+              v-model:visible="visibleColumns"
+              v-model:bordered="tableBordered"
+              v-model:striped="tableStriped"
+              v-model:sticky="tableSticky"
+              :fullscreen="fullscreen"
+              :columns="columnOptions"
+              :can-refresh="view === 'cards' || canControl('refresh')"
+              :refresh-label="view === 'cards'
+                ? $t('system.common.refresh')
+                : buttonLabel('refresh', 'system.common.refresh')"
+              :loading="loading"
+              :table-controls="view !== 'cards'"
+              @refresh="refreshFromToolbar"
+              @fullscreen="toggleFullscreen"
+            />
+          </div>
         </div>
         <ElAlert
           v-if="loadError"
@@ -1720,229 +1825,281 @@
           @delete="confirmRemove([$event])"
           ><template v-if="resource === 'user'" #actions="{ record }">
             <ElButton
-              v-if="canControl('reset-password')"
+              v-if="canControl('reset-password') && manageable(record)"
               size="small"
-              @click="openPasswordReset({ id: record.id, username: String(record.username) })"
+              @click="openPasswordReset(record as any)"
               >{{ $t('gate.resetAccount') }}</ElButton
             >
             <ElButton
-              v-if="canResetAuthenticator"
+              v-if="canResetAuthenticator && manageable(record)"
               size="small"
-              @click="resetFactor({ id: record.id, username: String(record.username) })"
+              @click="resetFactor(record as any)"
               >{{ $t('gate.resetFactor') }}</ElButton
             >
           </template></ResourceCards
         >
-        <ElTable
-          ref="resultsTable"
-          data-testid="management-table"
-          v-else
-          v-loading="loading"
-          :data="rows"
-          :border="tableBordered"
-          :stripe="tableStriped"
-          :size="tableSize"
-          style="width: 100%"
-          :max-height="
-            tableSticky ? (fullscreen ? 'calc(100vh - 170px)' : 'calc(100vh - 345px)') : undefined
-          "
-          @selection-change="selectRows"
-        >
-          <ElTableColumn
-            v-if="showSelectionColumn"
-            type="selection"
-            width="48"
-            fixed="left"
-            :selectable="canSelectRecord"
-          />
-          <ElTableColumn
-            v-for="column in columns"
-            :key="column.key"
-            :prop="column.key"
-            :label="$t(column.label)"
-            :width="column.width"
-            :min-width="column.minWidth"
-            :show-overflow-tooltip="false"
+        <div v-else v-skeleton="loading && rows.length > 0" :aria-busy="loading">
+          <ElTable
+            ref="resultsTable"
+            data-testid="management-table"
+            :data="loading && !rows.length ? skeletonRows : rows"
+            :border="tableBordered"
+            :stripe="tableStriped"
+            :size="tableSize"
+            style="width: 100%"
+            :max-height="
+              tableSticky ? (fullscreen ? 'calc(100vh - 170px)' : 'calc(100vh - 345px)') : undefined
+            "
+            @selection-change="(items: any[]) => selectRows(items.filter((row) => !isSkeletonRow(row)))"
           >
-            <template #default="{ row }">
-              <PermissionResultCell
-                v-if="resource === 'action' && ['resource', 'menu', 'button'].includes(column.key)"
-                :config="row.config"
-                :field="column.key"
-                :can-detail="canDetail"
-                @detail="openDetail(row, column.key)"
-              />
-              <span v-else-if="view === 'matrix' && ['menu', 'button'].includes(column.key)"
-                ><ElTag v-if="String(row[column.key] ?? '').trim()" type="success"
-                  >{{ $t('pc.system-insights.configured') }} ({{
-                    String(row[column.key]).split(/\r?\n/).filter(Boolean).length
-                  }})</ElTag
-                ><span v-else>{{ $t('pc.system-insights.notConfigured') }}</span></span
-              >
-              <span v-else-if="column.format === 'date'">{{
-                column.key === 'last_logged_in_at' && !cell(row, column)
-                  ? $t('pc.system-insights.neverLoggedIn')
-                  : formatDate(cell(row, column))
-              }}</span>
-              <ElTag v-else-if="column.format === 'status'" :type="statusType(row.status)">{{
-                statusLabel(row.status)
-              }}</ElTag>
-              <ElTag
-                v-else-if="column.format === 'category'"
-                :type="row.category === 0 ? 'primary' : 'success'"
-                >{{
-                  $t(row.category === 0 ? 'system.category.permission' : 'system.category.jwt')
-                }}</ElTag
-              >
-              <ElTag
-                v-else-if="column.format === 'boolean'"
-                :type="cell(row, column) ? 'success' : 'info'"
-                >{{ $t(cell(row, column) ? 'system.enabled.yes' : 'system.enabled.no') }}</ElTag
-              >
-              <RouterLink
-                v-else-if="column.format === 'role' && row.role"
-                class="text-theme"
-                :to="{ name: 'SystemRole', query: { word: row.role.word } }"
-                >{{ row.role.name }}</RouterLink
-              >
-              <span v-else-if="column.format === 'role'">-</span>
-              <div v-else-if="column.format === 'users'" class="tag-list"
-                ><span>{{
-                  $t('pc.system-members.count', {
-                    count: row.member_count ?? row.users?.length ?? 0
-                  })
-                }}</span
-                ><RouterLink
-                  v-for="user in row.users"
-                  :key="user.id"
-                  :to="{ name: 'SystemUser', query: { username: user.username } }"
-                  ><ElTag size="small">{{ user.username }}</ElTag></RouterLink
-                ></div
-              >
-              <details v-else-if="column.format === 'json'" class="json-cell">
-                <summary>{{ jsonPreview(cell(row, column)) }}</summary>
-                <pre>{{ formatJson(cell(row, column)) }}</pre>
-              </details>
-              <div v-else-if="column.format === 'actions'" class="tag-list">
-                <RouterLink
-                  v-for="item in listValues(cell(row, column))"
-                  :key="item"
-                  :to="{
-                    name: 'SystemAction',
-                    query: { code: listValues(cell(row, column)).join(',') }
-                  }"
-                >
-                  <ElTag size="small" type="primary">{{ catalogLabel('actions', item) }}</ElTag>
-                </RouterLink>
-                <span v-if="!listValues(cell(row, column)).length">-</span>
-              </div>
-              <div
-                v-else-if="column.format === 'tags' || column.format === 'rules'"
-                class="tag-list"
-                ><ElTag
-                  v-for="item in listValues(cell(row, column))"
-                  :key="item"
-                  size="small"
-                  effect="plain"
-                  :type="column.format === 'rules' ? resourceRuleType(item, row.category) : 'info'"
-                  >{{ item }}</ElTag
-                ><span v-if="!listValues(cell(row, column)).length">-</span></div
-              >
-              <span v-else>{{ cell(row, column) ?? '-' }}</span>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn
-            :label="$t('system.common.operations')"
-            :width="operationColumnWidth"
-            fixed="right"
-          >
-            <template #default="{ row }"
-              ><div class="row-actions" :data-record-id="row.id">
-                <ElButton v-if="canDetail" link type="primary" size="small" @click="openDetail(row)">{{
-                  buttonLabel('view-detail', 'pc.system-insights.details')
-                }}</ElButton>
-                <ElButton
-                  v-if="props.resource === 'user' && row.status === 0 && canControl('approve')"
-                  link
-                  type="primary"
-                  size="small"
-                  @click="approve(row)"
-                  >{{ buttonLabel('approve', 'system.user.approve') }}</ElButton
-                >
-                <ElButton
-                  v-if="allowed('update') && manageable(row)"
-                  link
-                  type="primary"
-                  size="small"
-                  @click="openEditor(row)"
-                  >{{ buttonLabel('edit', 'system.common.edit') }}</ElButton
-                >
-                <ElButton
-                  v-if="props.resource === 'user' && row.status === 1 && canControl('lock')"
-                  link
-                  type="primary"
-                  size="small"
-                  @click="lock(row)"
-                  >{{ buttonLabel('lock', 'system.user.lock') }}</ElButton
-                >
-                <ElPopconfirm
-                  v-if="props.resource === 'user' && row.status === 2 && canControl('unlock')"
-                  role="dialog"
-                  placement="top"
-                  hide-icon
-                  :hide-after="0"
-                  :width="240"
-                  :title="$t('pc.system.confirm.unlock', { name: row.username })"
-                  :confirm-button-text="elementText('el.messagebox.confirm')"
-                  :cancel-button-text="$t('system.common.cancel')"
-                  cancel-button-type="default"
-                  @confirm="unlock(row)"
-                >
-                  <template #reference>
-                    <ElButton link type="primary" size="small">
-                      {{ buttonLabel('unlock', 'system.user.unlock') }}
-                    </ElButton>
-                  </template>
-                </ElPopconfirm>
-                <ElButton
-                  v-if="resource === 'user' && canControl('reset-password')"
-                  link
-                  type="primary"
-                  size="small"
-                  @click="openPasswordReset(row)"
-                  >{{ buttonLabel('reset-password', 'gate.resetAccount') }}</ElButton
-                >
-                <ElButton
-                  v-if="canResetAuthenticator"
-                  link
-                  type="primary"
-                  size="small"
-                  @click="resetFactor(row)"
-                  >{{ buttonLabel('reset-totp', 'gate.resetFactor') }}</ElButton
-                >
-                <ElPopconfirm
-                  v-if="canRemoveRecord(row)"
-                  role="dialog"
-                  placement="top"
-                  hide-icon
-                  :hide-after="0"
-                  :width="240"
-                  :title="$t('pc.system.confirm.delete', { name: recordName(row) })"
-                  :confirm-button-text="elementText('el.messagebox.confirm')"
-                  :cancel-button-text="$t('system.common.cancel')"
-                  cancel-button-type="default"
-                  @confirm="remove([row.id], 'delete')"
-                >
-                  <template #reference>
-                    <ElButton link type="danger" size="small">
-                      {{ buttonLabel('delete', 'system.common.delete') }}
-                    </ElButton>
-                  </template>
-                </ElPopconfirm>
-              </div></template
+            <ElTableColumn
+              v-if="showSelectionColumn"
+              type="selection"
+              width="48"
+              fixed="left"
+              :selectable="(row: any) => !isSkeletonRow(row) && canSelectRecord(row)"
+            />
+            <ElTableColumn
+              v-for="column in columns"
+              :key="column.key"
+              :prop="column.key"
+              :label="$t(column.label)"
+              :width="column.width"
+              :min-width="column.minWidth"
+              :show-overflow-tooltip="false"
             >
-          </ElTableColumn>
-        </ElTable>
+              <template #default="{ row }">
+                <ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem
+                      v-if="['status', 'category', 'boolean'].includes(column.format || '')"
+                      variant="rect"
+                      style="width: 56px; height: 22px; border-radius: 4px"
+                    />
+                    <ElSkeletonItem
+                      v-else-if="column.format === 'date'"
+                      variant="text"
+                      style="width: 132px; height: 14px"
+                    />
+                    <ElSkeletonItem v-else variant="text" style="width: 72%; height: 14px" />
+                  </template>
+                </ElSkeleton>
+                <PermissionResultCell
+                  v-else-if="
+                    resource === 'action' && ['resource', 'menu', 'button'].includes(column.key)
+                  "
+                  :config="row.config"
+                  :field="column.key"
+                  :can-detail="canDetail"
+                  @detail="openDetail(row, column.key)"
+                />
+                <span v-else-if="view === 'matrix' && ['menu', 'button'].includes(column.key)"
+                  ><ElTag v-if="String(row[column.key] ?? '').trim()" type="success" class="cell-pill"
+                    >{{ $t('pc.system-insights.configured') }} ({{
+                      String(row[column.key]).split(/\r?\n/).filter(Boolean).length
+                    }})</ElTag
+                  ><span v-else>{{ $t('pc.system-insights.notConfigured') }}</span></span
+                >
+                <span v-else-if="column.format === 'date'" class="cell-date">{{
+                  column.key === 'last_logged_in_at' && !cell(row, column)
+                    ? $t('pc.system-insights.neverLoggedIn')
+                    : formatDate(cell(row, column))
+                }}</span>
+                <ElTag
+                  v-else-if="column.format === 'status'"
+                  class="cell-pill"
+                  :type="statusType(row.status)"
+                  >{{ statusLabel(row.status) }}</ElTag
+                >
+                <ElTag
+                  v-else-if="column.format === 'category'"
+                  class="cell-pill"
+                  :type="row.category === 0 ? 'primary' : 'success'"
+                  >{{
+                    $t(row.category === 0 ? 'system.category.permission' : 'system.category.jwt')
+                  }}</ElTag
+                >
+                <ElTag
+                  v-else-if="column.format === 'boolean'"
+                  class="cell-pill"
+                  :type="cell(row, column) ? 'success' : 'info'"
+                  >{{ $t(cell(row, column) ? 'system.enabled.yes' : 'system.enabled.no') }}</ElTag
+                >
+                <RouterLink
+                  v-else-if="column.format === 'role' && row.role"
+                  class="text-theme"
+                  :to="{ name: 'SystemRole', query: { word: row.role.word } }"
+                  >{{ row.role.name }}</RouterLink
+                >
+                <span v-else-if="column.format === 'role'">-</span>
+                <div v-else-if="column.format === 'users'" class="tag-list"
+                  ><span>{{
+                    $t('pc.system-members.count', {
+                      count: row.member_count ?? row.users?.length ?? 0
+                    })
+                  }}</span
+                  ><RouterLink
+                    v-for="user in row.users"
+                    :key="user.id"
+                    :to="{ name: 'SystemUser', query: { username: user.username } }"
+                    ><ElTag size="small">{{ user.username }}</ElTag></RouterLink
+                  ></div
+                >
+                <details v-else-if="column.format === 'json'" class="json-cell">
+                  <summary>{{ jsonPreview(cell(row, column)) }}</summary>
+                  <pre>{{ formatJson(cell(row, column)) }}</pre>
+                </details>
+                <div v-else-if="column.format === 'actions'" class="tag-list">
+                  <RouterLink
+                    v-for="item in listValues(cell(row, column))"
+                    :key="item"
+                    :to="{
+                      name: 'SystemAction',
+                      query: { code: listValues(cell(row, column)).join(',') }
+                    }"
+                  >
+                    <ElTag size="small" type="primary">{{ catalogLabel('actions', item) }}</ElTag>
+                  </RouterLink>
+                  <span v-if="!listValues(cell(row, column)).length">-</span>
+                </div>
+                <div
+                  v-else-if="column.format === 'tags' || column.format === 'rules'"
+                  class="tag-list"
+                  ><ElTag
+                    v-for="item in listValues(cell(row, column))"
+                    :key="item"
+                    size="small"
+                    effect="plain"
+                    :type="column.format === 'rules' ? resourceRuleType(item, row.category) : 'info'"
+                    >{{ item }}</ElTag
+                  ><span v-if="!listValues(cell(row, column)).length">-</span></div
+                >
+                <span
+                  v-else-if="singleLineColumnKeys.has(column.key)"
+                  class="cell-single-line"
+                  :title="String(cell(row, column) ?? '')"
+                  >{{ cell(row, column) ?? '-' }}</span
+                >
+                <span v-else>{{ cell(row, column) ?? '-' }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn
+              :label="$t('system.common.operations')"
+              :width="operationColumnWidth"
+              fixed="right"
+            >
+              <template #default="{ row }">
+                <div v-if="isSkeletonRow(row)" class="row-actions" aria-hidden="true">
+                  <ElSkeleton animated style="display: contents">
+                    <template #template>
+                      <ElSkeletonItem variant="text" style="width: 36px; height: 14px" />
+                      <ElSkeletonItem variant="text" style="width: 36px; height: 14px" />
+                      <ElSkeletonItem variant="text" style="width: 36px; height: 14px" />
+                    </template>
+                  </ElSkeleton>
+                </div>
+                <div v-else class="row-actions" :data-record-id="row.id">
+                  <ElButton v-if="canDetail" link type="primary" size="small" @click="openDetail(row)">{{
+                    buttonLabel('view-detail', 'pc.system-insights.details')
+                  }}</ElButton>
+                  <ElButton
+                    v-if="
+                      props.resource === 'user' &&
+                      row.status === 0 &&
+                      canControl('approve') &&
+                      manageable(row)
+                    "
+                    link
+                    type="primary"
+                    size="small"
+                    @click="approve(row)"
+                    >{{ buttonLabel('approve', 'system.user.approve') }}</ElButton
+                  >
+                  <ElButton
+                    v-if="allowed('update') && manageable(row)"
+                    link
+                    type="primary"
+                    size="small"
+                    @click="openEditor(row)"
+                    >{{ buttonLabel('edit', 'system.common.edit') }}</ElButton
+                  >
+                  <ElButton
+                    v-if="
+                      props.resource === 'user' &&
+                      row.status === 1 &&
+                      canControl('lock') &&
+                      manageable(row)
+                    "
+                    link
+                    type="primary"
+                    size="small"
+                    @click="lock(row)"
+                    >{{ buttonLabel('lock', 'system.user.lock') }}</ElButton
+                  >
+                  <ElPopconfirm
+                    v-if="
+                      props.resource === 'user' &&
+                      row.status === 2 &&
+                      canControl('unlock') &&
+                      manageable(row)
+                    "
+                    role="dialog"
+                    placement="top"
+                    hide-icon
+                    :hide-after="0"
+                    :width="240"
+                    :title="$t('pc.system.confirm.unlock', { name: row.username })"
+                    :confirm-button-text="elementText('el.messagebox.confirm')"
+                    :cancel-button-text="$t('system.common.cancel')"
+                    cancel-button-type="default"
+                    @confirm="unlock(row)"
+                  >
+                    <template #reference>
+                      <ElButton link type="primary" size="small">
+                        {{ buttonLabel('unlock', 'system.user.unlock') }}
+                      </ElButton>
+                    </template>
+                  </ElPopconfirm>
+                  <ElButton
+                    v-if="resource === 'user' && canControl('reset-password') && manageable(row)"
+                    link
+                    type="primary"
+                    size="small"
+                    @click="openPasswordReset(row)"
+                    >{{ buttonLabel('reset-password', 'gate.resetAccount') }}</ElButton
+                  >
+                  <ElButton
+                    v-if="canResetAuthenticator && manageable(row)"
+                    link
+                    type="primary"
+                    size="small"
+                    @click="resetFactor(row)"
+                    >{{ buttonLabel('reset-totp', 'gate.resetFactor') }}</ElButton
+                  >
+                  <ElPopconfirm
+                    v-if="canRemoveRecord(row)"
+                    role="dialog"
+                    placement="top"
+                    hide-icon
+                    :hide-after="0"
+                    :width="240"
+                    :title="$t('pc.system.confirm.delete', { name: recordName(row) })"
+                    :confirm-button-text="elementText('el.messagebox.confirm')"
+                    :cancel-button-text="$t('system.common.cancel')"
+                    cancel-button-type="default"
+                    @confirm="remove([row.id], 'delete')"
+                  >
+                    <template #reference>
+                      <ElButton link type="danger" size="small">
+                        {{ buttonLabel('delete', 'system.common.delete') }}
+                      </ElButton>
+                    </template>
+                  </ElPopconfirm>
+                </div>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </div>
         <div v-if="!loadError" class="pagination"
           ><ElPagination
             v-model:current-page="page.current"
@@ -1950,7 +2107,7 @@
             :total="page.total"
             :page-sizes="[10, 20, 50, 100]"
             layout="total, prev, pager, next, sizes"
-            @change="load"
+            @change="handlePaginationChange"
         /></div>
       </ElCard>
     </div>
@@ -2105,7 +2262,7 @@
       :record="detailRecord"
       :focus-field="detailFocusField"
       :can-edit="allowed('update') && manageable(detailRecord)"
-      :can-reset-authenticator="canResetAuthenticator"
+      :can-reset-authenticator="canResetAuthenticator && manageable(detailRecord)"
       :edit-label="buttonLabel('edit', 'system.common.edit')"
       :reset-authenticator-label="buttonLabel('reset-totp', 'gate.resetFactor')"
       @close="detailRecord = undefined"
@@ -2190,7 +2347,7 @@
             :placeholder="dialog.record ? $t('system.user.keepPassword') : ''"
           />
           <RuleListEditor
-            v-else-if="['resource', 'menu', 'button'].includes(field.key)"
+            v-else-if="resource === 'whitelist' && field.key === 'resource'"
             v-model="form[field.key]"
             :label="$t(field.label)"
           />
@@ -2337,14 +2494,35 @@
     margin-left: 0;
   }
 
+  .management-search-toggle {
+    min-height: var(--el-component-custom-height, 36px);
+    padding-inline: 8px;
+  }
+
+  .management-search-toggle-icon {
+    display: inline-flex;
+    transition: transform 0.2s ease;
+  }
+
+  .management-search-toggle-icon.is-expanded {
+    transform: rotate(180deg);
+  }
+
+  .toolbar-right {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-left: auto;
+  }
+
   .result-caption {
     display: flex;
-    justify-content: flex-end;
-    margin-bottom: 15px;
+    align-items: center;
   }
 
   .management-view-switch {
-    --el-segmented-item-selected-color: var(--el-color-primary);
+    --el-segmented-item-selected-color: var(--art-primary-text, var(--el-color-primary));
     --el-segmented-item-selected-bg-color: var(--el-bg-color);
   }
 
@@ -2406,10 +2584,26 @@
   }
 
   .row-actions {
-    display: flex;
+    display: inline-flex;
     gap: 8px;
     align-items: center;
     width: max-content;
+    white-space: nowrap;
+  }
+
+  .cell-single-line {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cell-date {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cell-pill {
     white-space: nowrap;
   }
 
@@ -2479,7 +2673,7 @@
 
     summary {
       overflow: hidden;
-      color: var(--el-color-primary);
+      color: var(--art-primary-text, var(--el-color-primary));
       text-overflow: ellipsis;
       white-space: nowrap;
       cursor: pointer;
@@ -2524,7 +2718,7 @@
 
   .filter-suggestion-match {
     font-weight: 700;
-    color: var(--el-color-primary);
+    color: var(--art-primary-text, var(--el-color-primary));
   }
 
   .filter-history-remove {
@@ -2561,7 +2755,12 @@
     padding-top: 18px;
   }
 
-  :deep(.el-table .cell) {
+  :deep(.el-table th .cell) {
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+
+  :deep(.el-table td .cell) {
     overflow-wrap: anywhere;
     white-space: normal;
   }

@@ -6,7 +6,6 @@ import {
   ACheck,
   useAdminText,
   useAdminTimezone,
-  panelClass,
   mutedClass,
 } from "./admin-ui";
 import {
@@ -30,7 +29,7 @@ const resourceIcons = {
   "user-group": GroupIcon,
   whitelist: ShieldIcon,
 };
-const gridClass = "grid items-stretch gap-4 overflow-auto p-5 md:grid-cols-2 xl:grid-cols-5";
+const gridClass = "grid items-stretch gap-4 p-5 md:grid-cols-2 xl:grid-cols-5";
 
 export default function ResourceCards({
   resource,
@@ -70,10 +69,46 @@ export default function ResourceCards({
         aria-busy="true"
         className={gridClass}
       >
-        {[1, 2, 3, 4, 5, 6].map((id) => (
-          <div key={id} className={`${panelClass} ${cardHeight}`}>
-            <div className="h-5 w-1/2 animate-pulse rounded bg-gray-100 dark:bg-gray-800" />
-            <div className="mt-4 h-24 animate-pulse rounded bg-gray-100 dark:bg-gray-800" />
+        {[1, 2, 3, 4, 5].map((id) => (
+          <div
+            key={id}
+            className={`flex min-w-0 flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900 ${cardHeight}`}
+          >
+            <div className="flex-1 p-4">
+              <div className="flex items-start gap-2">
+                <div className="size-10 shrink-0 rounded-lg bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                <div className="min-w-0 flex-1 space-y-2 pt-0.5">
+                  <div className="h-4 w-3/4 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  <div className="h-3 w-1/2 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                </div>
+                <div className="size-5 shrink-0 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              </div>
+              <div className="mt-5 space-y-2.5">
+                <div className="h-4 w-2/3 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                <div className="flex flex-wrap gap-1.5">
+                  <div className="h-6 w-16 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  <div className="h-6 w-20 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  <div className="h-6 w-14 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                </div>
+                {resource === "dictionary" && (
+                  <div className="h-28 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                )}
+              </div>
+            </div>
+            <div className="shrink-0 space-y-2 border-t border-gray-200 px-4 py-3 dark:border-gray-700">
+              <div className="flex justify-between gap-2">
+                <div className="h-3 w-16 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                <div className="h-3 w-24 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              </div>
+              <div className="flex justify-between gap-2">
+                <div className="h-3 w-16 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                <div className="h-3 w-24 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              </div>
+              <div className="flex justify-end gap-3 pt-1">
+                <div className="h-3.5 w-10 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                <div className="h-3.5 w-10 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              </div>
+            </div>
           </div>
         ))}
       </div>
@@ -89,7 +124,7 @@ export default function ResourceCards({
   return (
     <div
       data-testid="resource-cards"
-      className={`${gridClass} max-h-[clamp(22rem,52vh,39rem)]`}
+      className={gridClass}
     >
       {records.map((record) => (
         <article
@@ -98,7 +133,7 @@ export default function ResourceCards({
           data-testid={`management-card-${record.id}`}
           key={record.id}
         >
-          <div className="min-h-0 flex-1 overflow-auto p-5">
+          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4">
             <div className="flex items-start gap-2">
               <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">
                 <Icon aria-hidden="true" className="size-5" />
@@ -124,14 +159,14 @@ export default function ResourceCards({
                 onChange={() => { if (canSelectRecord(record)) onSelect(record.id); }}
               />
             </div>
-            <div className="my-4 min-h-20 space-y-2 text-sm break-words">
+            <div className="mt-3 min-h-20 space-y-2 text-sm break-words">
               {resource === "dictionary" && (
                 <>
                   {renderValue("enabled", record.enabled, record)}
                   <p className="text-xs text-gray-500 dark:text-gray-400">
                     {String(record.description || text("system-cards.noDescription"))}
                   </p>
-                  <div className="flex gap-2 text-xs opacity-70">
+                  <div className="flex items-center gap-2 text-xs opacity-70">
                     <span className="rounded border px-2 py-1">
                       {text(`system-cards.types.${adminJsonType(record.value)}`)}
                     </span>
@@ -142,12 +177,28 @@ export default function ResourceCards({
                       )}
                     </span>
                   </div>
-                  <pre
-                    tabIndex={0}
-                    className="h-32 overflow-auto rounded border border-gray-200 p-3 text-xs break-words whitespace-pre-wrap dark:border-gray-700"
-                  >
-                    {JSON.stringify(record.value, null, 2)}
-                  </pre>
+                  {(() => {
+                    const formattedJson =
+                      record.value === undefined
+                        ? ""
+                        : (JSON.stringify(record.value, null, 2) ?? "");
+                    return (
+                      <div className="relative">
+                        <pre
+                          tabIndex={0}
+                          className="min-h-32 max-h-32 overflow-x-hidden overflow-y-auto rounded border border-gray-200 p-3 pb-4 text-xs break-all whitespace-pre-wrap dark:border-gray-700"
+                        >
+                          {formattedJson || "—"}
+                        </pre>
+                        {formattedJson.split("\n").length > 6 && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-px bottom-px h-6 rounded-b bg-gradient-to-t from-white via-white/80 to-transparent dark:from-gray-900 dark:via-gray-900/80"
+                          />
+                        )}
+                      </div>
+                    );
+                  })()}
                 </>
               )}
               {resource === "whitelist" && (
@@ -169,11 +220,18 @@ export default function ResourceCards({
                     {permissionCount(record)}
                   </p>
                   <div className="flex flex-wrap items-center gap-1" data-testid="permission-summaries">
-                    {permissionSummaries(record).slice(0, 3).map((action) => (
-                      <span key={String(action.code)} className="rounded border border-brand-200 px-2 py-1 text-xs text-brand-600 dark:border-brand-500/30 dark:text-brand-300">
-                        {String(action.name || t(`actions.${action.code}`, { defaultValue: String(action.code) }))}
-                      </span>
-                    ))}
+                    {permissionSummaries(record).slice(0, 3).map((action) => {
+                      const label = String(action.name || t(`actions.${action.code}`, { defaultValue: String(action.code) }));
+                      return (
+                        <span
+                          key={String(action.code)}
+                          title={label}
+                          className="max-w-full truncate rounded border border-brand-200 px-2 py-1 text-xs text-brand-600 dark:border-brand-500/30 dark:text-brand-300"
+                        >
+                          {label}
+                        </span>
+                      );
+                    })}
                     {permissionCount(record) > 3 && <span className={mutedClass}>+{permissionCount(record) - 3}</span>}
                   </div>
                   <div className="flex flex-wrap gap-1">
@@ -185,14 +243,20 @@ export default function ResourceCards({
                       ),
                     ]
                       .slice(0, 4)
-                      .map((group) => (
-                        <span
-                          className="rounded border px-2 py-1 text-xs"
-                          key={group}
-                        >
-                          {group ? String(t(`groups.${group}`, { defaultValue: group })) : text("system-insights.ungrouped")}
-                        </span>
-                      ))}
+                      .map((group) => {
+                        const groupLabel = group
+                          ? String(t(`groups.${group}`, { defaultValue: group }))
+                          : text("system-insights.ungrouped");
+                        return (
+                          <span
+                            title={groupLabel}
+                            className="max-w-full truncate rounded border border-gray-200 px-2 py-1 text-xs dark:border-gray-700"
+                            key={group}
+                          >
+                            {groupLabel}
+                          </span>
+                        );
+                      })}
                   </div>
                 </>
               )}
@@ -206,14 +270,18 @@ export default function ResourceCards({
                   <div className="flex flex-wrap gap-1">
                     {previewMembers(record)
                       .slice(0, 5)
-                      .map((member) => (
-                        <span
-                          key={member.id}
-                          className="rounded border px-2 py-1 text-xs"
-                        >
-                          {recordName(member)}
-                        </span>
-                      ))}
+                      .map((member) => {
+                        const memberLabel = recordName(member);
+                        return (
+                          <span
+                            key={member.id}
+                            title={memberLabel}
+                            className="max-w-full truncate rounded border border-gray-200 px-2 py-1 text-xs dark:border-gray-700"
+                          >
+                            {memberLabel}
+                          </span>
+                        );
+                      })}
                   </div>
                 </>
               )}
@@ -251,7 +319,7 @@ export default function ResourceCards({
                 </button>
               )}
               {onDelete && canDeleteRecord(record) && (
-                <button className="text-error-500 hover:underline" onClick={() => onDelete(record.id)} type="button">
+                <button className="text-error-600 hover:underline dark:text-error-400" onClick={() => onDelete(record.id)} type="button">
                   {text("system.common.delete")}
                 </button>
               )}

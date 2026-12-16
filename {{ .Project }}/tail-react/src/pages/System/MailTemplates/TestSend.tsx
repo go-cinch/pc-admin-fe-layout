@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { ApiError } from "@/api/client";
@@ -9,11 +9,17 @@ import {
   type MailContent,
   type MailLocale,
 } from "@/api/mailTemplates";
+import { usePublicCatalog } from "@/i18n/catalog";
 import TextArea from "@/components/form/input/TextArea";
 import Button from "@/components/ui/button/Button";
 import { MailDialog } from "./Dialog";
 import { Languages } from "./Preview";
-import { allParameters, validParameters } from "./content";
+import {
+  allParameters,
+  emptyTranslation,
+  enabledMailLocales,
+  validParameters,
+} from "./content";
 
 export default function TestSend({
   id,
@@ -29,21 +35,36 @@ export default function TestSend({
   const { t } = useTranslation(),
     auth = useAuth(),
     navigate = useNavigate();
+  const publicCatalog = usePublicCatalog();
+  const locales = useMemo(
+    () => enabledMailLocales(publicCatalog?.locales),
+    [publicCatalog?.locales],
+  );
   const enabled = auth.options?.email_enabled === true;
-  const [locale, setLocale] = useState(initial);
+  const [locale, setLocale] = useState<MailLocale>(
+    locales.includes(initial) ? initial : (locales[0] ?? initial),
+  );
   const [address, setAddress] = useState<string>();
   const [recipientError, setRecipientError] = useState("");
   const [recipientAttempt, setRecipientAttempt] = useState(0);
-  const [values, setValues] = useState(() =>
-    structuredClone({
-      "zh-CN": content["zh-CN"].preview_values,
-      "en-US": content["en-US"].preview_values,
-    }),
+  const [values, setValues] = useState<Record<string, Record<string, string>>>(
+    () =>
+      Object.fromEntries(
+        [...new Set([...locales, ...Object.keys(content)])].map((tag) => [
+          tag,
+          structuredClone(content[tag]?.preview_values ?? {}),
+        ]),
+      ),
   );
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [attemptedLocale, setAttemptedLocale] = useState<MailLocale>();
   const key = useRef({ signature: "", value: "" });
+
+  useEffect(() => {
+    if (!locales.includes(locale) && locales[0]) setLocale(locales[0]);
+  }, [locales, locale]);
+
   useEffect(() => {
     let active = true;
     if (enabled)
@@ -59,8 +80,11 @@ export default function TestSend({
       active = false;
     };
   }, [enabled, recipientAttempt]);
-  const item = content[locale],
-    params = allParameters(item);
+
+  const item = content[locale] ?? emptyTranslation(),
+    params = allParameters(item),
+    currentValues = values[locale] ?? {};
+
   async function send() {
     if (!address || busy) return;
     setAttemptedLocale(locale);
@@ -68,12 +92,12 @@ export default function TestSend({
       setError(t("mail.testContentInvalid"));
       return;
     }
-    if (params.some((p) => !values[locale][p]?.trim())) {
+    if (params.some((p) => !currentValues[p]?.trim())) {
       setError("");
       return;
     }
     const samples = Object.fromEntries(
-      params.map((p) => [p, values[locale][p]]),
+      params.map((p) => [p, currentValues[p] ?? ""]),
     );
     const outgoing = { ...item, preview_values: samples };
     const signature = JSON.stringify([locale, outgoing]);
@@ -187,7 +211,7 @@ export default function TestSend({
           <h3 className="text-sm font-medium">{t("mail.testParameters")}</h3>
         )}
         {params.map((name, index) => {
-          const value = values[locale][name] ?? "";
+          const value = currentValues[name] ?? "";
           const invalid = attemptedLocale === locale && !value.trim();
           const inputId = `mail-test-parameter-${index}`;
           return (
@@ -205,7 +229,7 @@ export default function TestSend({
                 onChange={(next) =>
                   setValues((old) => ({
                     ...old,
-                    [locale]: { ...old[locale], [name]: next },
+                    [locale]: { ...(old[locale] ?? {}), [name]: next },
                   }))
                 }
               />

@@ -39,13 +39,38 @@ const bindProps = computed(() => {
       };
 });
 
+let activeThemeTransitions = 0;
+
+function beginThemeTransitionFreeze() {
+  activeThemeTransitions += 1;
+  document.documentElement.classList.add('theme-transitioning');
+}
+
+function endThemeTransitionFreeze() {
+  activeThemeTransitions = Math.max(0, activeThemeTransitions - 1);
+  if (activeThemeTransitions === 0) {
+    document.documentElement.classList.remove('theme-transitioning');
+  }
+}
+
+function waitAnimationFrame() {
+  return new Promise<void>((resolve) => {
+    window.requestAnimationFrame(() => resolve());
+  });
+}
+
 function toggleTheme(event: MouseEvent) {
   const isAppearanceTransition =
     // @ts-expect-error - startViewTransition is not available in the current DOM lib target
     document.startViewTransition &&
     !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!isAppearanceTransition || !event) {
+    beginThemeTransitionFreeze();
     isDark.value = !isDark.value;
+    void nextTick()
+      .then(() => nextTick())
+      .then(() => waitAnimationFrame())
+      .finally(endThemeTransitionFreeze);
     return;
   }
   const x = event.clientX;
@@ -54,31 +79,43 @@ function toggleTheme(event: MouseEvent) {
     Math.max(x, innerWidth - x),
     Math.max(y, innerHeight - y),
   );
+  beginThemeTransitionFreeze();
   const transition = document.startViewTransition(async () => {
     isDark.value = !isDark.value;
+    // Flush Vue reactivity chain: preferences -> useAntdDesignTokens
+    // -> ConfigProvider & Antd cssinjs useStyleRegister <style> swap -> DOM hashId classes.
+    // Note: never await requestAnimationFrame here because Chromium pauses rendering
+    // frames until startViewTransition's update callback resolves.
     await nextTick();
+    await nextTick();
+    await nextTick();
+    // Force style recalc before browser captures ::view-transition-new(root).
+    void document.documentElement.offsetHeight;
   });
-  transition.ready.then(() => {
-    const clipPath = [
-      `circle(0px at ${x}px ${y}px)`,
-      `circle(${endRadius}px at ${x}px ${y}px)`,
-    ];
-    const animate = document.documentElement.animate(
-      {
-        clipPath: isDark.value ? [...clipPath].toReversed() : clipPath,
-      },
-      {
-        duration: 450,
-        easing: 'ease-in',
-        pseudoElement: isDark.value
-          ? '::view-transition-old(root)'
-          : '::view-transition-new(root)',
-      },
-    );
-    animate.onfinish = () => {
-      transition.skipTransition();
-    };
-  });
+  transition.ready
+    .then(() => {
+      const clipPath = [
+        `circle(0px at ${x}px ${y}px)`,
+        `circle(${endRadius}px at ${x}px ${y}px)`,
+      ];
+      const animate = document.documentElement.animate(
+        {
+          clipPath: isDark.value ? [...clipPath].toReversed() : clipPath,
+        },
+        {
+          duration: 450,
+          easing: 'ease-in',
+          pseudoElement: isDark.value
+            ? '::view-transition-old(root)'
+            : '::view-transition-new(root)',
+        },
+      );
+      animate.onfinish = () => {
+        transition.skipTransition();
+      };
+    })
+    .catch(() => {});
+  transition.finished.finally(endThemeTransitionFreeze);
 }
 </script>
 

@@ -159,7 +159,7 @@
         </ElDropdown>
 
         <!-- 时区 -->
-        <div class="action-timezone"><TimezonePicker /></div>
+        <div class="action-timezone"><TimezonePicker header /></div>
 
         <!-- 全屏按钮 -->
         <ArtIconButton
@@ -351,7 +351,6 @@
     locale.value = lang
     userStore.setLanguage(lang)
     saveAccountSetting('language', localeTag(lang))
-    reload(50)
   }
 
   /**

@@ -7,7 +7,7 @@ export const dashboardRoutes: AppRouteRecord = {
   meta: {
     title: 'menus.dashboard.title',
     icon: 'lucide:layout-dashboard',
-    roles: ['*', '/dashboard/overview']
+    roles: ['*', '/dashboard/overview', '/dashboard/workspace']
   },
   children: [
     {
@@ -28,7 +28,7 @@ export const dashboardRoutes: AppRouteRecord = {
       meta: {
         title: 'menus.dashboard.workspace',
         icon: 'ri:home-office-line',
-        roles: ['*']
+        roles: ['*', '/dashboard/workspace']
       }
     }
   ]

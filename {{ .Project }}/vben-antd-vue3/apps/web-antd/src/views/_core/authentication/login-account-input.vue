@@ -86,7 +86,7 @@ const renderDropdown: AutoCompleteProps['dropdownRender'] = (dropdown) =>
               {
                 type: 'button',
                 class:
-                  'hover:text-primary focus-visible:ring-ring shrink-0 rounded-sm px-1 py-1 focus-visible:outline-none focus-visible:ring-2',
+                  'hover:text-primary-text focus-visible:ring-ring shrink-0 rounded-sm px-1 py-1 focus-visible:outline-none focus-visible:ring-2',
                 onMousedown: (event: MouseEvent) => {
                   event.preventDefault();
                   event.stopPropagation();
@@ -151,7 +151,7 @@ const renderDropdown: AutoCompleteProps['dropdownRender'] = (dropdown) =>
             <span
               v-for="(part, index) in segments(String(value))"
               :key="index"
-              :class="{ 'font-bold text-primary': part.matched }"
+              :class="{ 'font-bold text-primary-text': part.matched }"
               >{{ part.text }}</span
             >
           </button>

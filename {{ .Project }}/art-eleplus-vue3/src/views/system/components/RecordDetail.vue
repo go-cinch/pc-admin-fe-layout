@@ -136,7 +136,11 @@
         <template v-for="key in fields[resource]" :key="key">
           <dt>{{ fieldLabel(key) }}</dt>
           <dd>
-            <ElSkeleton v-if="loading" animated :rows="0" />
+            <ElSkeleton v-if="loading" animated>
+              <template #template>
+                <ElSkeletonItem variant="text" style="width: 48%; height: 18px" />
+              </template>
+            </ElSkeleton>
             <div v-else-if="key === 'resource'" class="rule-tags">
               <ElTag
                 v-for="line in lines(data[key])"
@@ -174,19 +178,53 @@
         <h4>{{
           $t(resource === 'dictionary' ? 'system.fields.dictionaryValue' : 'system.fields.metadata')
         }}</h4>
-        <ElSkeleton v-if="loading" animated :rows="3" />
+        <div v-if="loading" class="json-value detail-skeleton-block" aria-hidden="true">
+          <ElSkeleton animated>
+            <template #template>
+              <ElSkeletonItem variant="text" style="width: 32%; height: 14px" />
+              <ElSkeletonItem variant="text" style="width: 78%; height: 14px" />
+              <ElSkeletonItem variant="text" style="width: 64%; height: 14px" />
+              <ElSkeletonItem variant="text" style="width: 44%; height: 14px" />
+            </template>
+          </ElSkeleton>
+        </div>
         <RecordJsonPreview v-else-if="resource === 'dictionary'" :value="data.value" />
         <pre v-else class="json-value" tabindex="0" :aria-label="$t('system.fields.metadata')">{{
           JSON.stringify(data.metadata ?? {}, null, 2)
         }}</pre>
       </section>
       <section v-if="resource === 'user-group'" class="record-section">
-        <ElSkeleton v-if="loading" animated :rows="3" />
+        <div v-if="loading" class="detail-skeleton-list" aria-hidden="true">
+          <div v-for="idx in 4" :key="idx" class="detail-skeleton-member">
+            <ElSkeleton animated style="display: contents">
+              <template #template>
+                <ElSkeletonItem variant="circle" style="width: 32px; height: 32px; flex: none" />
+                <div class="detail-skeleton-member-copy">
+                  <ElSkeletonItem variant="text" style="width: 45%; height: 14px" />
+                  <ElSkeletonItem variant="text" style="width: 28%; height: 11px" />
+                </div>
+              </template>
+            </ElSkeleton>
+          </div>
+        </div>
         <GroupMembers v-else :id="data.id" />
       </section>
       <section v-if="resource === 'action' || hasPermissions" class="record-section">
         <h4 v-if="hasPermissions">{{ $t('system.fields.permissions') }}</h4>
-        <ElSkeleton v-if="loading" animated :rows="3" />
+        <div v-if="loading" class="detail-skeleton-permissions" aria-hidden="true">
+          <ElSkeleton animated>
+            <template #template>
+              <div class="detail-skeleton-tabs">
+                <ElSkeletonItem variant="rect" style="width: 84px; height: 32px; border-radius: 6px" />
+                <ElSkeletonItem variant="rect" style="width: 84px; height: 32px; border-radius: 6px" />
+              </div>
+              <div class="detail-skeleton-grid">
+                <ElSkeletonItem variant="rect" style="height: 140px; border-radius: 6px" />
+                <ElSkeletonItem variant="rect" style="height: 140px; border-radius: 6px" />
+              </div>
+            </template>
+          </ElSkeleton>
+        </div>
         <PermissionDetail
           v-else
           :actions="(resource === 'action' ? [data] : actions) as any"
@@ -299,5 +337,38 @@
     padding: 14px;
     font: 12px/1.6 monospace;
     border-radius: var(--el-border-radius-base);
+  }
+  .detail-skeleton-block :deep(.el-skeleton) {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .detail-skeleton-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .detail-skeleton-member {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+  }
+  .detail-skeleton-member-copy {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .detail-skeleton-tabs {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .detail-skeleton-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: 12px;
   }
 </style>

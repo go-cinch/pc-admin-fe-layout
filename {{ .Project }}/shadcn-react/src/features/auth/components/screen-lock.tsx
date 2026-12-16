@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
+import { GlobalLoading } from '@/components/layout/global-loading';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -33,7 +34,9 @@ export function ScreenLock({ children }: { children: ReactNode }) {
   const { user, signOut } = useAuth(),
     { pick } = useLocale();
   const key = 'shadcn_pc:lock:' + user?.id;
-  const [saved, setSaved] = useState<string | null | undefined>(),
+  const [saved, setSaved] = useState<string | null | undefined>(() =>
+      typeof window === 'undefined' ? undefined : sessionStorage.getItem(key)
+    ),
     [setting, setSetting] = useState(false),
     [unlock, setUnlock] = useState(false);
   const [password, setPassword] = useState(''),
@@ -84,7 +87,7 @@ export function ScreenLock({ children }: { children: ReactNode }) {
       setBusy(false);
     }
   };
-  if (saved === undefined) return null;
+  if (saved === undefined) return <GlobalLoading />;
   const avatar = (
     <Avatar className='mx-auto size-20' aria-hidden='true'>
       <AvatarFallback className='text-2xl'>

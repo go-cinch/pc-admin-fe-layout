@@ -32,7 +32,7 @@ export default function RailSidebar({ nodes, active, pinned, collapsed, showPin,
   return (
     <aside
       data-layout-region="sidebar"
-      className="fixed inset-y-0 start-0 z-9999 flex bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100"
+      className="fixed inset-y-0 start-0 z-50 flex bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100"
       onMouseLeave={(event) => {
         if (!event.currentTarget.contains(document.activeElement)) setHoveredKey(undefined);
       }}
@@ -45,7 +45,7 @@ export default function RailSidebar({ nodes, active, pinned, collapsed, showPin,
     >
       <div className="flex w-[var(--tail-rail-width)] flex-col border-e border-gray-200 dark:border-gray-800">
         <div className="grid h-[var(--tail-header-height)] shrink-0 place-items-center"><BrandLink iconOnly /></div>
-        <nav className="overflow-auto p-2" aria-label={menuLabel} data-layout-region="sidebar-rail">
+        <nav className="no-scrollbar overflow-auto p-2" aria-label={menuLabel} data-layout-region="sidebar-rail">
           <ul className="space-y-1">
             {nodes.map((node) => {
               const { label: fallback, Icon } = navigationNodePresentation(node);
@@ -85,7 +85,7 @@ export default function RailSidebar({ nodes, active, pinned, collapsed, showPin,
             collapsed ? "w-[var(--tail-sidebar-collapse-width)]" : "w-[var(--tail-sidebar-width)]",
           )}
         >
-          {!collapsed && <div className="flex h-[var(--tail-header-height)] shrink-0 items-center px-2"><BrandLink /></div>}
+          {!collapsed && <div className="flex h-[var(--tail-header-height)] shrink-0 items-center px-2"><BrandLink textOnly /></div>}
           <ul className="no-scrollbar min-h-0 flex-1 space-y-1 overflow-auto pt-2">
             <CatalogNavigation key={extra.resource_key} nodes={extra.children} showText={!collapsed} onSelect={() => setHoveredKey(undefined)} />
           </ul>

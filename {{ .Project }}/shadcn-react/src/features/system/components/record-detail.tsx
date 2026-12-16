@@ -5,7 +5,8 @@ import { Icons } from '@/components/icons';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import ResultPagination from './result-pagination';
 import {
   AButton,
   AdminDrawer,
@@ -93,7 +94,7 @@ export default function RecordDetail({
       footer={
         <>
           <AButton onClick={onClose}>{text('system-cards.backToList')}</AButton>
-          {data && resetAuthenticator && (
+          {data && resetAuthenticator && (!canEdit || canEdit(data)) && (
             <AButton disabled={loading || error} onClick={() => resetAuthenticator.run(data)}>
               {resetAuthenticator.label}
             </AButton>
@@ -108,10 +109,20 @@ export default function RecordDetail({
       }
     >
       {loading ? (
-        <div aria-busy='true' className='h-64 animate-pulse rounded bg-muted' />
+        <div aria-busy='true' className='space-y-5'>
+          <Skeleton className='h-7 w-48' />
+          <div className='grid gap-3 sm:grid-cols-2'>
+            {Array.from({ length: 6 }, (_, index) => (
+              <div key={index} className='space-y-2 rounded-lg border p-3'>
+                <Skeleton className='h-3.5 w-24' />
+                <Skeleton className='h-5 w-3/4' />
+              </div>
+            ))}
+          </div>
+        </div>
       ) : error ? (
-        <div role='alert'>
-          {text('system-cards.loadError')}
+        <div role='alert' className='flex items-center gap-3 rounded-lg border border-destructive/40 p-3'>
+          <span>{text('system-cards.loadError')}</span>
           <AButton onClick={() => setRetry((value) => value + 1)}>
             {text('system-cards.retry')}
           </AButton>
@@ -136,7 +147,8 @@ export default function RecordDetail({
                       'permission_sources',
                       'config',
                       'names',
-                      'role_summary'
+                      'role_summary',
+                      'manageable'
                     ].includes(key)
                 )
                 .map(([key, value]) => (
@@ -301,7 +313,9 @@ export function MemberList({
 }) {
   const text = useAdminText();
   const access = groupMemberAccess(useAdminIdentity());
+  const listRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<AdminRecord[]>([]);
   const [total, setTotal] = useState(count);
@@ -315,7 +329,7 @@ export function MemberList({
     setLoading(true);
     setError(false);
     const timer = setTimeout(() => {
-      getGroupMembers(id, { p: page, s: 20, q: query.trim() })
+      getGroupMembers(id, { p: page, s: pageSize, q: query.trim() })
         .then((value) => {
           if (active) {
             setRows(value.items);
@@ -333,7 +347,7 @@ export function MemberList({
       active = false;
       clearTimeout(timer);
     };
-  }, [id, page, query, retry, access.view]);
+  }, [id, page, pageSize, query, retry, access.view]);
   if (!access.view) return null;
   return (
     <section
@@ -358,8 +372,8 @@ export function MemberList({
         }}
       />
       {error ? (
-        <div role='alert'>
-          {text('system-cards.loadError')}
+        <div role='alert' className='flex items-center gap-3 rounded-lg border border-destructive/40 p-3'>
+          <span>{text('system-cards.loadError')}</span>
           <AButton
             disabled={disabled}
             onClick={() => {
@@ -370,7 +384,7 @@ export function MemberList({
           </AButton>
         </div>
       ) : (
-        <div aria-busy={loading} className='max-h-[360px] space-y-1 overflow-auto'>
+        <div ref={listRef} aria-busy={loading} className='max-h-[360px] space-y-1 overflow-auto'>
           {loading && !rows.length && (
             <div className='flex items-center gap-3 border-b py-2.5' aria-hidden='true'>
               <Skeleton className='size-8 rounded-full' />
@@ -415,24 +429,19 @@ export function MemberList({
           )}
         </div>
       )}
-      {total > 20 && (
-      <div className='flex justify-between gap-2'>
-        <AButton
-          disabled={disabled || loading || page === 1}
-          onClick={() => setPage((value) => value - 1)}
-        >
-          {text('system.common.previous')}
-        </AButton>
-        <span>
-          {page} / {Math.max(1, Math.ceil(total / 20))}
-        </span>
-        <AButton
-          disabled={disabled || loading || page * 20 >= total}
-          onClick={() => setPage((value) => value + 1)}
-        >
-          {text('system.common.next')}
-        </AButton>
-      </div>
+      {total > 0 && (
+        <ResultPagination
+          page={page}
+          size={pageSize}
+          total={total}
+          disabled={disabled || loading}
+          scrollContainer={listRef.current}
+          onPage={setPage}
+          onSize={(value) => {
+            setPageSize(value);
+            setPage(1);
+          }}
+        />
       )}
     </section>
   );

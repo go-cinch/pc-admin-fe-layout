@@ -1,6 +1,7 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
+import { Icons } from '@/components/icons';
 import { Label } from '@/components/ui/label';
 import { resetRequiredPassword } from '@/features/auth/api';
 import { AuthStepGuard } from '@/features/auth/components/auth-step-guard';
@@ -31,9 +32,12 @@ function ResetForm() {
   const [confirm, setConfirm] = React.useState('');
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [busy, setBusy] = React.useState(false);
+  const [skipping, setSkipping] = React.useState(false);
+  const actionPending = busy || skipping;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (actionPending) return;
     const nextErrors: Record<string, string> = {};
     if (!isValidPassword(password))
       nextErrors.password = pick('Password is required', '请输入密码');
@@ -46,40 +50,25 @@ function ResetForm() {
     }
     setErrors({});
     setBusy(true);
+    let navigated = false;
     try {
       await resetRequiredPassword(password);
-      await auth.synchronize();
+      const next = await auth.synchronize();
+      navigated = next !== 'password' && next !== 'error';
     } catch (error) {
       toast.error(error instanceof Error ? error.message : pick('Reset failed', '重置失败'));
     } finally {
-      setBusy(false);
+      if (!navigated) setBusy(false);
     }
   }
 
   return (
     <AuthShell
       title={pick('Reset password', '重置密码')}
-      description={
-        auth.requirements?.password_reset_reason === 'admin_reset'
-          ? auth.requirements.password_reset_skip_allowed
-            ? pick(
-                'Your administrator reset your password. You can change it now or skip this step to keep using it.',
-                '管理员已重置你的密码。你可以现在修改，也可以跳过并继续使用当前密码。'
-              )
-            : pick(
-                'Your administrator reset your password. Choose a new password to continue.',
-                '管理员已重置你的密码。请设置新密码后继续。'
-              )
-          : auth.requirements?.password_reset_skip_allowed
-            ? pick(
-                'You can change your password or skip this step and continue.',
-                '你可以修改密码，也可以跳过并继续。'
-              )
-            : pick(
-                'Before continuing, choose a new password different from your current one.',
-                '请设置一个与当前密码不同的新密码，再开始使用。'
-              )
-      }
+      description={pick(
+        'For account security, we recommend setting a new password.',
+        '为了账户安全，建议设置一个新密码。'
+      )}
     >
       <form className='space-y-6' noValidate onSubmit={submit}>
         {[
@@ -103,7 +92,7 @@ function ResetForm() {
             <AuthPasswordInput
               id={field.id}
               autoComplete='new-password'
-              disabled={busy}
+              disabled={actionPending}
               value={field.value}
               aria-invalid={Boolean(errors[field.id])}
               aria-describedby={errors[field.id] ? `${field.id}-error` : undefined}
@@ -120,7 +109,8 @@ function ResetForm() {
             )}
           </div>
         ))}
-        <Button type='submit' className='h-11 w-full' disabled={busy}>
+        <Button type='submit' className='h-11 w-full' disabled={actionPending}>
+          {busy && <Icons.spinner className='size-4 animate-spin' aria-hidden='true' />}
           {busy ? pick('Saving…', '保存中…') : pick('Reset and continue', '重置并继续')}
         </Button>
         {auth.requirements?.password_reset_skip_allowed && (
@@ -128,19 +118,23 @@ function ResetForm() {
             className='-mt-3 h-11 w-full'
             type='button'
             variant='link'
-            disabled={busy}
+            disabled={actionPending}
             onClick={async () => {
-              setBusy(true);
+              if (actionPending) return;
+              setSkipping(true);
+              let navigated = false;
               try {
                 await skipStep('password');
-                await auth.synchronize();
+                const next = await auth.synchronize();
+                navigated = next !== 'password' && next !== 'error';
               } catch (error) {
                 toast.error(String(error));
               } finally {
-                setBusy(false);
+                if (!navigated) setSkipping(false);
               }
             }}
           >
+            {skipping && <Icons.spinner className='size-4 animate-spin' aria-hidden='true' />}
             {pick('Skip', '跳过')}
           </Button>
         )}
@@ -148,7 +142,7 @@ function ResetForm() {
           type='button'
           variant='ghost'
           className='mx-auto flex text-xs text-muted-foreground'
-          disabled={busy}
+          disabled={actionPending}
           onClick={() => void auth.signOut(false)}
         >
           {pick('Sign out and return to login', '退出并返回登录')}

@@ -1,16 +1,14 @@
-import { nextTick } from 'vue'
 import { useSettingStore } from '@/store/modules/setting'
 import { Router } from 'vue-router'
 import NProgress from 'nprogress'
 import { useCommon } from '@/hooks/core/useCommon'
-import { loadingService } from '@/utils/ui'
-import { getPendingLoading, resetPendingLoading } from './beforeEach'
+import { closeRouteLoading, getPendingLoading } from './beforeEach'
 
 /** 路由全局后置守卫 */
 export function setupAfterEachGuard(router: Router) {
   const { scrollToTop } = useCommon()
 
-  router.afterEach(() => {
+  router.afterEach((_to, _from, failure) => {
     scrollToTop()
 
     // 关闭进度条
@@ -23,12 +21,9 @@ export function setupAfterEachGuard(router: Router) {
       }, 600)
     }
 
-    // 关闭 loading 效果
-    if (getPendingLoading()) {
-      nextTick(() => {
-        loadingService.hideLoading()
-        resetPendingLoading()
-      })
+    // 关闭 loading 效果（包含导航被取消或重定向终止场景，避免遮罩卡死）
+    if (getPendingLoading() || failure) {
+      closeRouteLoading()
     }
   })
 }

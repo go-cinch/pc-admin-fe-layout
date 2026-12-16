@@ -96,11 +96,11 @@ def validate(project, title, lower, slug, extension='.png', logo=None, github=No
             assert str(logo) not in content, path
         if path.suffix == '.json':
             json.loads(content)
-    english = json.loads((app / 'src/locales/langs/en-US/app.json').read_text())
-    chinese = json.loads((app / 'src/locales/langs/zh-CN/app.json').read_text())
-    assert english['journey']['description'] == f'Sign in to {title} Admin and pick up where you left off'
-    assert chinese['journey']['description'] == f'进入 {title} Admin，继续今天的工作'
-    assert f'description="{title} Admin"' in (app / 'src/layouts/basic.vue').read_text()
+    bootstrap_ts = (app / 'src/bootstrap.ts').read_text()
+    assert f"const appAdminTitle = '{title} Admin';" in bootstrap_ts
+    basic_vue = (app / 'src/layouts/basic.vue').read_text()
+    assert f'logo-text="{title} Admin"' in basic_vue
+    assert f'description="{title} Admin"' in basic_vue
     about = (project / 'packages/effects/common-ui/src/ui/about/about.vue').read_text()
     assert f"name: '{title} Admin'" in about
     assert ':href="projectGithubUrl"' in about

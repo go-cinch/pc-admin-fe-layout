@@ -167,6 +167,56 @@ export default function PageTabs({ maximized, onMaximize, onRefresh }: {
     ));
   };
   const toolClass = "grid h-full w-8.5 shrink-0 place-items-center border-s border-gray-200 text-gray-500 hover:bg-gray-100 dark:border-gray-800 dark:text-gray-400 dark:hover:bg-gray-800";
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState({ left: false, right: false });
+
+  useEffect(() => {
+    const node = scrollerRef.current;
+    if (!node) return;
+    const sync = () => {
+      const max = node.scrollWidth - node.clientWidth;
+      setOverflow({
+        left: node.scrollLeft > 2,
+        right: max > 2 && node.scrollLeft < max - 2,
+      });
+    };
+    const scrollActiveIntoView = () => {
+      const activeEl = node.querySelector<HTMLElement>(
+        `[data-tab-item="${CSS.escape(location.pathname)}"]`,
+      );
+      if (!activeEl) return;
+      const targetLeft = activeEl.offsetLeft;
+      const targetRight = targetLeft + activeEl.offsetWidth;
+      if (targetLeft < node.scrollLeft) {
+        node.scrollLeft = Math.max(0, targetLeft - 8);
+      } else if (targetRight > node.scrollLeft + node.clientWidth) {
+        node.scrollLeft = targetRight - node.clientWidth + 12;
+      }
+    };
+    scrollActiveIntoView();
+    sync();
+    const raf = requestAnimationFrame(() => {
+      scrollActiveIntoView();
+      sync();
+    });
+    const ro = new ResizeObserver(() => {
+      scrollActiveIntoView();
+      sync();
+    });
+    ro.observe(node);
+    node.addEventListener("scroll", sync, { passive: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      node.removeEventListener("scroll", sync);
+    };
+  }, [location.pathname, tabs.length]);
+
+  const scrollTabs = (dir: -1 | 1) => {
+    const node = scrollerRef.current;
+    if (!node) return;
+    node.scrollBy({ left: dir * Math.max(180, node.clientWidth * 0.5), behavior: "smooth" });
+  };
 
   return (
     <section
@@ -174,7 +224,18 @@ export default function PageTabs({ maximized, onMaximize, onRefresh }: {
       data-layout-region="tabbar"
       className="flex h-9.5 items-stretch border-y border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900"
     >
+      {overflow.left && (
+        <button
+          type="button"
+          aria-label={t("tabs.scrollLeft", { defaultValue: "向左滚动页签" })}
+          onClick={() => scrollTabs(-1)}
+          className="grid h-full w-7 shrink-0 place-items-center border-e border-gray-200 text-gray-500 hover:bg-gray-100 dark:border-gray-800 dark:text-gray-400 dark:hover:bg-gray-800"
+        >
+          <ChevronLeftIcon aria-hidden="true" className="size-3.5" />
+        </button>
+      )}
       <div
+        ref={scrollerRef}
         className="no-scrollbar flex min-w-0 flex-1 items-end overflow-x-auto px-2 pt-1.5"
         aria-label={t("tabs.openPages")}
       >
@@ -242,6 +303,16 @@ export default function PageTabs({ maximized, onMaximize, onRefresh }: {
           );
         })}
       </div>
+      {overflow.right && (
+        <button
+          type="button"
+          aria-label={t("tabs.scrollRight", { defaultValue: "向右滚动页签" })}
+          onClick={() => scrollTabs(1)}
+          className={toolClass}
+        >
+          <ChevronLeftIcon aria-hidden="true" className="size-3.5 rotate-180" />
+        </button>
+      )}
       {preferences?.show_more !== false && (
         <div className="relative" onKeyDown={(event) => {
           if (event.key === "Escape") {

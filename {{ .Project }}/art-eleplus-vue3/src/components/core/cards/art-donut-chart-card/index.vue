@@ -41,8 +41,10 @@
 <script setup lang="ts">
   import { type EChartsOption } from '@/plugins/echarts'
   import { useChartOps, useChartComponent } from '@/hooks/core/useChart'
+  import { useSettingStore } from '@/store/modules/setting'
 
   defineOptions({ name: 'ArtDonutChartCard' })
+  const { isDark } = storeToRefs(useSettingStore())
 
   interface Props {
     /** 数值 */
@@ -113,7 +115,7 @@
               {
                 value: props.data[1],
                 name: props.previousValue,
-                itemStyle: { color: '#e6e8f7' }
+                itemStyle: { color: isDark.value ? 'rgba(255, 255, 255, 0.12)' : '#e6e8f7' }
               }
             ]
           }

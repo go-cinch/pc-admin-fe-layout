@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
   max-width: 100%;
   padding: 5px 9px;
   font-size: 12px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   cursor: pointer;
   background: transparent;
   border: 1px solid hsl(var(--border));

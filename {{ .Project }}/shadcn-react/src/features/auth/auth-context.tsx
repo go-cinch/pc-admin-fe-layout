@@ -23,11 +23,12 @@ import { readRequirements, skipStep } from './verification';
 
 interface AuthValue {
   loading: boolean;
+  synchronizing: boolean;
   step?: Step;
   requirements?: Requirements;
   user: UserInfo | null;
-  synchronize: (offerEmail?: boolean) => Promise<void>;
-  reload: (refreshPreferences?:boolean) => Promise<UserInfo>;
+  synchronize: (offerEmail?: boolean) => Promise<'app' | Step | 'error'>;
+  reload: (refreshPreferences?: boolean, fresh?: boolean) => Promise<UserInfo>;
   signOut: (preserveRedirect?: boolean) => Promise<void>;
   sessionError: string;
   retrySession: () => Promise<void>;
@@ -37,15 +38,16 @@ const AuthContext = React.createContext<AuthValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = React.useState(true);
+  const [synchronizing, setSynchronizing] = React.useState(false);
   const [user, setUser] = React.useState<UserInfo | null>(null);
   const [step, setStep] = React.useState<Step>();
   const [requirements, setRequirements] = React.useState<Requirements>();
   const [sessionError, setSessionError] = React.useState('');
   const epoch = React.useRef(0);
   const emailEnabled = React.useRef(false);
-  const reload = React.useCallback(async (refreshPreferences=false) => {
+  const reload = React.useCallback(async (refreshPreferences = false, fresh = true) => {
     const owner = epoch.current;
-    const next = await getUserInfo(emailEnabled.current,refreshPreferences);
+    const next = await getUserInfo(emailEnabled.current, refreshPreferences, fresh);
     if (owner === epoch.current)
       setUser((current) => {
         const merged =
@@ -54,41 +56,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
     return next;
   }, []);
-  const synchronize = React.useCallback(async (offerEmail = true) => {
+  const synchronize = React.useCallback(async (offerEmail = true): Promise<'app' | Step | 'error'> => {
     const owner = ++epoch.current;
     const current = () => owner === epoch.current;
-    setLoading(true);
+    setSynchronizing(true);
     setSessionError('');
     try {
       const status = await resolveRequirements(readRequirements, async (pending) => {
         if (!current()) throw new Error('Session changed');
         await skipStep(pending);
       });
-      if (!current()) return;
+      if (!current()) return 'error';
       const nextStep = requiredStep(status);
       setRequirements(status);
       if (nextStep) {
         setUser(null);
         setStep(nextStep);
-        return;
+        return nextStep;
       }
       const options = await loadOptions().catch(() => null);
-      if (!current()) return;
+      if (!current()) return 'error';
       emailEnabled.current = options?.email_enabled === true;
       const info = await getUserInfo(emailEnabled.current, !!options?.ui_preferences?.shadcn_pc);
-      if (!current()) return;
+      if (!current()) return 'error';
       setUser(info);
-      setStep(
-        offerEmail && offerEmailBinding(info, status, emailEnabled.current) ? 'email' : undefined
-      );
+      const emailStep =
+        offerEmail && offerEmailBinding(info, status, emailEnabled.current) ? 'email' : undefined;
+      setStep(emailStep);
+      return emailStep ?? 'app';
     } catch (error) {
       if (current()) {
         setUser(null);
         setStep(undefined);
         setSessionError(error instanceof Error ? error.message : String(error));
       }
+      return 'error';
     } finally {
-      if (current()) setLoading(false);
+      if (current()) {
+        setLoading(false);
+        setSynchronizing(false);
+      }
     }
   }, []);
   const retrySession = React.useCallback(async () => {
@@ -97,7 +104,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSessionError('');
     try {
       await restoreSession();
-      if (epoch.current === owner) await synchronize();
+      if (epoch.current === owner)
+        await synchronize(typeof window !== 'undefined' && window.location.pathname === '/auth/bind-email');
     } catch (error) {
       if (epoch.current !== owner) return;
       const e = error as Error & { status?: number };
@@ -109,6 +117,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [synchronize]);
   React.useEffect(() => {
     clearLegacyLoginCredentials();
+    const path = typeof window === 'undefined' ? '' : window.location.pathname;
+    if (path === '/auth/unbind-email' || path === '/auth/recover-email') {
+      setLoading(false);
+      return;
+    }
     // oxlint-disable-next-line react/set-state-in-effect -- Restore the persisted session when this provider mounts.
     void retrySession();
     return () => {
@@ -131,6 +144,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setStep(undefined);
       setSessionError('');
       setLoading(false);
+      setSynchronizing(false);
     };
     window.addEventListener('go-cinch-password-reset-required', restricted);
     window.addEventListener('go-cinch-session-expired', expired);
@@ -142,14 +156,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [synchronize]);
   React.useEffect(() => {
     if (!user || step) return;
-    const refresh = () => {
-      if (document.visibilityState !== 'hidden') void reload().catch(() => undefined);
+    const refresh = (event?: Event) => {
+      const fresh = event?.type === 'auth-permissions-changed';
+      if (fresh || document.visibilityState !== 'hidden')
+        void reload(false, fresh).catch(() => undefined);
     };
-    const timer = window.setInterval(refresh, 5000);
     window.addEventListener('focus', refresh);
+    window.addEventListener('auth-permissions-changed', refresh);
     return () => {
-      clearInterval(timer);
       window.removeEventListener('focus', refresh);
+      window.removeEventListener('auth-permissions-changed', refresh);
     };
   }, [user?.id, step, reload]);
   const signOut = React.useCallback(
@@ -168,6 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{
         loading,
+        synchronizing,
         requirements,
         step,
         user,

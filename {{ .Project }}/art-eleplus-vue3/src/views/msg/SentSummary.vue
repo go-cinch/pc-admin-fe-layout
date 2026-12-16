@@ -73,10 +73,15 @@
     type="warning"
     :closable="false"
     ><ElButton @click="load">{{ text('retry') }}</ElButton></ElAlert
-  ><div v-if="allowed" class="sent-summary" data-testid="message-sent-summary" :aria-busy="loading"
+  ><div
+    v-if="allowed"
+    v-skeleton="loading"
+    class="sent-summary"
+    data-testid="message-sent-summary"
+    :aria-busy="loading"
     ><ElCard shadow="never"
       ><h2>{{ text('publishedCount') }}</h2
-      ><strong>{{ loading || error ? '—' : (data?.total ?? 0) }}</strong
+      ><strong>{{ error ? '—' : (data?.total ?? 0) }}</strong
       ><p class="summary-note">
         <span>{{ text('latestPublished') }}</span>
         <span>{{ adminDate(data?.counts.latest_published_at, timezone) }}</span>
@@ -87,7 +92,7 @@
       shadow="never"
       ><h2>{{ text(label) }}</h2
       ><div class="distribution-values"
-        ><strong>{{ loading || error ? '—' : count(first) }}</strong
+        ><strong>{{ error ? '—' : count(first) }}</strong
         ><span>{{ text(first) }} / {{ error ? '—' : count(second) }} {{ text(second) }}</span></div
       ><div
         class="distribution"
@@ -151,7 +156,7 @@
     margin: 10px 0 0;
   }
   .distribution i:first-child {
-    background: var(--el-color-primary);
+    background: var(--art-heatmap-primary, var(--el-color-primary));
   }
   .distribution i:last-child {
     background: var(--el-color-warning);

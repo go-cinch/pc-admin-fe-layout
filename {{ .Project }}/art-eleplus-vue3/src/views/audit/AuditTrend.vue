@@ -15,6 +15,11 @@
   let chart: echarts.ECharts | undefined
   let observer: ResizeObserver | undefined
   let themeObserver: MutationObserver | undefined
+  function moduleLabel(name: string) {
+    const key = `pc.audit.modules.${name}`
+    const translated = $t(key)
+    return translated === key ? name.replace(/[-_]+/g, ' ') : translated
+  }
   function operationOption(style: CSSStyleDeclaration, primary: string, failure: string): echarts.EChartsOption {
     const byModule = props.mode === 'module'
     const modules = props.summary?.modules ?? []
@@ -27,9 +32,9 @@
       xAxis: {
         type: 'category',
         data: byModule
-          ? modules.map(({ name }) => $t(`pc.audit.modules.${name}`))
+          ? modules.map(({ name }) => moduleLabel(name))
           : points.map(({ at }) => adminDate(at, props.timezone).slice(5, 16)),
-        axisLabel: { color: labelColor, hideOverlap: true }
+        axisLabel: { color: labelColor, interval: byModule ? 0 : 'auto', hideOverlap: !byModule }
       },
       yAxis: {
         type: 'value',
@@ -58,7 +63,9 @@
     if (!chart) return
     const style = getComputedStyle(document.documentElement),
       points = props.summary?.trend ?? []
-    const primary = style.getPropertyValue('--el-color-primary').trim(),
+    const primary =
+        style.getPropertyValue('--art-heatmap-primary').trim() ||
+        style.getPropertyValue('--el-color-primary').trim(),
       failure = style.getPropertyValue('--el-color-danger').trim()
     if (props.mode) {
       chart.setOption(operationOption(style, primary, failure), { notMerge: true })
@@ -153,18 +160,31 @@
 </script>
 <template>
   <div
-    ref="root"
-    v-loading="Boolean(loading)"
-    class="audit-trend"
+    class="audit-trend-shell"
     :class="{ 'operation-trend': mode, 'module-trend': mode === 'module' }"
     data-testid="audit-trend"
     role="img"
     :aria-busy="loading"
     :aria-label="$t(mode ? 'pc.audit.operationActivity' : 'pc.audit.trend')"
-  />
+  >
+    <div ref="root" class="audit-trend-canvas" :class="{ 'is-loading': loading }" />
+    <div v-if="loading" class="audit-trend-skeleton" aria-hidden="true">
+      <div class="audit-trend-skeleton-bars">
+        <span
+          v-for="(height, index) in [38, 66, 52, 82, 46, 74, 60, 88, 42, 70, 56, 78]"
+          :key="index"
+          :style="{ height: `${height}%` }"
+        />
+      </div>
+      <div class="audit-trend-skeleton-axis">
+        <span v-for="idx in 6" :key="idx" />
+      </div>
+    </div>
+  </div>
 </template>
 <style scoped>
-  .audit-trend {
+  .audit-trend-shell {
+    position: relative;
     width: 100%;
     height: 280px;
   }
@@ -174,7 +194,60 @@
   .module-trend {
     height: 175px;
   }
-  .audit-trend :deep(.el-loading-mask) {
+  .audit-trend-canvas {
+    width: 100%;
+    height: 100%;
+  }
+  .audit-trend-canvas.is-loading {
+    opacity: 0.15;
     pointer-events: none;
+  }
+  .audit-trend-skeleton {
+    position: absolute;
+    inset: 12px 18px 14px 42px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    pointer-events: none;
+  }
+  .audit-trend-skeleton-bars {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    align-items: end;
+    gap: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+  }
+  .audit-trend-skeleton-bars span,
+  .audit-trend-skeleton-axis span {
+    display: block;
+    background: var(--el-fill-color-darker, rgba(148, 163, 184, 0.28));
+    border-radius: 4px 4px 0 0;
+    animation: audit-trend-pulse 1.5s ease-in-out infinite;
+  }
+  .audit-trend-skeleton-axis {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .audit-trend-skeleton-axis span {
+    height: 10px;
+    border-radius: 4px;
+  }
+  @keyframes audit-trend-pulse {
+    0%,
+    100% {
+      opacity: 0.4;
+    }
+    50% {
+      opacity: 0.85;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .audit-trend-skeleton-bars span,
+    .audit-trend-skeleton-axis span {
+      animation: none;
+    }
   }
 </style>

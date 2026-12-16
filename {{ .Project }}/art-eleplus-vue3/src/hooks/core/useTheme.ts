@@ -35,7 +35,7 @@ import { useSettingStore } from '@/store/modules/setting'
 import { SystemThemeEnum } from '@/enums/appEnum'
 import AppConfig from '@/config'
 import { SystemThemeTypes } from '@/types/store'
-import { getDarkColor, getLightColor, setElementThemeColor } from '@/utils/ui'
+import { handleElementThemeColor, setElementThemeColor } from '@/utils/ui'
 import { usePreferredDark } from '@vueuse/core'
 import { watch } from 'vue'
 
@@ -78,13 +78,7 @@ export function useTheme() {
 
     // 设置按钮颜色加深或变浅
     const primary = settingStore.systemThemeColor
-
-    for (let i = 1; i <= 9; i++) {
-      document.documentElement.style.setProperty(
-        `--el-color-primary-light-${i}`,
-        isDark ? `${getDarkColor(primary, i / 10)}` : `${getLightColor(primary, i / 10)}`
-      )
-    }
+    handleElementThemeColor(primary, isDark)
 
     // 更新store中的主题设置
     settingStore.setGlopTheme(theme, themeMode)
@@ -158,17 +152,14 @@ export function initializeTheme() {
   // 应用主题
   applyThemeByMode()
 
-  // 如果是 AUTO 模式，监听系统主题变化（使用 VueUse 的响应式特性）
-  if (settingStore.systemThemeMode === SystemThemeEnum.AUTO) {
-    watch(
-      prefersDark,
-      () => {
-        // 只有在 AUTO 模式下才响应系统主题变化
-        if (settingStore.systemThemeMode === SystemThemeEnum.AUTO) {
-          applyThemeByMode()
-        }
-      },
-      { immediate: false }
-    )
-  }
+  // 持续监听系统主题变化，切换到 AUTO 模式后也能实时响应
+  watch(
+    prefersDark,
+    () => {
+      if (settingStore.systemThemeMode === SystemThemeEnum.AUTO) {
+        applyThemeByMode()
+      }
+    },
+    { immediate: false }
+  )
 }

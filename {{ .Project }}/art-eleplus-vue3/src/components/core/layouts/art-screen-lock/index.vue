@@ -149,7 +149,11 @@
   const showDevToolsWarning = ref<boolean>(false)
   const showUnlockForm = ref(false)
   const unlockError = ref('')
-  const now = useNow({ interval: 1000 })
+  const {
+    now,
+    pause: pauseClock,
+    resume: resumeClock
+  } = useNow({ interval: 1000, controls: true, immediate: false })
   const timeZone = useAdminTimezone()
   const clockFormatter = computed(
     () =>
@@ -466,6 +470,16 @@
     }
   }
 
+  // 存储清理函数
+  let cleanupDevTools: (() => void) | null = null
+
+  const stopDevToolsProtection = () => {
+    if (cleanupDevTools) {
+      cleanupDevTools()
+      cleanupDevTools = null
+    }
+  }
+
   // 监听锁屏状态变化
   watch(
     isLock,
@@ -474,35 +488,33 @@
       unlockError.value = ''
       if (newValue) {
         document.body.style.overflow = 'hidden'
+        resumeClock()
+        if (!cleanupDevTools) {
+          cleanupDevTools = disableDevTools()
+        }
       } else {
         document.body.style.overflow = 'auto'
         showDevToolsWarning.value = false
+        pauseClock()
+        stopDevToolsProtection()
       }
     },
     { immediate: true }
   )
 
-  // 存储清理函数
-  let cleanupDevTools: (() => void) | null = null
-
   // 生命周期钩子
   onMounted(() => {
     mittBus.on('openLockScreen', openLockScreen)
     document.addEventListener('keydown', handleKeydown)
-
-    // 初始化禁用开发者工具功能
-    cleanupDevTools = disableDevTools()
   })
 
   onUnmounted(() => {
     mittBus.off('openLockScreen', openLockScreen)
     document.removeEventListener('keydown', handleKeydown)
     document.body.style.overflow = 'auto'
+    pauseClock()
     // 清理禁用开发者工具的事件监听器
-    if (cleanupDevTools) {
-      cleanupDevTools()
-      cleanupDevTools = null
-    }
+    stopDevToolsProtection()
   })
 </script>
 

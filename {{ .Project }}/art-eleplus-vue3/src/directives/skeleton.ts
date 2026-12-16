@@ -1,6 +1,4 @@
-import type { ObjectDirective } from 'vue'
-
-import './skeleton.css'
+import type { App, ObjectDirective } from 'vue'
 
 type SkeletonValue = boolean | { loading: boolean; targets?: string }
 const owners = new WeakMap<Element, Set<HTMLElement>>()
@@ -9,7 +7,7 @@ const states = new WeakMap<
   { inert: boolean; busy: null | string; parts: HTMLElement[]; observer: MutationObserver }
 >()
 const defaultTargets =
-  'h1,h2,h3,h4,p,dt,dd,strong,b,small,time,code,pre,button,input,textarea,svg,img,canvas,[role="img"],.el-tag,.el-avatar,.el-select-selector,span'
+  'h1,h2,h3,h4,p,dt,dd,strong,b,small,time,code,pre,button,input,textarea,svg,img,canvas,[role="img"],.el-tag,.el-avatar,.el-select__wrapper,span'
 
 function clear(root: HTMLElement) {
   const state = states.get(root)
@@ -61,4 +59,8 @@ export const vSkeleton: ObjectDirective<HTMLElement, SkeletonValue> = {
   beforeUpdate: clear,
   updated: (el, { value }) => update(el, value),
   beforeUnmount: clear
+}
+
+export function setupSkeletonDirective(app: App) {
+  app.directive('skeleton', vSkeleton)
 }

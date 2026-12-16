@@ -9,7 +9,9 @@
 
   import {
     correspondingRange,
-    mailLocales,
+    emptyTranslation,
+    enabledMailLanguages,
+    mailLanguageLabel,
     parameterMatches,
     parameterNamePattern,
     parameterNames
@@ -30,7 +32,10 @@
   const selectedParameter = defineModel<string>('selected', { required: true })
   const readonly = computed(() => !props.canEdit || props.busy)
   const { record, locale, mode } = toRefs(props)
-  const translation = computed(() => record.value.content[locale.value])
+  const languages = computed(enabledMailLanguages)
+  const locales = computed(() => languages.value.map((item) => item.tag))
+  const currentLanguageLabel = computed(() => mailLanguageLabel(locale.value, languages.value))
+  const translation = computed(() => record.value.content[locale.value] ?? emptyTranslation())
   const formattingHTML = ref(false)
   const tags = computed(() =>
     parameterNames(translation.value.html).map((name) => ({
@@ -46,14 +51,16 @@
   let highlightTimer: ReturnType<typeof setTimeout> | undefined
   let promptTimer: ReturnType<typeof setTimeout> | undefined
   function updateSource(value: string) {
-    translation.value[mode.value] = value
+    const target = record.value.content[locale.value] ?? emptyTranslation()
+    target[mode.value] = value
+    record.value.content[locale.value] = target
     sourceError.value = ''
   }
   async function formatHTML() {
     if (readonly.value || formattingHTML.value || mode.value !== 'html' || !record.value) return
     const id = record.value.id
     const language = locale.value
-    const source = record.value.content[language].html
+    const source = record.value.content[language]?.html ?? ''
     if (!source.trim()) return
     const isCurrent = () =>
       alive &&
@@ -61,7 +68,7 @@
       record.value?.id === id &&
       locale.value === language &&
       mode.value === 'html' &&
-      record.value.content[language].html === source
+      (record.value.content[language]?.html ?? '') === source
     formattingHTML.value = true
     clearTimeout(promptTimer)
     sourceError.value = ''
@@ -123,9 +130,18 @@
   }
   const parameterEditing = ref(false)
   const parameterOpen = ref(false)
-  const parameterForm = reactive({ name: '', 'zh-CN': '', 'en-US': '' })
+  const parameterForm = reactive<Record<string, string>>({ name: '' })
   const parameterError = ref('')
-  let insertion = { start: 0, end: 0, locale: 'zh-CN' as MailLocale }
+  let insertion = { start: 0, end: 0, locale: '' as MailLocale }
+  function resetParameterForm(name = '') {
+    for (const key of Object.keys(parameterForm)) {
+      if (key !== 'name') delete parameterForm[key]
+    }
+    parameterForm.name = name
+    for (const language of locales.value) {
+      parameterForm[language] = ''
+    }
+  }
   function insertParameter() {
     const element = textarea()
     if (!element || readonly.value) return
@@ -135,14 +151,14 @@
       locale: locale.value
     }
     parameterEditing.value = false
-    Object.assign(parameterForm, { name: '', 'zh-CN': '', 'en-US': '' })
+    resetParameterForm()
     parameterError.value = ''
     parameterOpen.value = true
   }
   function existingPreview(value: string) {
-    parameterForm.name = value
-    for (const language of mailLocales)
-      parameterForm[language] = record.value?.content[language].preview_values[value.trim()] ?? ''
+    resetParameterForm(value)
+    for (const language of locales.value)
+      parameterForm[language] = record.value?.content[language]?.preview_values[value.trim()] ?? ''
     parameterError.value = ''
   }
   async function locate(name: string) {
@@ -168,40 +184,53 @@
     }
   }
   async function confirmParameter() {
-    const name = parameterForm.name.trim()
+    const name = (parameterForm.name ?? '').trim()
     if (!parameterNamePattern.test(name)) {
       parameterError.value = 'parameterNameInvalid'
       return
     }
-    if (mailLocales.some((language) => !parameterForm[language].trim())) {
+    if (locales.value.some((language) => !(parameterForm[language] ?? '').trim())) {
       parameterError.value = 'previewValueRequired'
       return
     }
     if (!record.value) return
-    const value = record.value.content[insertion.locale]
-    const otherLocale = insertion.locale === 'zh-CN' ? 'en-US' : 'zh-CN'
-    const other = record.value.content[otherLocale]
+    const value = record.value.content[insertion.locale] ?? emptyTranslation()
+    const otherLocales = locales.value.filter((language) => language !== insertion.locale)
     let end = insertion.end
     if (!parameterEditing.value) {
-      const range = correspondingRange(
-        value.html,
-        other.html,
-        insertion.start,
-        insertion.end,
-        parameterForm[insertion.locale],
-        parameterForm[otherLocale]
-      )
-      if (!range) {
-        parameterError.value = 'parameterPositionMismatch'
-        return
+      const ranges: { locale: MailLocale; range: { start: number; end: number } }[] = []
+      for (const otherLocale of otherLocales) {
+        const other = record.value.content[otherLocale] ?? emptyTranslation()
+        const range = correspondingRange(
+          value.html,
+          other.html,
+          insertion.start,
+          insertion.end,
+          parameterForm[insertion.locale] ?? '',
+          parameterForm[otherLocale] ?? ''
+        )
+        if (!range) {
+          parameterError.value = 'parameterPositionMismatch'
+          return
+        }
+        ranges.push({ locale: otherLocale, range })
       }
       const token = `{{${name}}}`
       value.html = value.html.slice(0, insertion.start) + token + value.html.slice(insertion.end)
-      other.html = other.html.slice(0, range.start) + token + other.html.slice(range.end)
+      for (const item of ranges) {
+        const other = record.value.content[item.locale] ?? emptyTranslation()
+        other.html =
+          other.html.slice(0, item.range.start) + token + other.html.slice(item.range.end)
+        record.value.content[item.locale] = other
+      }
+      record.value.content[insertion.locale] = value
       end = insertion.start + token.length
     }
-    for (const language of mailLocales)
-      record.value.content[language].preview_values[name] = parameterForm[language]
+    for (const language of locales.value) {
+      const target = record.value.content[language] ?? emptyTranslation()
+      target.preview_values[name] = parameterForm[language] ?? ''
+      record.value.content[language] = target
+    }
     parameterOpen.value = false
     await selectRange(insertion.start, end, name)
   }
@@ -217,9 +246,7 @@
 <template>
   <div ref="sourceRegion" class="source-region">
     <div class="source-label">
-      <label for="mail-template-source"
-        >{{ locale === 'zh-CN' ? '中文' : 'English' }} · {{ t(mode) }}</label
-      >
+      <label for="mail-template-source">{{ currentLanguageLabel }} · {{ t(mode) }}</label>
       <div v-if="canEdit && mode === 'html'" class="source-actions">
         <Button
           :disabled="readonly || !translation.html.trim()"
@@ -268,6 +295,7 @@
   <ParameterDialog
     v-model:open="parameterOpen"
     :editing="parameterEditing"
+    :languages="languages"
     :form="parameterForm"
     :error="parameterError"
     @name="existingPreview"
@@ -284,30 +312,30 @@
     max-width: 100%;
     padding: 5px 9px;
     font-size: 12px;
-    color: hsl(var(--primary));
+    color: var(--el-color-primary);
     cursor: pointer;
     background: transparent;
-    border: 1px solid hsl(var(--border));
-    border-radius: calc(var(--radius) * 0.625);
+    border: 1px solid var(--el-border-color);
+    border-radius: var(--el-border-radius-base, 6px);
   }
 
   .parameter-tag.selected {
-    background: hsl(var(--primary) / 8%);
-    border-color: hsl(var(--primary));
+    background: color-mix(in srgb, var(--el-color-primary) 8%, transparent);
+    border-color: var(--el-color-primary);
   }
 
   .parameter-tag .sample {
     max-width: 165px;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: hsl(var(--muted-foreground));
+    color: var(--el-text-color-secondary);
     white-space: nowrap;
   }
 
   .field-error {
     margin-top: 5px;
     font-size: 12px;
-    color: #ef4444;
+    color: var(--el-color-danger);
   }
 
   .source-input.locating {
@@ -317,8 +345,8 @@
   @keyframes parameter-location {
     0%,
     45% {
-      border-color: hsl(var(--primary));
-      box-shadow: 0 0 0 4px hsl(var(--primary) / 20%);
+      border-color: var(--el-color-primary);
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--el-color-primary) 20%, transparent);
     }
 
     100% {
@@ -328,7 +356,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     .source-input.locating {
-      border-color: hsl(var(--primary));
+      border-color: var(--el-color-primary);
       animation: none;
     }
   }

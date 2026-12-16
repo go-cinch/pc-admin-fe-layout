@@ -104,13 +104,13 @@
     return [...(props.data as number[])]
   }
 
-  // 获取颜色配置（优化：缓存主题色）
-  const primaryColor = computed(() => getCssVar('--el-color-primary'))
+  // 动态读取当前主题色，确保切换主题色时实时刷新
+  const getPrimaryColor = () => getCssVar('--el-color-primary') || '#5D87FF'
 
   const getColor = (customColor?: string, index?: number): string => {
     if (customColor) return customColor
     if (index !== undefined) return props.colors![index % props.colors!.length]
-    return primaryColor.value
+    return getPrimaryColor()
   }
 
   // 生成区域样式

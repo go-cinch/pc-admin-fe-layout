@@ -55,6 +55,33 @@ import { useSettingStore } from '@/store/modules/setting'
 import { getCssVar } from '@/utils/ui'
 import type { BaseChartProps, ChartThemeConfig, UseChartOptions } from '@/types/component/chart'
 
+const CHART_SECONDARY_COLORS = ['#14DEBA', '#FFAF20', '#FA8A6C', '#38C0FC', '#8B5CF6'] as const
+
+function buildChartColors(): string[] {
+  const primary = getCssVar('--el-color-primary') || '#5D87FF'
+  const primaryLight = getCssVar('--el-color-primary-light-3') || '#8FB0FF'
+  return [primary, primaryLight, ...CHART_SECONDARY_COLORS]
+}
+
+function createReactiveChartColors(): string[] {
+  return new Proxy([] as string[], {
+    get(_target, prop) {
+      const colors = buildChartColors()
+      const value = Reflect.get(colors, prop, colors)
+      return typeof value === 'function' ? value.bind(colors) : value
+    },
+    has(_target, prop) {
+      return Reflect.has(buildChartColors(), prop)
+    },
+    ownKeys() {
+      return Reflect.ownKeys(buildChartColors())
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      return Reflect.getOwnPropertyDescriptor(buildChartColors(), prop)
+    }
+  })
+}
+
 // 图表主题配置
 export const useChartOps = (): ChartThemeConfig => ({
   /** */
@@ -64,17 +91,9 @@ export const useChartOps = (): ChartThemeConfig => ({
   /** 字体颜色 */
   fontColor: '#999',
   /** 主题颜色 */
-  themeColor: getCssVar('--el-color-primary-light-1'),
-  /** 颜色组 */
-  colors: [
-    getCssVar('--el-color-primary-light-1'),
-    '#4ABEFF',
-    '#EDF2FF',
-    '#14DEBA',
-    '#FFAF20',
-    '#FA8A6C',
-    '#FFAF20'
-  ]
+  themeColor: getCssVar('--el-color-primary') || '#5D87FF',
+  /** 颜色组（默认动态跟随当前主题色） */
+  colors: createReactiveChartColors()
 })
 
 // 常量定义
@@ -86,7 +105,7 @@ export function useChart(options: UseChartOptions = {}) {
   const { initOptions, initDelay = 0, threshold = 0.1, autoTheme = true } = options
 
   const settingStore = useSettingStore()
-  const { isDark, menuOpen, menuType } = storeToRefs(settingStore)
+  const { isDark, menuOpen, menuType, systemThemeColor } = storeToRefs(settingStore)
 
   const chartRef = ref<HTMLElement>()
   let chart: echarts.ECharts | null = null
@@ -166,7 +185,7 @@ export function useChart(options: UseChartOptions = {}) {
 
   const setupThemeWatcher = () => {
     if (autoTheme) {
-      themeStopHandle = watch(isDark, () => {
+      themeStopHandle = watch([isDark, systemThemeColor], () => {
         // 更新空状态样式
         emptyStateManager.updateStyle()
 
@@ -648,6 +667,8 @@ export function useChartComponent<T extends BaseChartProps>(options: UseChartCom
     chartOptions = {}
   } = options
 
+  const settingStore = useSettingStore()
+  const { systemThemeColor } = storeToRefs(settingStore)
   const chart = useChart(chartOptions)
   const { chartRef, initChart, isDark, emptyStateManager } = chart
 
@@ -695,8 +716,8 @@ export function useChartComponent<T extends BaseChartProps>(options: UseChartCom
       stopHandles.push(stopHandle)
     }
 
-    // 监听主题变化
-    const themeStopHandle = watch(isDark, () => {
+    // 监听明暗主题与系统主题色变化
+    const themeStopHandle = watch([isDark, systemThemeColor], () => {
       emptyStateManager.updateStyle()
       updateChart()
     })

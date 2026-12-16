@@ -8,6 +8,7 @@ USE_VBEN_LOGIN_ILLUSTRATION ?= false
 LOGIN_ANIMATION_DURATION_MS ?= 2000
 GITHUB_URL ?=
 LOGO_PATH ?=
+EMAIL_LOGO_URL ?=
 PROJECT ?= pc-admin
 OUTPUT_DIR ?= ..
 DEMOS_DIR ?= $(CURDIR)/../demos
@@ -31,7 +32,7 @@ full:
 		'use_vben_login_illustration=$(subst ','"'"',$(USE_VBEN_LOGIN_ILLUSTRATION))' \
 		'login_animation_duration_ms=$(subst ','"'"',$(LOGIN_ANIMATION_DURATION_MS))' \
 		'brand_name=$(subst ','"'"',$(BRAND_NAME))' 'github_url=$(subst ','"'"',$(GITHUB_URL))' \
-		'logo_path=$(subst ','"'"',$(LOGO_PATH))' \
+		'logo_path=$(subst ','"'"',$(LOGO_PATH))' 'email_logo_url=$(subst ','"'"',$(EMAIL_LOGO_URL))' \
 		"VITE_GLOB_API_URL=$(VITE_GLOB_API_URL)" \
 		"VITE_GLOB_AUTH_API_URL=$(VITE_GLOB_AUTH_API_URL)"
 
@@ -107,7 +108,7 @@ local:
 		'use_vben_login_illustration=$(subst ','"'"',$(USE_VBEN_LOGIN_ILLUSTRATION))' \
 		'login_animation_duration_ms=$(subst ','"'"',$(LOGIN_ANIMATION_DURATION_MS))' \
 		'brand_name=$(subst ','"'"',$(BRAND_NAME))' 'github_url=$(subst ','"'"',$(GITHUB_URL))' \
-		'logo_path=$(subst ','"'"',$(LOGO_PATH))' \
+		'logo_path=$(subst ','"'"',$(LOGO_PATH))' 'email_logo_url=$(subst ','"'"',$(EMAIL_LOGO_URL))' \
 		"VITE_GLOB_API_URL=$(VITE_GLOB_API_URL)" \
 		"VITE_GLOB_AUTH_API_URL=$(VITE_GLOB_AUTH_API_URL)"; \
 	if [ -f "$$env_backup" ]; then \

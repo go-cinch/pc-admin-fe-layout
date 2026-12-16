@@ -10,10 +10,10 @@
   --secondary: oklch(0.9006 0 0);
   --secondary-foreground: oklch(0.3485 0 0);
   --muted: oklch(0.9158 0 0);
-  --muted-foreground: oklch(0.4313 0 0);
+  --muted-foreground: oklch(0.41 0 0);
   --accent: oklch(0.9354 0.0456 94.8549);
   --accent-foreground: oklch(0.4015 0.0436 37.9587);
-  --destructive: oklch(0.6627 0.0978 20.0041);
+  --destructive: oklch(0.51 0.19 23);
   --destructive-foreground: oklch(1 0 0);
   --border: oklch(0.5538 0.0025 17.232);
   --input: oklch(1 0 0);
@@ -31,9 +31,6 @@
   --sidebar-accent-foreground: oklch(0.4015 0.0436 37.9587);
   --sidebar-border: oklch(0.8078 0 0);
   --sidebar-ring: oklch(0.7058 0 0);
-  --font-sans: 'Architects Daughter', sans-serif;
-  --font-serif: 'Times New Roman', Times, serif;
-  --font-mono: 'Courier New', Courier, monospace;
   --radius: 0.625rem;
   --shadow-x: 1px;
   --shadow-y: 4px;
@@ -49,8 +46,6 @@
   --shadow-lg: 1px 4px 5px 0px hsl(0 0% 0% / 0.03), 1px 4px 6px -1px hsl(0 0% 0% / 0.03);
   --shadow-xl: 1px 4px 5px 0px hsl(0 0% 0% / 0.03), 1px 8px 10px -1px hsl(0 0% 0% / 0.03);
   --shadow-2xl: 1px 4px 5px 0px hsl(0 0% 0% / 0.07);
-  --tracking-normal: 0.5px;
-  --spacing: 0.25rem;
 }
 
 [data-theme='notebook'].dark {
@@ -65,11 +60,11 @@
   --secondary: oklch(0.4676 0 0);
   --secondary-foreground: oklch(0.8078 0 0);
   --muted: oklch(0.3904 0 0);
-  --muted-foreground: oklch(0.7058 0 0);
-  --accent: oklch(0.9067 0 0);
-  --accent-foreground: oklch(0.3211 0 0);
-  --destructive: oklch(0.7915 0.0491 18.241);
-  --destructive-foreground: oklch(0.2891 0 0);
+  --muted-foreground: oklch(0.81 0 0);
+  --accent: oklch(0.38 0 0);
+  --accent-foreground: oklch(0.94 0 0);
+  --destructive: oklch(0.72 0.18 23);
+  --destructive-foreground: oklch(0.2 0 0);
   --border: oklch(0.4276 0 0);
   --input: oklch(0.3211 0 0);
   --ring: oklch(0.8078 0 0);
@@ -82,13 +77,10 @@
   --sidebar-foreground: oklch(0.8945 0 0);
   --sidebar-primary: oklch(0.7572 0 0);
   --sidebar-primary-foreground: oklch(0.2478 0 0);
-  --sidebar-accent: oklch(0.9067 0 0);
-  --sidebar-accent-foreground: oklch(0.3211 0 0);
+  --sidebar-accent: oklch(0.38 0 0);
+  --sidebar-accent-foreground: oklch(0.94 0 0);
   --sidebar-border: oklch(0.4276 0 0);
   --sidebar-ring: oklch(0.8078 0 0);
-  --font-sans: 'Architects Daughter', sans-serif;
-  --font-serif: Georgia, serif;
-  --font-mono: 'Fira Code', 'Courier New', monospace;
   --radius: 0.625rem;
   --shadow-x: 1px;
   --shadow-y: 4px;
@@ -166,8 +158,4 @@
     --tracking-wider: calc(var(--tracking-normal) + 0.05em);
     --tracking-widest: calc(var(--tracking-normal) + 0.1em);
   }
-}
-
-[data-theme='notebook'] body {
-  letter-spacing: var(--tracking-normal);
 }

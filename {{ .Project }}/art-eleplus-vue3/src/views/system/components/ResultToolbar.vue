@@ -163,7 +163,7 @@
 
   .toolbar-button {
     width: 32px;
-    height: 24px;
+    height: 32px;
     padding: 0;
     margin: 0;
     font-size: 14px;

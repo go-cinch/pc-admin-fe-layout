@@ -28,10 +28,10 @@ export function getGroupMembers(id: number, params: AdminQuery) {
 export function associationOptions(resource: 'user' | 'action' | 'role', params: AdminQuery) {
   const f =
     resource === 'user'
-      ? 'id,username,code'
+      ? 'id,username,code,manageable'
       : resource === 'role'
-        ? 'id,name,word'
-        : 'id,name,word,code,group,resource,menu,button'
+        ? 'id,name,word,manageable'
+        : 'id,name,word,code,group,manageable'
   return request<AdminPage>(`/${resource}?${queryText({ p: 1, s: 20, ...params, f })}`)
 }
 export const auditProfileFields = {
@@ -47,6 +47,9 @@ export const auditDetailFields = {
 } as const
 export function getAuditList(kind: 'login' | 'operation', params: AdminQuery) {
   return request<AdminPage<AuditEvent>>(`/audit/${kind}?${queryText(params)}`)
+}
+export function getSelfAuditList(kind: 'login' | 'operation', params: AdminQuery) {
+  return request<AdminPage<AuditEvent>>(`/audit/self/${kind}?${queryText(params)}`)
 }
 export function getAuditSummary(kind: 'login' | 'operation', params: AdminQuery & { f: string }) {
   return request<AuditSummary>(`/audit/${kind}/summary?${queryText(params)}`)

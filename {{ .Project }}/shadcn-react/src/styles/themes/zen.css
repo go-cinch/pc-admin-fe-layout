@@ -10,13 +10,13 @@
   --secondary: oklch(0.8647 0.0201 87.5232);
   --secondary-foreground: oklch(0.3012 0 0);
   --muted: oklch(0.834 0.0232 87.163);
-  --muted-foreground: oklch(0.4688 0.0136 84.5932);
+  --muted-foreground: oklch(0.39 0.014 85);
   --accent: oklch(0.9169 0.0175 99.616);
   --accent-foreground: oklch(0.3012 0 0);
-  --destructive: oklch(0.5771 0.2152 27.325);
+  --destructive: oklch(0.51 0.21 26);
   --destructive-foreground: oklch(1 0 0);
-  --border: oklch(0.8434 0.0231 87.1621);
-  --input: oklch(0.8434 0.0231 87.1621);
+  --border: oklch(0.76 0.018 85);
+  --input: oklch(0.76 0.018 85);
   --ring: oklch(0.3012 0 0);
   --chart-1: oklch(0.6863 0.1743 34.2614);
   --chart-2: oklch(0.235 0 0);
@@ -31,9 +31,6 @@
   --sidebar-accent-foreground: oklch(0.3012 0 0);
   --sidebar-border: oklch(0.8434 0.0231 87.1621);
   --sidebar-ring: oklch(0.3012 0 0);
-  --font-sans: var(--font-inter), sans-serif;
-  --font-serif: var(--font-playfair-display), serif;
-  --font-mono: var(--font-jetbrains-mono), monospace;
   --radius: 0.5rem;
   --shadow-x: 0px;
   --shadow-y: 4px;
@@ -49,8 +46,6 @@
   --shadow-lg: 0px 4px 10px 0px hsl(0 0% 0% / 0.1), 0px 4px 6px -1px hsl(0 0% 0% / 0.1);
   --shadow-xl: 0px 4px 10px 0px hsl(0 0% 0% / 0.1), 0px 8px 10px -1px hsl(0 0% 0% / 0.1);
   --shadow-2xl: 0px 4px 10px 0px hsl(0 0% 0% / 0.25);
-  --tracking-normal: 0.01em;
-  --spacing: 0.25rem;
 }
 
 [data-theme='zen'].dark {
@@ -65,10 +60,10 @@
   --secondary: oklch(0.252 0 0);
   --secondary-foreground: oklch(0.852 0.0205 100.6306);
   --muted: oklch(0.285 0 0);
-  --muted-foreground: oklch(0.6348 0.0113 81.7875);
+  --muted-foreground: oklch(0.74 0.012 82);
   --accent: oklch(0.3329 0 0);
   --accent-foreground: oklch(0.852 0.0205 100.6306);
-  --destructive: oklch(0.6368 0.2078 25.3313);
+  --destructive: oklch(0.68 0.2 25);
   --destructive-foreground: oklch(1 0 0);
   --border: oklch(0.2931 0 0);
   --input: oklch(0.2931 0 0);
@@ -86,9 +81,6 @@
   --sidebar-accent-foreground: oklch(0.852 0.0205 100.6306);
   --sidebar-border: oklch(0.2931 0 0);
   --sidebar-ring: oklch(0.852 0.0205 100.6306);
-  --font-sans: var(--font-inter), sans-serif;
-  --font-serif: var(--font-playfair-display), serif;
-  --font-mono: var(--font-jetbrains-mono), monospace;
   --radius: 0.5rem;
   --shadow-x: 0px;
   --shadow-y: 6px;

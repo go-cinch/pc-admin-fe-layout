@@ -596,7 +596,7 @@ async function submit() {
   place-items: center;
   width: 34px;
   height: 34px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 9%);
   border-radius: var(--radius);
 }

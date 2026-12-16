@@ -1,7 +1,8 @@
 import {changedEditorFields} from "./components/editor-payload";
 import { canSystemControl } from "@/utils/admin/system-permissions";
 import { defaultUserColumns, systemListFields } from "@/utils/admin/list-fields";
-import { authorizedEditorPayload, canManageDefinition, isAssignmentField } from "./components/assignment-policy";
+import { authorizedEditorPayload, canManageRecord, isAssignmentField } from "./components/assignment-policy";
+import { scrollPaginationToTop } from "@/utils/scrollToTop";
 import { isValidActionGroup, selectedGroupFilter } from "./components/action-group-model";
 import { permissionResult } from "./components/permission-result";
 import { Field } from "./developer/ResourceEditor";
@@ -18,9 +19,9 @@ import ResourceCards from "./resource-cards";
 import RecordDetail from "./record-detail";
 import RecordOperationConfirm from "./RecordOperationConfirm";
 import AuthPasswordInput from "@/components/auth/AuthPasswordInput";
+import DateTimeInput from "@/components/form/DateTimeInput";
 import AssociationEditor from "./association-editor";
 import GroupMemberEditor from "./group-member-editor";
-import RuleListEditor from "./rule-list-editor";
 import {
   AdminDrawer,
   AdminConfirm,
@@ -41,8 +42,8 @@ import { jsonRequest, ApiError } from "@/api/client";
 import {
   createRecord,
   deleteRecords,
-  listActionGroups,
   listRecords,
+  sanitizeActionConfig,
   updateRecord,
   type ResourceKind,
   type SystemRecord,
@@ -75,10 +76,12 @@ import SimpleSelect from "./SimpleSelect";
 
 const inputClass =
   "h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs focus:border-brand-300 focus:ring-3 focus:ring-brand-500/10 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-white/90";
+const textareaClass =
+  "min-h-24 h-auto w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs focus:border-brand-300 focus:ring-3 focus:ring-brand-500/10 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-white/90";
 const buttonClass =
-  "inline-flex items-center justify-center rounded-lg px-4 py-2.5 text-sm font-medium transition";
+  "inline-flex items-center justify-center whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium transition";
 const listButtonClass =
-  "inline-flex h-8 items-center justify-center rounded-md px-3.5 text-sm transition disabled:opacity-50";
+  "inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md px-3.5 text-sm transition disabled:opacity-50";
 
 function isResource(value?: string): value is ResourceKind {
   return [
@@ -144,7 +147,8 @@ export default function SystemManagement() {
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [draftFilters, setDraftFilters] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<number[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [createPasswordVisible, setCreatePasswordVisible] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   useEffect(() => {
@@ -225,12 +229,18 @@ export default function SystemManagement() {
   const canControl = useCallback((control: string) => canSystemControl(auth, resource, control), [auth, resource]);
   const currentControl = (control: string) => canSystemControl(access.current, resource, control);
   const canRead = canOpenPage;
-  const manageableDefinition = (record: Record<string, unknown>, permissionAuth = auth) => resource !== "action" || !!record.config && canManageDefinition(String(record.word ?? ""), (record.config as { builtin?: string }).builtin, permissionAuth.user?.permission.permission_scope === "*", permissionAuth.canButton("system.developer.publish"), (record.config as { permission_scope?: string }).permission_scope);
-  const canRemoveRecord = (record: Record<string, unknown>, control = "delete", permissionAuth = auth) => canSystemControl(permissionAuth, resource, control) && manageableDefinition(record, permissionAuth);
+  const manageableRecord = (record: Record<string, unknown>, permissionAuth = auth) =>
+    canManageRecord(
+      resource,
+      record,
+      permissionAuth.user?.permission.permission_scope === "*",
+      permissionAuth.canButton("system.developer.publish"),
+    );
+  const canRemoveRecord = (record: Record<string, unknown>, control = "delete", permissionAuth = auth) => canSystemControl(permissionAuth, resource, control) && manageableRecord(record, permissionAuth);
   const canSelectRecord = (record: Record<string, unknown>) => canRemoveRecord(record, "delete-selected");
   const openDetail = (record: AdminRecord) => { if (canControl("view-detail") && !loading) setDetailRecord(record); };
 
-  const protectDeletion = !(auth.user?.permission.permission_scope === "*" || auth.user?.permission.permission_scopes?.includes(`${resource}:delete`)) && (canControl("delete") || canControl("delete-selected"));
+  const protectDeletion = !(auth.user?.permission.permission_scope === "*") && (canControl("delete") || canControl("delete-selected"));
   const listFields = systemListFields(resource, view, visibleColumnKeys, protectDeletion);
 
   const load = useCallback(async () => {
@@ -337,8 +347,15 @@ export default function SystemManagement() {
     query: string,
   ): Promise<SearchableOption[]> => {
     if (field.type === "action-group") {
-      const result = await listActionGroups(query);
-      return [...new Set([...knownActionGroups.filter(g=>g.toLowerCase().includes(query.toLowerCase())),...result.items])].map(group=>({label:group,value:group}));
+      const merged = [
+        ...new Set([
+          ...knownActionGroups,
+          ...(publicCatalog?.group_order ?? []),
+        ]),
+      ];
+      return merged
+        .filter((g) => g.toLowerCase().includes(query.toLowerCase()))
+        .map((group) => ({ label: group, value: group }));
     }
     const definitions =
       field.type === "action-select"
@@ -370,10 +387,10 @@ export default function SystemManagement() {
     if (!auth.canMenu(`/system/${definitions.resource}`)) return [];
     const f =
       definitions.resource === "role"
-        ? "id,name,word"
+        ? "id,name,word,manageable"
         : definitions.resource === "user"
-          ? "id,username,code"
-          : "id,name,word,code";
+          ? "id,username,code,manageable"
+          : "id,name,word,code,manageable";
     const requests = [
       listRecords(definitions.resource, { q: query, p: 1, s: 20, f }),
     ];
@@ -381,6 +398,14 @@ export default function SystemManagement() {
     const options = new Map<string, SearchableOption>();
     for (const result of results) {
       for (const item of result.items) {
+        if (
+          field.type === "role-select" &&
+          "manageable" in item &&
+          item.manageable === false &&
+          item.id !== form.role_id
+        ) {
+          continue;
+        }
         const option = definitions.map(item);
         options.set(String(option.value), option);
       }
@@ -409,7 +434,7 @@ export default function SystemManagement() {
     try { record = sparse ? await getAdminRecord(resource, sparse.id) as unknown as SystemRecord : undefined; }
     catch (cause) { if (run === editorRun.current) setError(cause instanceof Error ? cause.message : t("errors.network")); return; }
     if (run !== editorRun.current || !currentControl(sparse ? "edit" : "create")) return;
-    if (record && !manageableDefinition(record as unknown as AdminRecord, access.current)) return;
+    if (record && !manageableRecord(record as unknown as AdminRecord, access.current)) return;
     setDetailRecord(undefined);
     setMemberAdded([]);
     setMemberRemoved([]);
@@ -451,7 +476,10 @@ export default function SystemManagement() {
       if ("group" in record && record.group)
         selectedOptions.group = [{ label: record.group, value: record.group }];
     }
-    if (resource === "action" && record && "config" in record) { values.config = record.config; values.names = record.names ?? {}; }
+    if (resource === "action" && record && "config" in record) {
+      values.config = sanitizeActionConfig(record.config);
+      values.names = record.names ?? {};
+    }
     setPermissionValid(true);
     setEditing(record || null);
     setForm(values);
@@ -459,12 +487,13 @@ export default function SystemManagement() {
     setEditorOptions(selectedOptions);
     setFormErrors({});
     setError("");
+    setCreatePasswordVisible(false);
     setEditorOpen(true);
   };
 
   const submitEditor = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!currentControl(editing ? "edit" : "create") || (editing && !manageableDefinition(editing as unknown as AdminRecord, access.current))) return;
+    if (!currentControl(editing ? "edit" : "create") || (editing && !manageableRecord(editing as unknown as AdminRecord, access.current))) return;
     const nextErrors: Record<string, string> = {};
     for (const field of config.fields) {
       const value = form[field.key];
@@ -513,13 +542,21 @@ export default function SystemManagement() {
             .filter(([tag, value]) => !editing || value !== initialNames[tag]),
         );
         if (Object.keys(names).length > 0) payload.names = names;
-        payload.config = form.config ?? { bindings: [], ui: [], endpoints: [] };
+        payload.config = sanitizeActionConfig(
+          (form.config as Parameters<typeof sanitizeActionConfig>[0]) ?? { bindings: [] },
+        );
       }
       if (form.action_bindings !== undefined) {
         const bindings = form.action_bindings as ActionResourceBinding[];
         if (resource === "action") {
           const catalog = await getPermissionCatalog();
-          payload.config = resolveResourceBindings(catalog.resource_catalog, String(bindings[0]?.resource_key.split(":")[0] ?? "admin"), bindings);
+          payload.config = sanitizeActionConfig(
+            resolveResourceBindings(
+              catalog.resource_catalog,
+              String(bindings[0]?.resource_key.split(":")[0] ?? catalog.enabled_scopes?.[0] ?? "admin"),
+              bindings,
+            ),
+          );
         } else {
           delete payload.action_codes;
           payload.action_bindings = bindings;
@@ -535,7 +572,7 @@ export default function SystemManagement() {
         setError(t("messages.noChanges"));
         return;
       }
-      if (!currentControl(editing ? "edit" : "create") || (editing && !manageableDefinition(editing as unknown as AdminRecord, access.current))) return;
+      if (!currentControl(editing ? "edit" : "create") || (editing && !manageableRecord(editing as unknown as AdminRecord, access.current))) return;
       const saved = editing ? await updateRecord(resource, editing.id, payload) : await createRecord(resource, payload);
       if (saved?.id && currentControl("view-detail")) setDetailRecord(saved as unknown as AdminRecord);
       setNotice(t(editing ? "messages.updated" : "messages.created"));
@@ -559,7 +596,7 @@ export default function SystemManagement() {
     if(!ids.length || !currentControl(control) || ids.some(id=>!records.some(record=>record.id===id && canRemoveRecord(record as unknown as AdminRecord,control,access.current))))return;
     const record=records.find(row=>row.id===ids[0]);
     const label = control === "delete-selected"
-      ? text("system.confirm.deleteSelected")
+      ? text("system.confirm.deleteSelected", { count: ids.length })
       : text("system.confirm.delete", { name: recordName(record as unknown as AdminRecord) });
     setDeleteTarget({ resource, ids: [...ids], control, label, anchor });
   }
@@ -574,12 +611,18 @@ export default function SystemManagement() {
       setSummaryRevision(n=>n+1);
       if(records.length===ids.length && page>1)setPage(n=>n-1);else await load();
       setNotice(t("messages.deleted"));
-    }catch(err){setError(err instanceof Error?err.message:t("errors.network"));setDeleteTarget(undefined);}
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setDeleteTarget(undefined);
+        return;
+      }
+      setError(err instanceof Error ? err.message : t("errors.network"));
+    }
     finally{setDeleting(false);}
   }
 
   function openReview(user: UserRecord) {
-    if(resource!=="user" || !currentControl("approve"))return;
+    if(resource!=="user" || !currentControl("approve") || !manageableRecord(user as unknown as AdminRecord, access.current))return;
     setDecision("approve");setReason("");setReviewError("");setReviewTarget(user);
   }
   async function submitReview(event:React.FormEvent) {
@@ -595,7 +638,7 @@ export default function SystemManagement() {
     finally{setSubmitting(false);}
   }
   const unlock = async (user: UserRecord) => {
-    if (resource !== "user" || !currentControl("unlock")) return;
+    if (resource !== "user" || !currentControl("unlock") || !manageableRecord(user as unknown as AdminRecord, access.current)) return;
     await jsonRequest("/user/"+user.id+"/unlock","POST");
     setUnlockTarget(undefined);
     setNotice(t("messages.unlocked"));
@@ -604,7 +647,7 @@ export default function SystemManagement() {
   };
 
   const unlockPassword = async (user: UserRecord) => {
-    if (resource !== "user" || !currentControl("unlock-password")) return;
+    if (resource !== "user" || !currentControl("unlock-password") || !manageableRecord(user as unknown as AdminRecord, access.current)) return;
     const metadata = { ...(user.metadata || {}) };
     delete metadata.password_change_failures;
     await updateRecord("user", user.id, { metadata });
@@ -685,7 +728,7 @@ export default function SystemManagement() {
       }
       if (result.all) {
         const label = { operations: "allOperations", menus: "allMenus", features: "allFeatures" }[kind];
-        return <span className="rounded bg-error-50 px-2 py-1 text-xs text-error-700 dark:bg-error-500/15 dark:text-error-300">{t(`permission-display.${label}`)}</span>;
+        return <span className="inline-flex items-center whitespace-nowrap rounded bg-error-50 px-2 py-1 text-xs text-error-700 dark:bg-error-500/15 dark:text-error-300">{t(`permission-display.${label}`)}</span>;
       }
       if (!entries.length) {
         const label = { operations: "noOperations", menus: "noResource", features: "noFeatures" }[kind];
@@ -717,13 +760,17 @@ export default function SystemManagement() {
       );
     }
     if (key === "last_logged_in_at" && !value)
-      return text("system-insights.neverLoggedIn");
+      return <span className="whitespace-nowrap">{text("system-insights.neverLoggedIn")}</span>;
     if (kind === "date" || key.endsWith("_at"))
-      return adminDate(value, timezone);
+      return (
+        <span className="whitespace-nowrap tabular-nums">
+          {adminDate(value, timezone)}
+        </span>
+      );
     if (kind === "status")
       return (
         <span
-          className={`rounded-full px-2.5 py-1 text-xs font-medium ${value === 1 ? "bg-success-50 text-success-700 dark:bg-success-500/15" : value === 2 ? "bg-error-50 text-error-700 dark:bg-error-500/15" : "bg-warning-50 text-warning-700 dark:bg-warning-500/15"}`}
+          className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${value === 1 ? "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-400" : value === 2 ? "bg-error-50 text-error-700 dark:bg-error-500/15 dark:text-error-400" : "bg-warning-50 text-warning-700 dark:bg-warning-500/15 dark:text-warning-400"}`}
         >
           {t(
             value === 1
@@ -743,7 +790,7 @@ export default function SystemManagement() {
           {String(value.name)}
         </Link>
       ) : (
-        "-"
+        "—"
       );
     if (kind === "tags" && Array.isArray(value))
       return (
@@ -776,8 +823,11 @@ export default function SystemManagement() {
     if (kind === "json") {
       const compact = JSON.stringify(value);
       return (
-        <details className="group max-w-80">
-          <summary className="font-mono max-w-80 cursor-pointer truncate rounded bg-gray-50 px-2 py-1 text-xs text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+        <details className="group w-full max-w-48 min-w-0">
+          <summary
+            title={compact}
+            className="block w-full max-w-48 cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap rounded bg-gray-50 px-2 py-1 font-mono text-xs text-gray-600 dark:bg-gray-800 dark:text-gray-300"
+          >
             {compact}
           </summary>
           <pre className="mt-2 max-h-72 overflow-auto rounded bg-gray-50 p-2 text-xs whitespace-pre-wrap dark:bg-gray-800">
@@ -789,7 +839,7 @@ export default function SystemManagement() {
     if (kind === "boolean")
       return (
         <span
-          className={`rounded px-2 py-1 text-xs ${value ? "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-300" : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"}`}
+          className={`inline-flex items-center whitespace-nowrap rounded px-2 py-1 text-xs ${value ? "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-300" : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"}`}
         >
           {resource === "dictionary" ? text(value ? "system.enabled.yes" : "system.enabled.no") : t(value ? "common.yes" : "common.no")}
         </span>
@@ -797,7 +847,7 @@ export default function SystemManagement() {
     if (kind === "category")
       return (
         <span
-          className={`rounded px-2 py-1 text-xs ${value === 0 ? "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300" : "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-300"}`}
+          className={`inline-flex items-center whitespace-nowrap rounded px-2 py-1 text-xs ${value === 0 ? "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300" : "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-300"}`}
         >
           {t(value === 0 ? "category.permission" : "category.jwt")}
         </span>
@@ -817,6 +867,12 @@ export default function SystemManagement() {
               </span>
             ))}
         </div>
+      );
+    if (key === "email" && typeof value === "string" && value)
+      return (
+        <span className="block max-w-60 truncate" title={value}>
+          {value}
+        </span>
       );
     return value === undefined || value === null || value === ""
       ? "—"
@@ -862,7 +918,7 @@ export default function SystemManagement() {
             onGroup={(id) => { if (canControl("view-detail")) void getAdminRecord("user-group", id).then(openDetail); }}
           />
         </div>}
-        <div className="col-span-full min-w-0 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/3">
+        <div className="col-span-full min-w-0 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-gray-900">
           <ActiveFilters
             filters={filters}
             onChange={(updates) => {
@@ -1061,7 +1117,7 @@ export default function SystemManagement() {
                         value={mode}
                       />
                       <span
-                        className="flex h-7 items-center gap-1.5 rounded px-3 text-sm text-gray-600 peer-checked:bg-white peer-checked:text-brand-600 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500 dark:text-gray-300 dark:peer-checked:bg-gray-800 dark:peer-checked:text-brand-300"
+                        className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded px-3 text-sm text-gray-600 peer-checked:bg-white peer-checked:font-medium peer-checked:text-[var(--color-brand-text)] peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500 dark:text-gray-300 dark:peer-checked:bg-gray-800"
                         data-testid={`management-view-${mode}`}
                       >
                         <ViewIcon aria-hidden="true" className="size-4" />
@@ -1143,9 +1199,10 @@ export default function SystemManagement() {
             </p>
           ) : view === "cards" ? (
             <>
-              <div className="mb-3.5 mt-1 flex items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
+              <div className="mb-3.5 mt-1 flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
                 <Checkbox
                   ariaLabel={text("system-insights.selectAllPage")}
+                  label={text("system-insights.selectAllPage")}
                   checked={allSelected}
                   indeterminate={checkedSelected.length > 0 && !allSelected}
                   disabled={loading || !selectableRecords.length}
@@ -1154,7 +1211,11 @@ export default function SystemManagement() {
                     setSelected(checked ? selectableRecords.map(record => record.id) : []);
                   }}
                 />
-                {checkedSelected.length > 0 && text("system-insights.selected", { count: checkedSelected.length })}
+                {checkedSelected.length > 0 && (
+                  <span className="text-gray-500 dark:text-gray-400">
+                    {text("system-insights.selected", { count: checkedSelected.length })}
+                  </span>
+                )}
               </div>
               <ResourceCards
                 resource={resource}
@@ -1162,7 +1223,7 @@ export default function SystemManagement() {
                 loading={loading}
                 selected={checkedSelected}
                 canSelectRecord={canSelectRecord}
-                canEditRecord={record => manageableDefinition(record)}
+                canEditRecord={record => manageableRecord(record)}
                 canDeleteRecord={record => canRemoveRecord(record)}
                 onSelect={(id) => {
                   if (!records.some(record => record.id === id && canSelectRecord(record as unknown as AdminRecord))) return;
@@ -1195,11 +1256,11 @@ export default function SystemManagement() {
                 className="w-full text-start text-sm"
               >
                 <thead
-                  className={tableSettings.sticky ? "sticky top-0 z-20" : ""}
+                  className={tableSettings.sticky ? "sticky top-0 z-20 bg-gray-50 dark:bg-gray-900" : "bg-gray-50 dark:bg-gray-900"}
                 >
                   <tr className="border-b border-gray-200 bg-gray-50 text-gray-700 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300">
                     {selectionVisible && <th
-                      className={`${cellPadding} ${tableSettings.bordered ? "border-e border-gray-200 dark:border-gray-800" : ""}`}
+                      className={`${cellPadding} whitespace-nowrap bg-gray-50 dark:bg-gray-900 ${tableSettings.bordered ? "border-e border-gray-200 dark:border-gray-800" : ""}`}
                     >
                       <Checkbox
                         checked={allSelected}
@@ -1214,23 +1275,71 @@ export default function SystemManagement() {
                     </th>}
                     {tableColumns.map((column) => (
                       <th
-                        className={`${cellPadding} text-start whitespace-nowrap ${tableSettings.bordered ? "border-e border-gray-200 dark:border-gray-800" : ""}`}
+                        className={`${cellPadding} bg-gray-50 text-start whitespace-nowrap dark:bg-gray-900 ${tableSettings.bordered ? "border-e border-gray-200 dark:border-gray-800" : ""}`}
                         key={column.key}
                       >
                         {t(column.label)}
                       </th>
                     ))}
                     {canRead && (
-                      <th className={`sticky end-0 z-10 border-s border-gray-200 bg-gray-50 text-start shadow-theme-sm dark:border-gray-800 dark:bg-gray-900 ${cellPadding}`}>
+                      <th className={`sticky end-0 z-30 border-s border-gray-200 bg-gray-50 text-start whitespace-nowrap shadow-theme-sm dark:border-gray-800 dark:bg-gray-900 ${cellPadding}`}>
                         {t("common.actions")}
                       </th>
                     )}
                   </tr>
                 </thead>
-                <tbody>
-                  {records.map((record, rowIndex) => (
+                <tbody aria-busy={loading}>
+                  {loading ? (
+                    Array.from({ length: 6 }, (_, rowIndex) => (
+                      <tr
+                        key={`skeleton-${rowIndex}`}
+                        className={`border-b border-gray-100 dark:border-gray-800 ${tableSettings.striped && rowIndex % 2 === 1 ? "bg-gray-50 dark:bg-[#161e2e]" : "bg-white dark:bg-gray-900"}`}
+                      >
+                        {selectionVisible && (
+                          <td className={`${cellPadding} ${tableSettings.bordered ? "border-e border-gray-100 dark:border-gray-800" : ""}`}>
+                            <div className="size-5 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                          </td>
+                        )}
+                        {tableColumns.map((column) => (
+                          <td
+                            key={column.key}
+                            className={`${cellPadding} align-top ${tableSettings.bordered ? "border-e border-gray-100 dark:border-gray-800" : ""}`}
+                          >
+                            {resource === "user" && column.key === "username" ? (
+                              <div className="flex min-w-36 items-center gap-2">
+                                <div className="size-8 shrink-0 rounded-full bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                                <div className="min-w-0 flex-1 space-y-1.5">
+                                  <div className="h-3.5 w-24 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                                  <div className="h-3 w-16 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                                </div>
+                              </div>
+                            ) : column.kind === "status" || column.kind === "boolean" || column.kind === "category" ? (
+                              <div className="h-5 w-16 rounded-full bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                            ) : column.kind === "date" || column.key.endsWith("_at") ? (
+                              <div className="h-4 w-32 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                            ) : (
+                              <div className="h-4 w-28 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                            )}
+                          </td>
+                        ))}
+                        {canRead && (
+                          <td
+                            className={`sticky end-0 z-10 min-w-52 border-s border-gray-100 shadow-theme-sm dark:border-gray-800 ${tableSettings.striped && rowIndex % 2 === 1 ? "bg-gray-50 dark:bg-[#161e2e]" : "bg-white dark:bg-gray-900"} ${cellPadding}`}
+                          >
+                            <div className="flex items-center gap-3">
+                              <div className="h-4 w-10 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                              <div className="h-4 w-10 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                              <div className="h-4 w-10 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  ) : records.map((record, rowIndex) => {
+                    const stripedRow = tableSettings.striped && rowIndex % 2 === 1;
+                    return (
                     <tr data-row-key={record.id}
-                      className={`group border-b border-gray-100 text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-white/3 ${tableSettings.striped && rowIndex % 2 === 1 ? "bg-gray-50/70 dark:bg-white/2" : ""}`}
+                      className={`group border-b border-gray-100 text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-gray-800 ${stripedRow ? "bg-gray-50 dark:bg-[#161e2e]" : "bg-white dark:bg-gray-900"}`}
                       key={record.id}
                     >
                       {selectionVisible && <td
@@ -1260,8 +1369,8 @@ export default function SystemManagement() {
                                 {(record as UserRecord).username.slice(0, 1).toUpperCase()}
                               </span>
                               <div className="min-w-0">
-                                <strong className="block font-medium wrap-anywhere">{(record as UserRecord).username}</strong>
-                                <span className="text-xs text-gray-500 dark:text-gray-400">{(record as UserRecord).code}</span>
+                                <strong className="block max-w-48 truncate font-medium" title={(record as UserRecord).username}>{(record as UserRecord).username}</strong>
+                                <span className="block max-w-48 truncate text-xs text-gray-500 dark:text-gray-400" title={(record as UserRecord).code}>{(record as UserRecord).code}</span>
                               </div>
                             </div>
                           ) : renderValue(record, column.key, column.kind)}
@@ -1269,7 +1378,7 @@ export default function SystemManagement() {
                       ))}
                       {canRead && (
                         <td
-                          className={`sticky end-0 z-10 min-w-52 border-s border-gray-100 bg-white align-top shadow-theme-sm group-hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900 dark:group-hover:bg-gray-900 ${cellPadding}`}
+                          className={`sticky end-0 z-10 min-w-52 border-s border-gray-100 align-top shadow-theme-sm group-hover:bg-gray-50 dark:border-gray-800 dark:group-hover:bg-gray-800 ${stripedRow ? "bg-gray-50 dark:bg-[#161e2e]" : "bg-white dark:bg-gray-900"} ${cellPadding}`}
                         >
                           <div className="flex w-max items-center gap-3 whitespace-nowrap">
                             {canControl("view-detail") && <button
@@ -1281,6 +1390,7 @@ export default function SystemManagement() {
                             </button>}
                             {canControl("approve") &&
                               resource === "user" &&
+                              manageableRecord(record as unknown as AdminRecord) &&
                               (record as UserRecord).status === 0 && (
                                 <button
                                   className="text-brand-500"
@@ -1290,7 +1400,7 @@ export default function SystemManagement() {
                                   {t("users.approve")}
                                 </button>
                               )}
-                            {canControl("edit") && manageableDefinition(record as unknown as AdminRecord) && (
+                            {canControl("edit") && manageableRecord(record as unknown as AdminRecord) && (
                               <button
                                 className="text-brand-500"
                                 onClick={() => openEditor(record)}
@@ -1300,6 +1410,7 @@ export default function SystemManagement() {
                             )}
                             {canControl("lock") &&
                               resource === "user" &&
+                              manageableRecord(record as unknown as AdminRecord) &&
                               (record as UserRecord).status === 1 && (
                                 <button
                                   className="text-warning-600"
@@ -1312,6 +1423,7 @@ export default function SystemManagement() {
                               )}
                             {canControl("unlock") &&
                               resource === "user" &&
+                              manageableRecord(record as unknown as AdminRecord) &&
                               (record as UserRecord).status === 2 && (
                                 <button
                                   className="text-success-600"
@@ -1320,10 +1432,11 @@ export default function SystemManagement() {
                                   {t("users.unlock")}
                                 </button>
                               )}
-                            {resource==="user" && canControl("reset-password") && <button className="text-brand-500" onClick={()=>openReset(record as UserRecord,"password")}>{t("security.adminResetPassword")}</button>}
-                            {resource==="user" && auth.options?.totp_enabled && canControl("reset-totp") && <button className="text-warning-600" onClick={()=>openReset(record as UserRecord,"totp")}>{t("security.resetTotp")}</button>}
+                            {resource==="user" && canControl("reset-password") && manageableRecord(record as unknown as AdminRecord) && <button className="text-brand-500" onClick={()=>openReset(record as UserRecord,"password")}>{t("security.adminResetPassword")}</button>}
+                            {resource==="user" && auth.options?.totp_enabled && canControl("reset-totp") && manageableRecord(record as unknown as AdminRecord) && <button className="text-warning-600" onClick={()=>openReset(record as UserRecord,"totp")}>{t("security.resetTotp")}</button>}
                             {canControl("unlock-password") &&
                               resource === "user" &&
+                              manageableRecord(record as unknown as AdminRecord) &&
                               Number(
                                 (record as UserRecord).metadata
                                   ?.password_change_failures || 0,
@@ -1339,7 +1452,7 @@ export default function SystemManagement() {
                               )}
                             {canRemoveRecord(record as unknown as AdminRecord) && (
                               <button
-                                className="text-error-500"
+                                className="text-error-600 hover:underline dark:text-error-400"
                                 onClick={(event) => remove([record.id], "delete", event.currentTarget)}
                               >
                                 {t("common.delete")}
@@ -1349,14 +1462,10 @@ export default function SystemManagement() {
                         </td>
                       )}
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
-              {loading && (
-                <p className="p-8 text-center text-gray-500">
-                  {t("common.loading")}
-                </p>
-              )}
               {!loading && records.length === 0 && (
                 <p className="p-8 text-center text-gray-500">
                   {t("table.empty")}
@@ -1371,7 +1480,10 @@ export default function SystemManagement() {
                 aria-label={t("common.previous")}
                 className="flex size-8 items-center justify-center rounded-md text-sm hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-gray-800"
                 disabled={page <= 1}
-                onClick={() => setPage((value) => value - 1)}
+                onClick={() => {
+                  setPage((value) => value - 1);
+                  scrollPaginationToTop(tableContainerRef.current);
+                }}
                 title={t("table.previousPage")}
                 type="button"
               >
@@ -1393,7 +1505,10 @@ export default function SystemManagement() {
                     <button
                       aria-current={item === page ? "page" : undefined}
                       className={`flex size-8 items-center justify-center rounded-md text-sm ${item === page ? "border border-brand-500 font-medium text-brand-600 dark:text-brand-300" : "hover:bg-gray-50 dark:hover:bg-white/5"}`}
-                      onClick={() => setPage(item)}
+                      onClick={() => {
+                        setPage(item);
+                        scrollPaginationToTop(tableContainerRef.current);
+                      }}
                       type="button"
                     >
                       {item}
@@ -1404,7 +1519,10 @@ export default function SystemManagement() {
                 aria-label={t("common.next")}
                 className="flex size-8 items-center justify-center rounded-md text-sm hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-gray-800"
                 disabled={page >= pages}
-                onClick={() => setPage((value) => value + 1)}
+                onClick={() => {
+                  setPage((value) => value + 1);
+                  scrollPaginationToTop(tableContainerRef.current);
+                }}
                 title={t("table.nextPage")}
                 type="button"
               >
@@ -1418,6 +1536,7 @@ export default function SystemManagement() {
               onChange={(nextValue) => {
                 setPageSize(Number(nextValue));
                 setPage(1);
+                scrollPaginationToTop(tableContainerRef.current);
               }}
               options={[10, 20, 50, 100].map((size) => ({
                 label: `${size} / ${t("table.page")}`,
@@ -1431,10 +1550,10 @@ export default function SystemManagement() {
 
       <RecordDetail
         entity={entity}
-        canEditRecord={manageableDefinition}
+        canEditRecord={manageableRecord}
         actions={resource==="user" ? record=><>
-          {canControl("reset-password") && <AButton onClick={()=>openReset(record as unknown as UserRecord,"password")}>{t("security.adminResetPassword")}</AButton>}
-          {auth.options?.totp_enabled && canControl("reset-totp") && <AButton onClick={()=>openReset(record as unknown as UserRecord,"totp")}>{t("security.resetTotp")}</AButton>}
+          {canControl("reset-password") && manageableRecord(record) && <AButton onClick={()=>openReset(record as unknown as UserRecord,"password")}>{t("security.adminResetPassword")}</AButton>}
+          {auth.options?.totp_enabled && canControl("reset-totp") && manageableRecord(record) && <AButton onClick={()=>openReset(record as unknown as UserRecord,"totp")}>{t("security.resetTotp")}</AButton>}
         </> : undefined}
         resource={resource}
         record={canControl("view-detail") ? detailRecord : undefined}
@@ -1464,12 +1583,31 @@ export default function SystemManagement() {
         <form className="grid gap-4 text-gray-800 dark:text-white/90" onSubmit={submitReview}>
           <h2 className="text-lg font-semibold">{t("managementValidation.reviewTitle")}</h2>
           <strong>{reviewTarget?.username}</strong>
-          <label>{t("managementValidation.decision")}
-            <select className={inputClass} value={decision} onChange={event=>{setDecision(event.target.value as typeof decision);setReviewError("");}}>
-              <option value="approve">{t("users.approve")}</option><option value="reject">{t("users.reject")}</option>
-            </select>
-          </label>
-          {decision==="reject" && <label>{t("users.rejectionReason")}<textarea className={inputClass} value={reason} onChange={event=>setReason(event.target.value)} /></label>}
+          <div className="space-y-1.5">
+            <span className="block text-sm font-medium">{t("managementValidation.decision")}</span>
+            <SimpleSelect
+              ariaLabel={t("managementValidation.decision")}
+              value={decision}
+              onChange={(nextValue) => {
+                setDecision(String(nextValue) as typeof decision);
+                setReviewError("");
+              }}
+              options={[
+                { value: "approve", label: t("users.approve") },
+                { value: "reject", label: t("users.reject") },
+              ]}
+            />
+          </div>
+          {decision === "reject" && (
+            <label className="block space-y-1.5 text-sm font-medium">
+              <span>{t("users.rejectionReason")}</span>
+              <textarea
+                className={textareaClass}
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </label>
+          )}
           {reviewError && <p role="alert">{reviewError}</p>}
           <div className="flex justify-end gap-3">
             <button className={buttonClass+" border border-gray-300 dark:border-gray-700"} disabled={submitting} onClick={() => setReviewTarget(null)} type="button">{t("common.cancel")}</button>
@@ -1510,7 +1648,6 @@ export default function SystemManagement() {
           <AdminConfirm
             open
             title={deleteTarget.label}
-            description={deleteTarget.control === "delete-selected" ? text("system.confirm.deleteDescription", { count: deleteTarget.ids.length }) : undefined}
             busy={deleting}
             onClose={() => setDeleteTarget(undefined)}
             onConfirm={() => void confirmDelete()}
@@ -1692,12 +1829,6 @@ export default function SystemManagement() {
                     value={(form[field.key] as Array<string | number>) ?? []}
                     onChange={(value) => updateForm(field, value)}
                   />
-                ) : ["resource", "menu", "button"].includes(field.key) ? (
-                  <RuleListEditor
-                    label={t(field.label)}
-                    value={String(form[field.key] ?? "")}
-                    onChange={(value) => updateForm(field, value)}
-                  />
                 ) : field.type === "textarea" || field.type === "json" ? (
                   <textarea
                     aria-invalid={Boolean(formErrors[field.key])}
@@ -1747,18 +1878,30 @@ export default function SystemManagement() {
                       </AButton>
                     )}
                   </div>
+                ) : field.type === "password" ? (
+                  <AuthPasswordInput
+                    autoComplete="new-password"
+                    className="rounded-lg!"
+                    disabled={resource === "action" && !permissionValid}
+                    error={Boolean(formErrors[field.key])}
+                    id={fieldId}
+                    name={field.key}
+                    onChange={(event) => updateForm(field, event.target.value)}
+                    toggleVisibility={() =>
+                      setCreatePasswordVisible((visible) => !visible)
+                    }
+                    value={String(form[field.key] ?? "")}
+                    visible={createPasswordVisible}
+                  />
                 ) : (
                   <input
                     aria-invalid={Boolean(formErrors[field.key])}
                     disabled={resource==="action"&&!permissionValid}
-                    autoComplete={
-                      field.type === "password" ? "new-password" : undefined
-                    }
                     className={`${inputClass} ${formErrors[field.key] ? "border-error-500 focus:border-error-500" : ""}`}
                     id={fieldId}
                     name={field.key}
                     onChange={(event) => updateForm(field, event.target.value)}
-                    type={field.type === "password" ? "password" : "text"}
+                    type="text"
                     value={String(form[field.key] ?? "")}
                   />
                 )}
@@ -1825,7 +1968,7 @@ export default function SystemManagement() {
         onClose={() => setDiscardOpen(false)}
         className="max-w-lg p-6"
       >
-        <h2 className="mb-4 text-lg font-semibold">
+        <h2 className="mb-4 pe-12 text-lg font-semibold">
           {text("system-editor.discardTitle")}
         </h2>
         <div className="flex justify-end gap-2">
@@ -1848,7 +1991,7 @@ export default function SystemManagement() {
         isOpen={Boolean(lockUser)}
         onClose={() => setLockUser(null)}
       >
-        <h3 className="mb-5 text-xl font-semibold text-gray-800 dark:text-white/90">
+        <h3 className="mb-5 pe-12 text-xl font-semibold text-gray-800 dark:text-white/90">
           {t("users.lockTitle", { name: lockUser?.username })}
         </h3>
         <form className="space-y-5" noValidate onSubmit={submitLock}>
@@ -1876,15 +2019,14 @@ export default function SystemManagement() {
               <label htmlFor="lock-expiration" className="mb-2 block text-sm font-medium">
                 {t("users.lockedUntil")}
               </label>
-              <input
-                aria-invalid={Boolean(lockError)}
-                className={`${inputClass} ${lockError ? "border-error-500 focus:border-error-500" : ""}`}
-                onChange={(event) => {
-                  setLockUntil(event.target.value);
+              <DateTimeInput
+                id="lock-expiration"
+                error={Boolean(lockError)}
+                value={lockUntil}
+                onChange={(next) => {
+                  setLockUntil(next);
                   setLockError("");
                 }}
-                id="lock-expiration" type="datetime-local" step={1}
-                value={lockUntil}
               />
               {lockError && (
                 <p className="mt-1.5 text-xs text-error-500" role="alert">
@@ -1895,7 +2037,7 @@ export default function SystemManagement() {
           )}
           <div className="flex justify-end gap-3">
             <button
-              className={`${buttonClass} border border-gray-300`}
+              className={`${buttonClass} border border-gray-300 dark:border-gray-700`}
               onClick={() => setLockUser(null)}
               type="button"
             >

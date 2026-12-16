@@ -24,6 +24,7 @@
   import { actionWordPattern } from './action-config'
   import { automaticActionName } from './action-name'
   import PermissionResourceEditor from './permission-resource-editor.vue'
+  import { filterGrantablePermissionCatalog } from './grantable-catalog'
   import ActionGroupDialog from './action-group-dialog.vue'
   import { applyGroupOrder } from './action-group-model'
   import {
@@ -150,7 +151,7 @@
         ]
       })
       const entries = operations.flatMap((operation) =>
-        operation.config.ui.filter((entry) => entry.page_entry)
+        (operation.config.ui ?? []).filter((entry) => entry.page_entry)
       )
       return {
         key,
@@ -174,15 +175,13 @@
   })
   function permissionPaths(config?: ActionConfig) {
     return {
-      btn: [...new Set(config?.ui.flatMap((entry) => entry.button_keys ?? []) ?? [])],
-      http:
-        config?.endpoints
-          .filter((endpoint) => endpoint.protocol === 'http')
-          .map((endpoint) => ({ method: endpoint.method || '', path: endpoint.path })) ?? [],
-      grpc:
-        config?.endpoints
-          .filter((endpoint) => endpoint.protocol === 'grpc')
-          .map((endpoint) => endpoint.path) ?? []
+      btn: [...new Set((config?.ui ?? []).flatMap((entry) => entry.button_keys ?? []))],
+      http: (config?.endpoints ?? [])
+        .filter((endpoint) => endpoint.protocol === 'http')
+        .map((endpoint) => ({ method: endpoint.method || '', path: endpoint.path })),
+      grpc: (config?.endpoints ?? [])
+        .filter((endpoint) => endpoint.protocol === 'grpc')
+        .map((endpoint) => endpoint.path)
     }
   }
   const technicalGroups = computed(() =>
@@ -268,7 +267,23 @@
     failed.value = false
     try {
       const [result] = await Promise.all([getPermissionCatalog(), ensureI18nCatalog()])
-      catalog.value = result
+      const filtered = defaultMode.value
+        ? result
+        : filterGrantablePermissionCatalog(result, {
+            mode: 'definition',
+            keepBindings: bindings.value
+          })
+      catalog.value = filtered
+      const availableScopes = filtered.enabled_scopes?.length
+        ? filtered.enabled_scopes
+        : filtered.scopes
+      if (
+        !props.recordId &&
+        availableScopes.length > 0 &&
+        !availableScopes.includes(scope.value)
+      ) {
+        scope.value = availableScopes[0]!
+      }
       if (!languages.value.length) throw new Error('Missing catalog languages')
     } catch {
       failed.value = true
@@ -326,7 +341,6 @@
             @update:value="editWord"
             @blur="editWord((word || '').trim())"
           />
-          <div class="secondary">{{ $t('action-editor.wordHint') }}</div>
         </FormItem>
         <div class="identity-heading">{{ $t('action-editor.names') }}</div>
         <div class="permission-names">
@@ -490,7 +504,7 @@
     min-width: 0;
     margin-bottom: 0;
   }
-  .permission-names :deep(.el-form-item-label > label) {
+  .permission-names :deep(.el-form-item__label) {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 8px;
@@ -513,10 +527,21 @@
     height: auto;
     min-height: 58px;
     flex-direction: column;
-    align-items: center;
+    align-items: flex-start;
     justify-content: center;
-    gap: 1px;
-    padding: 8px;
+    gap: 2px;
+    padding: 8px 10px;
+    text-align: left;
+  }
+  .scope-options :deep(.el-button + .el-button) {
+    margin-inline-start: 0;
+  }
+  .scope-options :deep(.el-button > span) {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    white-space: normal;
   }
   .scope-options small {
     color: var(--editor-muted);

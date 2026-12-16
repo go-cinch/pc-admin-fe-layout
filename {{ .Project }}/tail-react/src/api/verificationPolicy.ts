@@ -29,6 +29,7 @@ export function needsSensitivePreflight(
     "/user-group",
     "/action",
     "/dictionary",
+    "/metadata",
     "/mail-template",
   ].some((root) => path === root || path.startsWith(`${root}/`));
 }
@@ -36,6 +37,7 @@ export function needsSensitivePreflight(
 export function isVerificationFailure(code: unknown) {
   return [
     "AUTH_EMAIL_INVALID",
+    "AUTH_EMAIL_CODE_INVALID",
     "AUTH_STEP_UP_REQUIRED",
     "AUTH_VERIFICATION_INVALID",
     "AUTH_VERIFICATION_RATE_LIMITED",

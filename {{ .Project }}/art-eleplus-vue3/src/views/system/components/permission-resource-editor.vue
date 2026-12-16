@@ -35,6 +35,11 @@
   }>()
   const emit = defineEmits<{ 'update:scope': [string]; 'update:config': [ActionConfig] }>()
   const catalog = computed(() => props.catalog)
+  const availableScopes = computed(() =>
+    props.catalog.enabled_scopes?.length
+      ? props.catalog.enabled_scopes
+      : (props.catalog.scopes ?? ['admin', 'h5', 'mini', 'app'])
+  )
   const scope = computed(() => props.scope)
   const defaultMode = computed(() => props.defaultMode)
   const bindings = computed(() => actionResourceBindings(props.config))
@@ -99,7 +104,7 @@
         ]
       })
       const entries = operations.flatMap((operation) =>
-        operation.config.ui.filter((entry) => entry.page_entry)
+        (operation.config.ui ?? []).filter((entry) => entry.page_entry)
       )
       return {
         key,
@@ -124,20 +129,22 @@
 </script>
 <template>
   <div class="permission-resource-editor" :class="{ 'read-only': readOnly }">
-    <div class="scope-heading">{{ $t('action-editor.scope') }}</div>
-    <div class="scope-options" data-testid="action-scope">
-      <Button
-        v-for="key in catalog?.scopes ?? ['admin', 'h5', 'mini', 'app']"
-        :key="key"
-        :class="{ selected: key === scope }"
-        :aria-pressed="key === scope"
-        :disabled="disabled || (defaultMode && !readOnly)"
-        @click="emit('update:scope', key)"
-      >
-        <span>{{ label('scopes', key) }}</span
-        ><small>{{ key }}</small>
-      </Button>
-    </div>
+    <template v-if="availableScopes.length > 1">
+      <div class="scope-heading">{{ $t('action-editor.scope') }}</div>
+      <div class="scope-options" data-testid="action-scope">
+        <Button
+          v-for="key in availableScopes"
+          :key="key"
+          :class="{ selected: key === scope }"
+          :aria-pressed="key === scope"
+          :disabled="disabled || (defaultMode && !readOnly)"
+          @click="emit('update:scope', key)"
+        >
+          <span>{{ label('scopes', key) }}</span
+          ><small>{{ key }}</small>
+        </Button>
+      </div>
+    </template>
     <ActionResourceSelector
       v-if="catalog"
       :key="`${recordId ?? 'create'}:${scope}`"

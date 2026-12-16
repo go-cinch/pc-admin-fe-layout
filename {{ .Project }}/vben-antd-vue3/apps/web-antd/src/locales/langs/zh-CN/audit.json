@@ -64,8 +64,13 @@
     "action": "权限",
     "user-group": "用户组",
     "dictionary": "字典",
+    "mail-template": "邮件模板",
+    "metadata": "元数据",
     "msg": "消息",
-    "session": "会话"
+    "session": "会话",
+    "catalog": "目录",
+    "developer": "开发者",
+    "audit": "审计"
   },
   "loginActivity": "登录活跃时段",
   "operationActivity": "操作活动",
@@ -147,6 +152,7 @@
   "operationTypes": {
     "create": "创建",
     "update": "修改",
+    "update_profile": "更新个人资料",
     "delete": "删除",
     "register": "注册",
     "request_email_unlink": "请求邮箱解绑邮件",

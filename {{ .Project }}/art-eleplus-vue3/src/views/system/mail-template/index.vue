@@ -26,25 +26,47 @@
   } from '@/api/mail-template'
   import {
     cleanContent,
+    cleanNames,
     emptyContent,
+    emptyTranslation,
+    enabledMailLanguages,
     firstTranslationError,
-    mailLocales,
+    mailLanguageLabel,
+    normalizeContent,
+    normalizeNames,
     previewDocument,
     renderSubject,
+    resolveTemplateName,
     templateIDPattern
   } from './content'
+  import {
+    clearMailTemplateEditorLocalePreference,
+    readMailTemplateEditorViewPreferences,
+    writeMailTemplateEditorViewPreferences
+  } from './editor-view-preferences'
+  import { preferences } from '@/components/catalog/runtime'
   import { usePermissions } from '@/composables/use-permissions'
   import { adminDate } from '@/utils/admin/model'
   import { useAdminTimezone, useDefaultPageSize } from '@/utils/admin/preferences'
+  import { scrollPaginationToTop } from '@/utils/ui/scroll-to-top'
   import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
   import { $t } from '@/locales'
+  import { catalogDefaultLocale } from '@/locales/catalog'
 
   const t = (key: string, values: Record<string, string | number> = {}) =>
     $t('mailTemplate.' + key, values)
   const { hasButton } = usePermissions()
   const can = (key: string) =>
     hasButton('admin:btn:system:mail-template:' + key, '/system/mail-template')
-  const categories: MailCategory[] = ['verification', 'confirmation', 'security', 'notification']
+  const categories: MailCategory[] = [
+    'verification',
+    'confirmation',
+    'security',
+    'recovery',
+    'notification'
+  ]
+  const languages = computed(enabledMailLanguages)
+  const locales = computed(() => languages.value.map((item) => item.tag))
   const router = useRouter(),
     route = useRoute(),
     zone = useAdminTimezone()
@@ -55,7 +77,8 @@
     size = useDefaultPageSize()
   const results = ref<MailTemplatePage>(),
     record = ref<MailTemplate>(),
-    baseline = ref('')
+    baseline = ref(''),
+    savedTemplateID = ref('')
   const listWrap = ref<HTMLElement>()
   const fullscreen = ref(false)
   const tableSize = ref<'small' | 'default' | 'large'>('default')
@@ -80,7 +103,9 @@
     busy = ref(false),
     error = ref(''),
     tab = ref('content'),
-    locale = ref<MailLocale>('zh-CN')
+    locale = ref<MailLocale>(
+      readMailTemplateEditorViewPreferences(locales.value, preferences.app.locale).locale
+    )
   const navigationIds = ref<number[]>([])
   const navigationLoading = ref(false)
   const navigationError = ref('')
@@ -92,10 +117,11 @@
   const versions = ref<Omit<MailVersion, 'content'>[]>([]),
     version = ref<MailVersion>()
   const testing = ref(false),
-    narrow = ref(false)
+    narrow = ref(readMailTemplateEditorViewPreferences().viewport === 'narrow')
   const mode = ref<'html' | 'text'>('html'),
     sourceError = ref(''),
     selectedParameter = ref('')
+  const nameError = ref('')
   const keyError = ref('')
   const subjectError = ref('')
   const saving = ref(false)
@@ -113,27 +139,133 @@
     clearTimeout(saveTimer)
     document.removeEventListener('fullscreenchange', syncFullscreen)
   })
-  const active = computed(() => record.value?.content[locale.value])
-  const localeOptions = [
-    { label: '简体中文', value: 'zh-CN' },
-    { label: 'English', value: 'en-US' }
-  ]
-  const versionLocaleOptions = localeOptions.map((option) =>
-    option.value === 'zh-CN' ? { ...option, label: '中文' } : option
+  const active = computed(() => record.value?.content[locale.value] ?? emptyTranslation())
+  const localeOptions = computed(() =>
+    languages.value.map((item) => ({
+      label: item.name,
+      value: item.tag
+    }))
   )
+  const currentLanguageLabel = computed(() => mailLanguageLabel(locale.value, languages.value))
+  const versionLocaleOptions = computed(() => {
+    const tags = [
+      ...new Set([...locales.value, ...Object.keys(version.value?.content ?? {})])
+    ]
+    return tags.map((tag) => ({
+      label: mailLanguageLabel(tag, languages.value),
+      value: tag
+    }))
+  })
+  const versionTranslation = computed(
+    () => version.value?.content[versionLocale.value] ?? emptyTranslation()
+  )
+  const displayName = (item: Pick<MailTemplateSummary, 'name' | 'names'>) =>
+    resolveTemplateName(item, preferences.app.locale, catalogDefaultLocale(), locales.value)
+  const headingName = computed(() => {
+    if (!record.value) return t('title')
+    return (
+      record.value.names[locale.value]?.trim() ||
+      resolveTemplateName(
+        record.value,
+        catalogDefaultLocale(),
+        catalogDefaultLocale(),
+        locales.value
+      ) ||
+      t('untitled')
+    )
+  })
   const sourceOptions = computed(() => [
     { label: t('html'), value: 'html' },
     { label: t('text'), value: 'text' }
   ])
   const dirty = computed(() => !!record.value && baseline.value !== JSON.stringify(record.value))
+  const canEditTemplateID = computed(
+    () => can('edit') && (!record.value?.published_version || can('publish'))
+  )
+  const publishedTemplateIDChanged = computed(() =>
+    Boolean(
+      record.value?.published_version &&
+        savedTemplateID.value &&
+        record.value.template_id.trim() !== savedTemplateID.value
+    )
+  )
   let generation = 0
   let navigationGeneration = 0
-  let pendingCreate: { name: string; template_id: string; key: string } | undefined
+  let pendingCreate:
+    | {
+        names: Record<string, string>
+        content: ReturnType<typeof emptyContent>
+        template_id: string
+        key: string
+      }
+    | undefined
   const date = (value: number) => adminDate(value, zone.value)
-  function accept(data: MailTemplate) {
-    record.value = data
-    baseline.value = JSON.stringify(data)
+  const mailSkeletonRows = computed(() =>
+    Array.from({ length: Math.min(size.value || 10, 8) }, (_, index) => ({
+      __skeleton: true,
+      id: -(index + 1)
+    }))
+  )
+  function isSkeletonRow(row: any): boolean {
+    return Boolean(row?.__skeleton)
   }
+  function normalizeRecord(data: MailTemplate): MailTemplate {
+    return {
+      ...data,
+      names: normalizeNames(data.names, locales.value, data.name),
+      content: normalizeContent(data.content, locales.value)
+    }
+  }
+  function accept(data: MailTemplate) {
+    const normalized = normalizeRecord(data)
+    record.value = normalized
+    savedTemplateID.value = normalized.template_id.trim()
+    baseline.value = JSON.stringify(normalized)
+  }
+  function changeLanguage(next: string | number) {
+    const nextLocale = String(next) as MailLocale
+    locale.value = nextLocale
+    writeMailTemplateEditorViewPreferences({
+      locale: nextLocale,
+      systemLocale: preferences.app.locale
+    })
+    nameError.value = ''
+    subjectError.value = ''
+    sourceError.value = ''
+    selectedParameter.value = ''
+  }
+  function changeViewport(isNarrow: boolean) {
+    narrow.value = isNarrow
+    writeMailTemplateEditorViewPreferences({
+      viewport: isNarrow ? 'narrow' : 'desktop'
+    })
+  }
+  watch(locales, (nextLocales) => {
+    if (!nextLocales.includes(locale.value)) {
+      locale.value = nextLocales.includes(preferences.app.locale)
+        ? preferences.app.locale
+        : (nextLocales[0] ?? 'zh-CN')
+    }
+    if (!record.value) return
+    for (const tag of nextLocales) {
+      if (record.value.names[tag] === undefined) record.value.names[tag] = ''
+      if (!record.value.content[tag]) record.value.content[tag] = emptyTranslation()
+    }
+  })
+  watch(
+    () => preferences.app.locale,
+    (nextLocale) => {
+      clearMailTemplateEditorLocalePreference()
+      if (locales.value.includes(nextLocale) && locale.value !== nextLocale) {
+        locale.value = nextLocale
+        nameError.value = ''
+        subjectError.value = ''
+        sourceError.value = ''
+        selectedParameter.value = ''
+      }
+      if (!id.value && q.value.trim()) void load()
+    }
+  )
   function message(cause: any) {
     return cause?.response?.data?.msg || cause?.message || t('loadFailed')
   }
@@ -141,11 +273,13 @@
     const run = ++generation
     const target = id.value
     loading.value = true
+    nameError.value = ''
     keyError.value = ''
     subjectError.value = ''
     sourceError.value = ''
     error.value = ''
     record.value = undefined
+    savedTemplateID.value = ''
     clearTimeout(saveTimer)
     version.value = undefined
     versions.value = []
@@ -172,6 +306,9 @@
     }
   }
   watch([id, page, size], load, { immediate: true })
+  watch([page, size], () => {
+    if (!id.value) scrollPaginationToTop(listWrap.value)
+  })
   async function loadNavigation() {
     const currentId = id.value
     const run = ++navigationGeneration
@@ -223,7 +360,16 @@
     if (fullscreen.value) await document.exitFullscreen()
     else await listWrap.value?.requestFullscreen()
   }
-  function open(value?: Pick<MailTemplateSummary, 'id'>) {
+  function open(value?: Pick<MailTemplateSummary, 'id'>, preserveLocale = false) {
+    if (!preserveLocale) {
+      clearMailTemplateEditorLocalePreference()
+      if (value) {
+        locale.value = readMailTemplateEditorViewPreferences(
+          locales.value,
+          preferences.app.locale
+        ).locale
+      }
+    }
     return router.push({
       path: '/system/mail-template',
       query: value ? { template: value.id } : {}
@@ -264,17 +410,28 @@
   async function create() {
     let created: MailTemplate | undefined
     await action(async () => {
-      pendingCreate ??= {
-        name: t('untitled'),
-        template_id: 'draft.' + crypto.randomUUID(),
-        key: crypto.randomUUID()
+      if (!pendingCreate) {
+        const currentLocales = locales.value
+        const initialLocale = currentLocales.includes(preferences.app.locale)
+          ? preferences.app.locale
+          : currentLocales.includes(catalogDefaultLocale())
+            ? catalogDefaultLocale()
+            : (currentLocales[0] ?? 'zh-CN')
+        pendingCreate = {
+          names: Object.fromEntries(
+            currentLocales.map((tag) => [tag, tag === initialLocale ? t('untitled') : ''])
+          ),
+          content: emptyContent(currentLocales),
+          template_id: 'draft.' + crypto.randomUUID(),
+          key: crypto.randomUUID()
+        }
       }
       created = await createMailTemplate(
         {
           template_id: pendingCreate.template_id,
-          name: pendingCreate.name,
+          names: pendingCreate.names,
           category: 'notification',
-          content: emptyContent()
+          content: pendingCreate.content
         },
         pendingCreate.key
       )
@@ -291,15 +448,28 @@
     })
   }
   function valid(row: MailTemplate, publishing: boolean, quiet = false) {
-    if (!row.name.trim()) {
-      if (!quiet) error.value = t('nameRequired')
+    if (publishing) {
+      for (const language of locales.value) {
+        if (!row.names[language]?.trim()) {
+          if (quiet) return false
+          locale.value = language
+          tab.value = 'content'
+          nameError.value = t('nameRequired')
+          return false
+        }
+      }
+    } else if (!locales.value.some((language) => row.names[language]?.trim())) {
+      if (!quiet) {
+        tab.value = 'content'
+        nameError.value = t('nameRequired')
+      }
       return false
     }
     if (!templateIDPattern.test(row.template_id.trim())) {
       if (!quiet) keyError.value = t('idInvalid')
       return false
     }
-    const problem = firstTranslationError(row.content, publishing)
+    const problem = firstTranslationError(row.content, publishing, locales.value)
     if (!problem) return true
     if (!quiet) {
       tab.value = 'content'
@@ -317,27 +487,31 @@
     if (pendingSave) await pendingSave
     const row = record.value
     if (!row || !dirty.value || !can('edit')) return
+    if (automatic && publishedTemplateIDChanged.value) return
     if (!valid(row, false, automatic)) return
     const snapshot = JSON.stringify(row),
       current = generation
     saving.value = true
     pendingSave = updateMailTemplate(row.id, {
-      template_id: row.template_id.trim(),
-      name: row.name,
+      ...(canEditTemplateID.value ? { template_id: row.template_id.trim() } : {}),
+      names: cleanNames(row.names, locales.value),
       category: row.category,
-      content: cleanContent(row.content),
+      content: cleanContent(row.content, locales.value),
       revision: row.revision
     })
       .then((data) => {
         if (generation !== current || record.value?.id !== row.id) return
-        if (JSON.stringify(record.value) === snapshot) accept(data)
+        const normalized = normalizeRecord(data)
+        if (JSON.stringify(record.value) === snapshot) accept(normalized)
         else {
-          record.value.revision = data.revision
-          record.value.updated_at = data.updated_at
-          record.value.has_draft = data.has_draft
-          baseline.value = JSON.stringify(data)
+          record.value.revision = normalized.revision
+          record.value.updated_at = normalized.updated_at
+          record.value.has_draft = normalized.has_draft
+          savedTemplateID.value = normalized.template_id.trim()
+          baseline.value = JSON.stringify(normalized)
         }
         error.value = ''
+        nameError.value = ''
         keyError.value = ''
         autoSaved.value = automatic
         if (!automatic) ElMessage.success(t('saved'))
@@ -360,7 +534,7 @@
     () => JSON.stringify(record.value),
     () => {
       clearTimeout(saveTimer)
-      if (dirty.value && can('edit') && !busy.value) {
+      if (dirty.value && can('edit') && !busy.value && !publishedTemplateIDChanged.value) {
         saveTimer = setTimeout(() => {
           void save(true).catch((cause) => {
             error.value = message(cause)
@@ -417,8 +591,13 @@
   function restore() {
     return action(async () => {
       if (!record.value || !version.value || !(await confirm('restoreConfirm', 'restore'))) return
-      const { name, category, content } = version.value
-      Object.assign(record.value, { name, category, content: structuredClone(toRaw(content)) })
+      const { name, names, category, content } = version.value
+      Object.assign(record.value, {
+        name,
+        names: normalizeNames(names, locales.value, name),
+        category,
+        content: normalizeContent(structuredClone(toRaw(content)), locales.value)
+      })
       await save()
       versionOpen.value = false
       tab.value = 'content'
@@ -436,7 +615,7 @@
 <template>
   <section class="mail-page">
     <ElAlert v-if="error" type="error" :title="error" :closable="false"
-      ><ElButton v-if="!dirty" link @click="load">{{ t('retry') }}</ElButton></ElAlert
+      ><ElButton v-if="!dirty" link type="primary" @click="load">{{ t('retry') }}</ElButton></ElAlert
     >
     <div v-if="!id" ref="listWrap" class="mail-list">
       <ElCard shadow="never">
@@ -485,61 +664,114 @@
             @refresh="load"
             @fullscreen="toggleFullscreen"
         /></div>
-        <ElTable
-          v-loading="loading"
-          :data="results?.items ?? []"
-          :size="tableSize"
-          :border="bordered"
-          :stripe="striped"
-          :max-height="sticky ? '65vh' : undefined"
-          row-key="id"
-        >
-          <ElTableColumn
-            v-if="visibleColumns.includes('templateID')"
-            prop="template_id"
-            :label="t('templateID')"
-            min-width="200"
-          /><ElTableColumn
-            v-if="visibleColumns.includes('name')"
-            prop="name"
-            :label="t('name')"
-            min-width="160"
-          />
-          <ElTableColumn v-if="visibleColumns.includes('category')" :label="t('category')"
-            ><template #default="{ row }">{{ t(row.category) }}</template></ElTableColumn
+        <div v-skeleton="loading && Boolean(results?.items?.length)" :aria-busy="loading">
+          <ElTable
+            :data="loading && !results?.items?.length ? mailSkeletonRows : (results?.items ?? [])"
+            :size="tableSize"
+            :border="bordered"
+            :stripe="striped"
+            :max-height="sticky ? '65vh' : undefined"
+            row-key="id"
           >
-          <ElTableColumn v-if="visibleColumns.includes('status')" :label="t('status')"
-            ><template #default="{ row }"
-              ><ElTag :type="row.has_draft ? 'warning' : 'success'">{{
-                t(!row.published_version ? 'draft' : row.has_draft ? 'pending' : 'published')
-              }}</ElTag></template
-            ></ElTableColumn
+            <ElTableColumn
+              v-if="visibleColumns.includes('templateID')"
+              prop="template_id"
+              :label="t('templateID')"
+              min-width="200"
+              ><template #default="{ row }"
+                ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem variant="text" style="width: 78%; height: 14px" />
+                  </template>
+                </ElSkeleton
+                ><span v-else>{{ row.template_id }}</span></template
+              ></ElTableColumn
+            ><ElTableColumn
+              v-if="visibleColumns.includes('name')"
+              prop="name"
+              :label="t('name')"
+              min-width="160"
+              ><template #default="{ row }"
+                ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem variant="text" style="width: 70%; height: 14px" />
+                  </template>
+                </ElSkeleton
+                ><span v-else>{{ displayName(row) }}</span></template
+              ></ElTableColumn
+            >
+            <ElTableColumn v-if="visibleColumns.includes('category')" :label="t('category')"
+              ><template #default="{ row }"
+                ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem variant="text" style="width: 64px; height: 14px" />
+                  </template>
+                </ElSkeleton
+                ><span v-else>{{ t(row.category) }}</span></template
+              ></ElTableColumn
+            >
+            <ElTableColumn v-if="visibleColumns.includes('status')" :label="t('status')"
+              ><template #default="{ row }"
+                ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem variant="rect" style="width: 58px; height: 22px; border-radius: 4px" />
+                  </template>
+                </ElSkeleton
+                ><ElTag v-else class="mail-cell-pill" :type="row.has_draft ? 'warning' : 'success'">{{
+                  t(!row.published_version ? 'draft' : row.has_draft ? 'pending' : 'published')
+                }}</ElTag></template
+              ></ElTableColumn
+            >
+            <ElTableColumn v-if="visibleColumns.includes('version')" :label="t('version')">
+              <template #default="{ row }"
+                ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem variant="text" style="width: 36px; height: 14px" />
+                  </template>
+                </ElSkeleton
+                ><span v-else class="mail-cell-date">{{
+                  row.published_version ? `v${row.published_version}` : '—'
+                }}</span></template
+              > </ElTableColumn
+            ><ElTableColumn
+              v-if="visibleColumns.includes('updatedAt')"
+              :label="t('updatedAt')"
+              width="190"
+              ><template #default="{ row }"
+                ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem variant="text" style="width: 136px; height: 14px" />
+                  </template>
+                </ElSkeleton
+                ><span v-else class="mail-cell-date">{{ date(row.updated_at) }}</span></template
+              ></ElTableColumn
+            >
+            <ElTableColumn
+              v-if="visibleColumns.includes('operation')"
+              :label="t('operation')"
+              fixed="right"
+              width="145"
+              ><template #default="{ row }"
+                ><div v-if="isSkeletonRow(row)" class="mail-row-actions" aria-hidden="true">
+                  <ElSkeleton animated style="display: contents">
+                    <template #template>
+                      <ElSkeletonItem variant="text" style="width: 36px; height: 14px" />
+                      <ElSkeletonItem variant="text" style="width: 36px; height: 14px" />
+                    </template>
+                  </ElSkeleton>
+                </div>
+                <div v-else class="mail-row-actions"
+                  ><ElButton link type="primary" @click="open(row)">{{
+                    t(can('edit') ? 'edit' : 'view')
+                  }}</ElButton
+                  ><ElButton v-if="can('delete')" link type="danger" @click="remove(row)">{{
+                    t('delete')
+                  }}</ElButton></div
+                ></template
+              ></ElTableColumn
+            > </ElTable
           >
-          <ElTableColumn v-if="visibleColumns.includes('version')" :label="t('version')">
-            <template #default="{ row }">{{
-              row.published_version ? `v${row.published_version}` : '—'
-            }}</template> </ElTableColumn
-          ><ElTableColumn
-            v-if="visibleColumns.includes('updatedAt')"
-            :label="t('updatedAt')"
-            width="190"
-            ><template #default="{ row }">{{ date(row.updated_at) }}</template></ElTableColumn
-          >
-          <ElTableColumn
-            v-if="visibleColumns.includes('operation')"
-            :label="t('operation')"
-            fixed="right"
-            width="145"
-            ><template #default="{ row }"
-              ><ElButton link type="primary" @click="open(row)">{{
-                t(can('edit') ? 'edit' : 'view')
-              }}</ElButton
-              ><ElButton v-if="can('delete')" link type="danger" @click="remove(row)">{{
-                t('delete')
-              }}</ElButton></template
-            ></ElTableColumn
-          > </ElTable
-        ><ElPagination
+        </div><ElPagination
           v-model:current-page="page"
           v-model:page-size="size"
           :total="results?.t ?? 0"
@@ -556,25 +788,25 @@
         <div>
           <ElButton
             :disabled="!previousId || navigationLoading || loading || busy"
-            @click="previousId && open({ id: previousId })"
+            @click="previousId && open({ id: previousId }, true)"
           >
             <ArtSvgIcon icon="lucide:chevron-left" />{{ t('previous') }}
           </ElButton>
           <ElButton
             :disabled="!nextId || navigationLoading || loading || busy"
-            @click="nextId && open({ id: nextId })"
+            @click="nextId && open({ id: nextId }, true)"
           >
             {{ t('next') }}<ArtSvgIcon icon="lucide:chevron-right" />
           </ElButton>
         </div>
       </div>
       <ElAlert v-if="navigationError" :title="navigationError" :closable="false" type="error">
-        <ElButton link @click="loadNavigation">{{ t('retry') }}</ElButton>
+        <ElButton link type="primary" @click="loadNavigation">{{ t('retry') }}</ElButton>
       </ElAlert>
       <div class="actions editor-heading">
         <div class="editor-identity">
           <div class="editor-title">
-            <h1>{{ record?.name || t('title') }}</h1>
+            <h1>{{ headingName }}</h1>
             <ElTag v-if="record" :type="dirty || record.has_draft ? 'warning' : 'success'">
               {{ t(dirty ? 'dirty' : record.has_draft ? 'draft' : 'published') }}
             </ElTag>
@@ -641,13 +873,33 @@
           <header
             ><strong>{{ t('content') }}</strong></header
           >
-          <div class="compose-body"><ElSkeleton animated :rows="8" /></div>
+          <div class="compose-body" aria-hidden="true">
+            <ElSkeleton animated>
+              <template #template>
+                <div class="metadata-fields" style="margin-bottom: 18px">
+                  <ElSkeletonItem variant="rect" style="height: 36px; border-radius: 6px" />
+                  <ElSkeletonItem variant="rect" style="height: 36px; border-radius: 6px" />
+                </div>
+                <ElSkeletonItem variant="rect" style="width: 100%; height: 36px; border-radius: 6px; margin-bottom: 18px" />
+                <ElSkeletonItem variant="rect" style="width: 100%; height: 36px; border-radius: 6px; margin-bottom: 18px" />
+                <ElSkeletonItem variant="rect" style="width: 140px; height: 32px; border-radius: 6px; margin-bottom: 14px" />
+                <ElSkeletonItem variant="rect" style="width: 100%; height: 320px; border-radius: 6px" />
+              </template>
+            </ElSkeleton>
+          </div>
         </section>
         <section class="compose-panel">
           <header
             ><strong>{{ t('preview') }}</strong></header
           >
-          <div class="compose-body"><ElSkeleton animated :rows="8" /></div>
+          <div class="compose-body" aria-hidden="true">
+            <ElSkeleton animated>
+              <template #template>
+                <ElSkeletonItem variant="text" style="width: 65%; height: 18px; margin-bottom: 16px" />
+                <ElSkeletonItem variant="rect" style="width: 100%; height: 480px; border-radius: 6px" />
+              </template>
+            </ElSkeleton>
+          </div>
         </section>
       </div>
       <ElTabs v-else-if="record && active" v-model="tab">
@@ -656,16 +908,21 @@
             <section class="compose-panel">
               <header>
                 <strong>{{ t('content') }}</strong>
-                <ElSegmented v-model="locale" :options="localeOptions" />
+                <ElSegmented
+                  :model-value="locale"
+                  :options="localeOptions"
+                  @update:model-value="changeLanguage"
+                />
               </header>
               <ElForm class="compose-body" @submit.prevent label-position="top">
                 <div class="metadata-fields">
-                  <ElFormItem :label="t('name')">
+                  <ElFormItem :label="t('name')" :error="nameError">
                     <ElInput
-                      v-model="record.name"
+                      v-model="record.names[locale]"
                       :aria-label="t('name')"
                       :disabled="!can('edit') || busy"
                       maxlength="100"
+                      @input="nameError = ''"
                     />
                   </ElFormItem>
                   <ElFormItem :label="t('category')">
@@ -687,10 +944,19 @@
                   <ElInput
                     v-model="record.template_id"
                     :aria-label="t('templateID')"
-                    :disabled="!can('edit') || busy"
+                    :disabled="!canEditTemplateID || busy"
                     maxlength="100"
                     @input="keyError = ''"
                   />
+                  <div
+                    v-if="record.published_version && !can('publish')"
+                    class="mail-field-extra"
+                  >
+                    {{ t('templateIDPublishRequired') }}
+                  </div>
+                  <div v-else-if="publishedTemplateIDChanged" class="mail-field-extra">
+                    {{ t('templateIDPublishedChangeHint') }}
+                  </div>
                 </ElFormItem>
                 <ElFormItem :label="t('subject')" :error="subjectError">
                   <ElInput
@@ -717,7 +983,7 @@
             </section>
             <section class="compose-panel">
               <header>
-                <strong>{{ locale === 'zh-CN' ? '中文' : 'English' }} · {{ t('preview') }}</strong>
+                <strong>{{ currentLanguageLabel }} · {{ t('preview') }}</strong>
                 <div class="preview-switch">
                   <ElButton
                     size="small"
@@ -725,7 +991,7 @@
                     :title="t('desktop')"
                     :aria-label="t('desktop')"
                     :aria-pressed="!narrow"
-                    @click="narrow = false"
+                    @click="changeViewport(false)"
                   >
                     <ArtSvgIcon icon="lucide:monitor" />
                   </ElButton>
@@ -735,7 +1001,7 @@
                     :title="t('narrow')"
                     :aria-label="t('narrow')"
                     :aria-pressed="narrow"
-                    @click="narrow = true"
+                    @click="changeViewport(true)"
                   >
                     <ArtSvgIcon icon="lucide:smartphone" />
                   </ElButton>
@@ -795,7 +1061,22 @@
               </div>
             </div>
           </div>
-          <ElSkeleton v-else-if="busy" animated :rows="3" />
+          <div v-else-if="busy" class="compose-panel version-history" aria-busy="true" aria-hidden="true">
+            <div v-for="idx in 3" :key="idx" class="version-row">
+              <ElSkeleton animated style="display: contents">
+                <template #template>
+                  <div style="display: flex; flex-direction: column; gap: 8px; min-width: 160px">
+                    <ElSkeletonItem variant="text" style="width: 72px; height: 16px" />
+                    <ElSkeletonItem variant="text" style="width: 140px; height: 12px" />
+                  </div>
+                  <div style="display: flex; gap: 8px">
+                    <ElSkeletonItem variant="rect" style="width: 64px; height: 32px; border-radius: 6px" />
+                    <ElSkeletonItem variant="rect" style="width: 64px; height: 32px; border-radius: 6px" />
+                  </div>
+                </template>
+              </ElSkeleton>
+            </div>
+          </div>
           <ElEmpty v-else :description="t('noVersions')" />
         </ElTabPane>
       </ElTabs>
@@ -818,13 +1099,13 @@
         </template>
         <template v-if="version">
           <ElSegmented v-model="versionLocale" :options="versionLocaleOptions" />
-          <p class="preview-subject">{{ version.content[versionLocale].subject }}</p>
+          <p class="preview-subject">{{ versionTranslation.subject }}</p>
           <iframe
             :title="t('preview')"
             sandbox="allow-popups allow-popups-to-escape-sandbox"
             referrerpolicy="no-referrer"
             class="version-preview"
-            :srcdoc="previewDocument(version.content[versionLocale], versionLocale)"
+            :srcdoc="previewDocument(versionTranslation, versionLocale)"
           />
         </template>
       </ElDialog>
@@ -905,6 +1186,28 @@
   .mail-page :deep(.el-button > span) {
     gap: 6px;
   }
+  .mail-field-extra {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--el-text-color-secondary);
+  }
+  .mail-cell-pill {
+    white-space: nowrap;
+  }
+  .mail-cell-date {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .mail-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .mail-row-actions :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
   h2,
   h3 {
     font-weight: 600;
@@ -970,8 +1273,11 @@
     border-bottom: 1px solid var(--el-border-color);
   }
   .preview-stage {
-    padding: 16px;
+    padding: 18px;
     background: var(--el-fill-color-lighter);
+  }
+  :global(html.dark) .preview-stage {
+    background: color-mix(in srgb, var(--el-bg-color) 70%, #000);
   }
   .version-row {
     display: flex;
@@ -992,9 +1298,14 @@
     width: 100%;
     height: 560px;
     margin: 0 auto;
-    background: white;
+    background: #ffffff;
     border: 1px solid var(--el-border-color);
-    border-radius: 6px;
+    border-radius: 8px;
+    box-shadow: 0 2px 10px rgb(0 0 0 / 6%);
+  }
+  :global(html.dark) iframe {
+    border-color: rgb(255 255 255 / 14%);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
   }
   iframe.narrow {
     max-width: 375px;

@@ -8,11 +8,6 @@ import { asyncRoutes as accessRoutes } from '@/router/routes/asyncRoutes'
 import { isHighRiskAction } from './assignment-policy'
 import { actionDisplayName } from './action-name'
 import { actionResourceBindings } from './resource-catalog'
-const splitLines = (value: string) =>
-  String(value ?? '')
-    .split(/\r?\n/)
-    .map((value) => value.trim())
-    .filter(Boolean)
 
 export type PermissionOption = Omit<ActionRecord, 'created_at' | 'updated_at'>
 
@@ -33,10 +28,7 @@ function pageLabel(key: string) {
   return title ? ($te(title) ? $t(title) : title) : catalogLabel('menus', key)
 }
 const grantsAll = (item: PermissionOption) =>
-  item.config?.builtin === 'all' ||
-  item.config?.permission_scope === '*' ||
-  Boolean(item.config?.permission_scopes?.length) ||
-  item.word.endsWith(':all:system:all')
+  item.config?.permission_scope === '*' || item.word.endsWith(':all:system:all')
 
 export function permissionName(item: PermissionOption) {
   return actionDisplayName(item.word, item.config, item.name) || item.code
@@ -50,25 +42,13 @@ export function permissionRisk(item: PermissionOption) {
   return (
     item.word.endsWith(':grant:system:permission-admin') ||
     grantsAll(item) ||
-    isHighRiskAction(
-      item.word,
-      item.config?.builtin,
-      item.config?.permission_scope,
-      item.config?.permission_scopes
-    ) ||
-    (item.resource ?? '').includes('*')
+    isHighRiskAction(item.word, item.config?.builtin, item.config?.permission_scope)
   )
 }
 
 export function permissionScope(item: PermissionOption) {
   if (item.config?.permission_scope === '*') return $t('permission-assignment.everyScope')
-  return (
-    item.config?.permission_scopes?.length
-      ? item.config.permission_scopes
-      : [item.scope || item.word.split(':')[0] || '']
-  )
-    .map((scope) => catalogLabel('scopes', scope))
-    .join('、')
+  return catalogLabel('scopes', item.scope || item.word.split(':')[0] || '')
 }
 
 export function permissionEffects(item: PermissionOption) {
@@ -89,11 +69,9 @@ export function permissionEffects(item: PermissionOption) {
 export function permissionPages(item: PermissionOption) {
   return [
     ...new Set(
-      item.config
-        ? (item.config.ui ?? [])
-            .filter((entry) => entry.page_entry)
-            .map((entry) => pageLabel(entry.menu_key))
-        : splitLines(item.menu).map((key) => pageLabel(key))
+      (item.config?.ui ?? [])
+        .filter((entry) => entry.page_entry)
+        .map((entry) => pageLabel(entry.menu_key))
     )
   ]
 }
@@ -101,11 +79,9 @@ export function permissionPages(item: PermissionOption) {
 export function permissionButtons(item: PermissionOption) {
   return [
     ...new Set(
-      item.config
-        ? (item.config.ui ?? [])
-            .flatMap((entry) => entry.button_keys ?? [])
-            .map((key) => catalogLabel('buttons', key))
-        : splitLines(item.button).map((key) => catalogLabel('buttons', key))
+      (item.config?.ui ?? [])
+        .flatMap((entry) => entry.button_keys ?? [])
+        .map((key) => catalogLabel('buttons', key))
     )
   ]
 }

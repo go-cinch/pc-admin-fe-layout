@@ -27,11 +27,11 @@ export default function RuleListEditor({
   return (
     <div className="space-y-2" data-testid="rule-list-editor">
       {rows.map((row, index) => (
-        <div key={index} className="flex gap-2 rounded-lg border p-2">
+        <div key={index} className="flex items-start gap-2 rounded-lg border border-gray-200 p-2 dark:border-gray-700">
           <textarea
             aria-label={`${label} ${index + 1}`}
             rows={1}
-            className="font-mono min-w-0 flex-1 resize-y rounded bg-transparent p-2 text-sm"
+            className="font-mono min-h-10 min-w-0 flex-1 resize-y rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-sm text-gray-800 shadow-theme-xs focus:border-brand-300 focus:ring-3 focus:ring-brand-500/10 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
             value={row}
             onChange={(event) =>
               publish(

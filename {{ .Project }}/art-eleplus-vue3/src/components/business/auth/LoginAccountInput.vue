@@ -8,7 +8,7 @@
     removeLoginAccount
   } from '@/utils/login-account-history'
 
-  defineProps<{
+  const props = defineProps<{
     id: string
     email?: boolean
     allowEmail?: boolean
@@ -41,9 +41,37 @@
     ]
   }
 
-  function removeAccount(value: string) {
+  function syncNativeInput(value: string) {
+    const input = autocomplete.value?.inputRef?.ref as HTMLInputElement | undefined
+    if (input && input.value !== value) {
+      input.value = value
+    }
+  }
+
+  async function selectAccount(value: string) {
+    account.value = value
+    emit('select')
+    if (autocomplete.value) {
+      autocomplete.value.suggestions = []
+      autocomplete.value.highlightedIndex = -1
+      autocomplete.value.close()
+    }
+    await nextTick()
+    syncNativeInput(value)
+  }
+
+  function handleSelect(item: Record<string, unknown>) {
+    if (typeof item.value === 'string') {
+      void selectAccount(item.value)
+    }
+  }
+
+  async function removeAccount(value: string) {
     history.value = removeLoginAccount(value)
-    void autocomplete.value?.getData(account.value)
+    await autocomplete.value?.getData(account.value)
+    if (autocomplete.value) {
+      autocomplete.value.activated = history.value.length > 0
+    }
   }
 
   function clearHistory() {
@@ -51,15 +79,28 @@
     autocomplete.value?.close()
   }
 
+  function handleFieldMouseDown(event: MouseEvent) {
+    if (props.disabled) return
+    const target = event.target as HTMLElement | null
+    if (target?.tagName === 'INPUT') {
+      void autocomplete.value?.getData(account.value)
+    }
+  }
+
   function clearAccount() {
     account.value = ''
+    syncNativeInput('')
+    if (autocomplete.value) {
+      autocomplete.value.suggestions = []
+      autocomplete.value.highlightedIndex = -1
+    }
     autocomplete.value?.focus()
     autocomplete.value?.close()
   }
 </script>
 
 <template>
-  <div class="login-account-field">
+  <div class="login-account-field" @mousedown="handleFieldMouseDown">
     <ElAutocomplete
       ref="autocomplete"
       :id="id"
@@ -80,7 +121,7 @@
       :debounce="0"
       fit-input-width
       popper-class="login-account-autocomplete"
-      @select="emit('select')"
+      @select="handleSelect"
       @keyup.enter.stop
     >
       <template #suffix>
@@ -111,7 +152,11 @@
         </div>
       </template>
       <template #default="{ item }">
-        <div class="login-account-row">
+        <div
+          class="login-account-row"
+          @mousedown.prevent
+          @click.stop="selectAccount(item.value)"
+        >
           <span class="login-account-value">
             <span
               v-for="(segment, index) in segments(item.value)"
@@ -172,6 +217,7 @@
     align-items: center;
     justify-content: space-between;
     min-height: 34px;
+    padding: 0 14px;
   }
 
   .login-account-value {
@@ -223,7 +269,7 @@
   }
 
   :global(.login-account-autocomplete li) {
-    padding: 0 14px;
+    padding: 0;
     border-radius: 6px;
   }
 </style>

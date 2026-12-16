@@ -183,7 +183,10 @@ export function renderSubject(item: MailTranslation) {
     (full, key: string) => item.preview_values?.[key] ?? full,
   );
 }
-// Preview links open in a separate tab; scripts, forms and remote resources stay blocked.
+const trustedPreviewImageUrl =
+  '[[scaffold .Computed.email_logo_url_final scaffold]]';
+
+// Preview links open in a separate tab; scripts, forms and untrusted remote resources stay blocked.
 // Delivery integration must implement its own server-side rendering contract.
 export function previewDocument(item: MailTranslation, locale: MailLocale) {
   const source = item.html.replaceAll(
@@ -197,6 +200,7 @@ export function previewDocument(item: MailTranslation, locale: MailLocale) {
       'script,iframe,object,embed,form,input,button,textarea,select,link,meta,base,svg,math,video,audio',
     )
     .forEach((element) => element.remove());
+  let allowTrustedLogo = false;
   holder.content.querySelectorAll('*').forEach((element) => {
     const href = element.tagName === 'A' ? element.getAttribute('href') : null;
     let safeLink: string | undefined;
@@ -214,16 +218,23 @@ export function previewDocument(item: MailTranslation, locale: MailLocale) {
       }
     }
     for (const attribute of [...element.attributes]) {
-      // Embedded raster images render without network access. Keep remote and
-      // SVG sources blocked, as well as src attributes on non-image elements.
-      if (
-        element.tagName === 'IMG' &&
-        attribute.name === 'src' &&
-        /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z\d+/]+={0,2}$/i.test(
-          attribute.value,
-        )
-      ) {
-        continue;
+      // Embedded raster images and the configured brand logo render safely.
+      // Keep untrusted remote and SVG sources blocked, as well as src on non-image elements.
+      if (element.tagName === 'IMG' && attribute.name === 'src') {
+        if (
+          /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z\d+/]+={0,2}$/i.test(
+            attribute.value,
+          )
+        ) {
+          continue;
+        }
+        if (
+          trustedPreviewImageUrl &&
+          attribute.value === trustedPreviewImageUrl
+        ) {
+          allowTrustedLogo = true;
+          continue;
+        }
       }
       if (
         /^on/i.test(attribute.name) ||
@@ -248,7 +259,10 @@ export function previewDocument(item: MailTranslation, locale: MailLocale) {
       element.setAttribute('referrerpolicy', 'no-referrer');
     }
   });
-  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>body{margin:0;overflow-wrap:anywhere}table,img{max-width:100%}</style></head><body>${holder.innerHTML}</body></html>`;
+  const imgSrc = allowTrustedLogo
+    ? `data: ${trustedPreviewImageUrl}`
+    : 'data:';
+  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${imgSrc}; form-action 'none'; base-uri 'none'"><style>html{background:#eef2f6;color:#0f172a}body{margin:0;overflow-wrap:anywhere}table,img{max-width:100%}</style></head><body>${holder.innerHTML}</body></html>`;
 }
 
 // Locate the same source slot without serializing HTML (which would rewrite code).

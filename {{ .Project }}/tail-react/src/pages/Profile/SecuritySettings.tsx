@@ -1,16 +1,32 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useAuth } from "@/context/AuthContext";
-import { apiRequest, jsonRequest, acceptSession } from "@/api/client";
+import {
+  ApiError,
+  apiRequest,
+  jsonRequest,
+  acceptSession,
+} from "@/api/client";
 import { encryptedCredential } from "@/api/auth";
 import { useSelectedTimezone } from "@/utils/admin/timezone";
 import { adminDate } from "@/utils/admin/model";
-import { readEmailCode, browserID } from "@/api/onboarding";
+import { browserID, type EmailTicket } from "@/api/onboarding";
+import { emailRetryDeadline } from "@/utils/emailTicket";
+import { useEmailClock } from "@/hooks/useEmailClock";
+import {
+  notifyRequestFailure,
+  notifyRequestSuccess,
+} from "@/utils/admin/request-error";
+import EmailChangeDialog from "@/components/auth/EmailChangeDialog";
 import RecoveryDialog from "@/components/auth/RecoveryDialog";
 import AuthMethodCard from "@/components/auth/AuthMethodCard";
 import AuthPasswordInput from "@/components/auth/AuthPasswordInput";
 import AuthVerificationCodeInput from "@/components/auth/AuthVerificationCodeInput";
+import {
+  isVerificationCodeError,
+  waitVerificationSuccessCue,
+} from "@/components/auth/verificationCodeFeedback";
 import VerifyAccount from "@/pages/AuthPages/VerifyAccount";
 import Button from "@/components/ui/button/Button";
 import Label from "@/components/form/Label";
@@ -18,7 +34,9 @@ import Badge from "@/components/ui/badge/Badge";
 import { Modal } from "@/components/ui/modal";
 import {
   AlertIcon,
+  ArrowRightLeftIcon,
   CloseLineIcon,
+  InfoIcon,
   LockKeyholeIcon,
   MailIcon,
   ShieldCheckIcon,
@@ -26,7 +44,7 @@ import {
 } from "@/icons";
 import PasswordSettings from "./password-settings";
 
-type Mode = "email" | "totp" | "password" | "test" | "recover" | "unlink";
+type DialogMode = "test" | "recover" | "unlink";
 
 const actionClass =
   "inline-flex h-8 items-center justify-center rounded-md border border-gray-300 px-3 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800";
@@ -35,6 +53,7 @@ function SecuritySection({
   actions,
   children,
   icon,
+  open = false,
   status,
   summary,
   testID,
@@ -43,6 +62,7 @@ function SecuritySection({
   actions?: ReactNode;
   children?: ReactNode;
   icon: ReactNode;
+  open?: boolean;
   status?: ReactNode;
   summary?: ReactNode;
   testID?: string;
@@ -71,10 +91,15 @@ function SecuritySection({
           </div>
         )}
       </div>
-      {children && <div className="mt-5 sm:ms-11.5">{children}</div>}
+      {children && (
+        <div className="mt-5 sm:ms-11.5" hidden={!open}>
+          {children}
+        </div>
+      )}
     </section>
   );
 }
+
 export default function SecuritySettings() {
   const { t } = useTranslation();
   const auth = useAuth();
@@ -86,40 +111,127 @@ export default function SecuritySettings() {
   const at = address.lastIndexOf("@");
   const masked =
     at > 0 ? address.slice(0, Math.min(2, at)) + "***" + address.slice(at) : "";
-  const [mode, setMode] = useState<Mode>();
+
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailFormKey, setEmailFormKey] = useState(0);
+
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordFormKey, setPasswordFormKey] = useState(0);
+
+  const [totpOpen, setTotpOpen] = useState(false);
+  const [totpStarted, setTotpStarted] = useState(false);
+  const [totpBusy, setTotpBusy] = useState(false);
+  const [totpCompleting, setTotpCompleting] = useState(false);
+  const [totpStage, setTotpStage] = useState<"password" | "scan" | "recovery">(
+    "password",
+  );
+
+  const [dialog, setDialog] = useState<DialogMode>();
   const [bound, setBound] = useState<boolean>();
+  const [totpError, setTotpError] = useState("");
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [codeError, setCodeError] = useState("");
+  const [codeFailures, setCodeFailures] = useState(0);
+  const [testVerified, setTestVerified] = useState(false);
+  const [unlinkVerified, setUnlinkVerified] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [inlineBusy, setInlineBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const cueAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => cueAbort.current?.abort(), []);
+
   const [method, setMethod] = useState<
     "choice" | "email" | "totp" | "password" | "enroll"
   >("choice");
   const [showPassword, setShowPassword] = useState(false);
   const [unlinkRevision, retryUnlink] = useState(0);
   const [unlink, setUnlink] = useState<{ email: boolean; fallback: string }>();
-  const allowed = (key: string) =>
-    !!auth.user?.permission.profile_actions?.includes(key);
+  const [unlinkCooldown, setUnlinkCooldown] = useState(0);
+  const now = useEmailClock(unlinkCooldown, 0);
+
+  const allowed = useCallback(
+    (key: string) => !!auth.user?.permission.profile_actions?.includes(key),
+    [auth.user?.permission.profile_actions],
+  );
+  const canBind =
+    allowed("bind_email") && auth.options?.email_enabled && !address;
+  const canChangeEmail = allowed("change_email");
+  const canChangePassword =
+    auth.canButton("admin:btn:account:profile:change-password") &&
+    allowed("change_password");
+  const canUnlink = [
+    "unlink_by_email",
+    "unlink_by_factor",
+    "unlink_by_password",
+  ].some(allowed);
+  const frozenUntil =
+    (auth.user?.securityFrozenUntil ?? 0) > Date.now()
+      ? auth.user!.securityFrozenUntil!
+      : 0;
+  const frozenTooltip = frozenUntil
+    ? t("security.securityFrozenHint", {
+        time: adminDate(frozenUntil, timezone),
+      })
+    : "";
+  const savingRecovery = totpStarted && totpStage === "recovery";
+
+  useEffect(() => {
+    if (address) {
+      setEmailOpen(false);
+    } else {
+      setUnlinkCooldown(0);
+    }
+  }, [address]);
+
+  const applyUnlinkCooldown = useCallback((state: EmailTicket) => {
+    setUnlinkCooldown(
+      emailRetryDeadline(state.server_time, state.retry_at, Date.now()),
+    );
+  }, []);
+
+  const refreshAfterUnlink = useCallback(
+    async (returnAfterUnlink?: string) => {
+      const info = await auth.reloadUser();
+      setRevision((n) => n + 1);
+      setDialog(undefined);
+      if (returnAfterUnlink && info.email_binding_required === true) {
+        navigate(await auth.continueLogin(returnAfterUnlink), {
+          replace: true,
+        });
+      }
+    },
+    [auth, navigate],
+  );
+
   useEffect(() => {
     if (!auth.options?.totp_enabled) return;
     let active = true;
+    setTotpError("");
     apiRequest<{ totp: { bound: boolean } }>("/info?f=totp")
       .then((result) => {
         if (active) setBound(result.totp.bound);
       })
       .catch((err) => {
-        if (active) setError(err.message);
+        if (active) {
+          setBound(undefined);
+          setTotpError(err instanceof Error ? err.message : t("errors.network"));
+        }
       });
     return () => {
       active = false;
     };
-  }, [auth.options?.totp_enabled, revision]);
+  }, [auth.options?.totp_enabled, revision, t]);
+
   useEffect(() => {
-    if (mode !== "unlink") return;
+    if (dialog !== "unlink") return;
     let active = true;
-    apiRequest<{ methods: { email: boolean; fallback: string } }>(
+    apiRequest<{
+      server_time: number;
+      methods: { email: boolean; fallback: string };
+      email_code: Omit<EmailTicket, "server_time">;
+    }>(
       "/status?" +
         new URLSearchParams({
           purpose: "email_unbind",
@@ -127,35 +239,25 @@ export default function SecuritySettings() {
           browser_uuid: browserID(),
         }),
     )
-      .then(({ methods }) => {
-        if (active) setUnlink(methods);
+      .then((result) => {
+        if (!active) return;
+        setUnlink(result.methods);
+        applyUnlinkCooldown({
+          ...result.email_code,
+          server_time: result.server_time,
+        });
       })
       .catch((err) => {
-        if (active) setError(err.message);
+        if (active) setError(err instanceof Error ? err.message : t("errors.network"));
       });
     return () => {
       active = false;
     };
-  }, [mode, unlinkRevision]);
-  const canBind =
-    allowed("bind_email") && auth.options?.email_enabled && !address;
-  useEffect(() => {
-    if (!canBind) return;
-    let active = true;
-    readEmailCode("bind").catch((err) => {
-      if (active) setError(err instanceof Error ? err.message : "");
-    });
-    return () => {
-      active = false;
-    };
-  }, [canBind]);
+  }, [dialog, unlinkRevision, applyUnlinkCooldown, t]);
+
   useEffect(() => {
     if (searchParams.get("focus") !== "email") return;
-    if (canBind) {
-      setMode("email");
-      setValue("");
-      setError("");
-    }
+    if (canBind) setEmailOpen(true);
     setSearchParams(
       (params) => {
         const next = new URLSearchParams(params);
@@ -165,42 +267,20 @@ export default function SecuritySettings() {
       { replace: true },
     );
   }, [searchParams, setSearchParams, canBind]);
-  const open = (next: Mode) => {
-    if (inlineBusy) return;
-    setValue("");
-    setError("");
-    setNotice("");
-    setUnlink(undefined);
-    setMethod("choice");
-    setShowPassword(false);
-    setMode(next);
-  };
-  const close = () => {
-    if (!busy) {
-      setValue("");
-      setMode(undefined);
-    }
-  };
-  const refresh = async (returnAfterUnlink?: string) => {
-    const info = await auth.reloadUser();
-    setRevision((n) => n + 1);
-    setMode(undefined);
-    if (returnAfterUnlink && info.email_binding_required === true) {
-      navigate(await auth.continueLogin(returnAfterUnlink), { replace: true });
-    }
-  };
-  const emailOpen = mode === "email";
-  const passwordOpen = mode === "password";
-  const totpOpen = mode === "totp";
-  const canChangePassword = allowed("change_password");
-  const canUnlink = [
-    "unlink_by_email",
-    "unlink_by_factor",
-    "unlink_by_password",
-  ].some(allowed);
-  const dialogTitle = t(
-    mode === "test" ? "security.testFactor" : "security.unlink",
-  );
+
+  useEffect(() => {
+    if (searchParams.get("recover") !== "totp" || bound === undefined) return;
+    if (bound && allowed("recover_totp")) setDialog("recover");
+    setSearchParams(
+      (params) => {
+        const next = new URLSearchParams(params);
+        next.delete("recover");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams, bound, allowed]);
+
   const fallback =
     unlink?.fallback === "password"
       ? "password"
@@ -209,6 +289,65 @@ export default function SecuritySettings() {
         : "totp";
   const canUseFallback = allowed(
     fallback === "password" ? "unlink_by_password" : "unlink_by_factor",
+  );
+
+  const openDialog = (
+    next: DialogMode,
+    initialMethod: "choice" | "email" | "totp" | "password" | "enroll" = "choice",
+  ) => {
+    setValue("");
+    setError("");
+    setCodeError("");
+    setCodeFailures(0);
+    setTestVerified(false);
+    setUnlinkVerified(false);
+    setMethod(initialMethod);
+    setShowPassword(false);
+    if (next === "unlink" && initialMethod === "choice") setUnlink(undefined);
+    setDialog(next);
+  };
+
+  const closeDialog = () => {
+    if (!busy) {
+      setValue("");
+      setError("");
+      setCodeError("");
+      setCodeFailures(0);
+      setTestVerified(false);
+      setUnlinkVerified(false);
+      setDialog(undefined);
+    }
+  };
+
+  const completeEmailBinding = async () => {
+    await auth.reloadUser();
+    setEmailOpen(false);
+    setEmailFormKey((n) => n + 1);
+    setRevision((n) => n + 1);
+  };
+
+  const completeTotpBinding = async () => {
+    if (totpCompleting) return;
+    setTotpCompleting(true);
+    try {
+      await auth.reloadUser();
+      const next = await apiRequest<{ totp: { bound: boolean } }>("/info?f=totp");
+      setBound(next.totp.bound);
+      setTotpOpen(false);
+      setTotpStarted(false);
+      setTotpStage("password");
+      setRevision((n) => n + 1);
+    } catch (err) {
+      notifyRequestFailure(
+        err instanceof Error ? err.message : t("errors.network"),
+      );
+    } finally {
+      setTotpCompleting(false);
+    }
+  };
+
+  const dialogTitle = t(
+    dialog === "test" ? "security.testFactor" : "security.unlink",
   );
   const unlinkHint = t(
     fallback === "password"
@@ -228,11 +367,17 @@ export default function SecuritySettings() {
     setMethod(next);
     setValue("");
     setError("");
+    setCodeError("");
+    setCodeFailures(0);
+    setUnlinkVerified(false);
     setShowPassword(false);
   };
   const collapseLabel = t("security.collapse");
-  const toggle = (kind: "email" | "password" | "totp", expanded: boolean) =>
-    expanded ? close() : open(kind);
+  const noSecuritySettings =
+    Boolean(auth.options) &&
+    !auth.options?.email_enabled &&
+    !auth.options?.totp_enabled &&
+    !canChangePassword;
 
   return (
     <div className="divide-y divide-gray-200 rounded-xl border border-gray-200 bg-white text-gray-800 dark:divide-gray-800 dark:border-gray-800 dark:bg-gray-900 dark:text-white/90">
@@ -241,17 +386,9 @@ export default function SecuritySettings() {
           {t("pc.profile-center.security")}
         </h2>
       </header>
-      {error && !mode && (
-        <p
-          className="px-6.5 py-3 text-sm text-error-600 dark:text-error-400"
-          role="alert"
-        >
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="px-6.5 py-3 text-sm text-success-600">
-          {notice}
+      {noSecuritySettings && (
+        <p className="px-6.5 py-6 text-sm text-gray-500 dark:text-gray-400">
+          {t("security.noSecuritySettings")}
         </p>
       )}
       {auth.options?.email_enabled && (
@@ -261,25 +398,95 @@ export default function SecuritySettings() {
               <button
                 aria-expanded={emailOpen}
                 className={actionClass}
-                disabled={inlineBusy}
+                disabled={emailBusy}
                 type="button"
-                onClick={() => toggle("email", emailOpen)}
+                onClick={() => setEmailOpen((open) => !open)}
               >
                 {emailOpen ? collapseLabel : t("security.bindEmail")}
               </button>
-            ) : address && canUnlink ? (
-              <button
-                className={actionClass}
-                disabled={inlineBusy}
-                type="button"
-                onClick={() => open("unlink")}
-              >
-                <Unlink2Icon aria-hidden="true" className="me-1.5 size-4" />
-                {t("security.unlink")}
-              </button>
+            ) : address && frozenUntil && (canChangeEmail || canUnlink) ? (
+              <>
+                {canChangeEmail && (
+                  <span
+                    className="group relative inline-flex cursor-not-allowed"
+                    data-testid="profile-change-email-frozen"
+                    title={frozenTooltip}
+                  >
+                    <button
+                      className={actionClass}
+                      disabled
+                      type="button"
+                    >
+                      <ArrowRightLeftIcon
+                        aria-hidden="true"
+                        className="me-1.5 size-4"
+                      />
+                      {t("security.rebind")}
+                    </button>
+                    <span
+                      role="tooltip"
+                      className="pointer-events-none absolute end-0 bottom-full z-20 mb-2 hidden w-max max-w-64 rounded-lg bg-gray-900 px-2.5 py-1.5 text-xs text-white shadow-theme-md group-hover:block dark:bg-gray-800"
+                    >
+                      {frozenTooltip}
+                    </span>
+                  </span>
+                )}
+                {canUnlink && (
+                  <span
+                    className="group relative inline-flex cursor-not-allowed"
+                    data-testid="profile-unlink-email-frozen"
+                    title={frozenTooltip}
+                  >
+                    <button
+                      className={actionClass}
+                      disabled
+                      type="button"
+                    >
+                      <Unlink2Icon
+                        aria-hidden="true"
+                        className="me-1.5 size-4"
+                      />
+                      {t("security.unlink")}
+                    </button>
+                    <span
+                      role="tooltip"
+                      className="pointer-events-none absolute end-0 bottom-full z-20 mb-2 hidden w-max max-w-64 rounded-lg bg-gray-900 px-2.5 py-1.5 text-xs text-white shadow-theme-md group-hover:block dark:bg-gray-800"
+                    >
+                      {frozenTooltip}
+                    </span>
+                  </span>
+                )}
+              </>
+            ) : address && (canChangeEmail || canUnlink) ? (
+              <>
+                {canChangeEmail && (
+                  <EmailChangeDialog
+                    actionClass={actionClass}
+                    disabled={busy}
+                    email={address}
+                    masked={masked}
+                    onComplete={async () => {
+                      await auth.reloadUser();
+                      setRevision((n) => n + 1);
+                    }}
+                  />
+                )}
+                {canUnlink && (
+                  <button
+                    className={actionClass}
+                    disabled={busy}
+                    type="button"
+                    onClick={() => openDialog("unlink", "choice")}
+                  >
+                    <Unlink2Icon aria-hidden="true" className="me-1.5 size-4" />
+                    {t("security.unlink")}
+                  </button>
+                )}
+              </>
             ) : undefined
           }
           icon={<MailIcon aria-hidden="true" className="size-4.5" />}
+          open={emailOpen && Boolean(canBind)}
           status={
             <Badge color={address ? "success" : "warning"} size="sm">
               {t(address ? "security.emailVerified" : "security.emailUnbound")}
@@ -302,12 +509,16 @@ export default function SecuritySettings() {
           testID="profile-email"
           title={t("security.emailBinding")}
         >
-          {emailOpen && (
+          {canBind && (
             <VerifyAccount
+              key={`${auth.user?.id}:${emailFormKey}`}
               kind="email"
-              onComplete={refresh}
-              onCancel={close}
-              onBusy={setInlineBusy}
+              onComplete={completeEmailBinding}
+              onCancel={() => {
+                setEmailOpen(false);
+                setEmailFormKey((n) => n + 1);
+              }}
+              onBusy={setEmailBusy}
             />
           )}
         </SecuritySection>
@@ -318,52 +529,61 @@ export default function SecuritySettings() {
             <button
               aria-expanded={passwordOpen}
               className={actionClass}
-              disabled={inlineBusy}
+              disabled={passwordBusy}
               type="button"
-              onClick={() => toggle("password", passwordOpen)}
+              onClick={() => setPasswordOpen((open) => !open)}
             >
               {passwordOpen ? collapseLabel : t("security.changePassword")}
             </button>
           }
           icon={<LockKeyholeIcon aria-hidden="true" className="size-4.5" />}
+          open={passwordOpen}
           title={t("security.changePassword")}
         >
-          {passwordOpen && (
-            <>
-              <p className="mb-5 flex w-fit max-w-full items-start gap-2 rounded-md border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800 dark:border-warning-800 dark:bg-warning-500/10 dark:text-warning-300">
-                <AlertIcon
-                  aria-hidden="true"
-                  className="mt-0.5 size-4 shrink-0"
-                />
-                {t("pc.profile-center.passwordNotice")}
-              </p>
-              <PasswordSettings onCancel={close} onBusy={setInlineBusy} />
-            </>
-          )}
+          <>
+            <p className="mb-5 flex w-fit max-w-full items-start gap-2 rounded-md border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800 dark:border-warning-800 dark:bg-warning-500/10 dark:text-warning-300">
+              <AlertIcon
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              {t("pc.profile-center.passwordNotice")}
+            </p>
+            <PasswordSettings
+              key={passwordFormKey}
+              onCancel={() => {
+                setPasswordOpen(false);
+                setPasswordFormKey((n) => n + 1);
+              }}
+              onBusy={setPasswordBusy}
+            />
+          </>
         </SecuritySection>
       )}
       {auth.options?.totp_enabled && (
         <SecuritySection
           actions={
-            bound === false && allowed("enroll_totp") ? (
+            !totpError && bound === false && !savingRecovery && allowed("enroll_totp") ? (
               <button
                 aria-expanded={totpOpen}
                 className={actionClass}
-                disabled={inlineBusy}
+                disabled={totpBusy}
                 type="button"
-                onClick={() => toggle("totp", totpOpen)}
+                onClick={() => {
+                  if (!totpOpen) setTotpStarted(true);
+                  setTotpOpen((open) => !open);
+                }}
               >
                 {totpOpen ? collapseLabel : t("security.bindTotp")}
               </button>
-            ) : bound ? (
+            ) : bound && !totpError && !savingRecovery ? (
               <>
                 {allowed("test_totp") && (
                   <button
                     className={actionClass}
                     data-testid="totp-test"
-                    disabled={inlineBusy}
+                    disabled={busy}
                     type="button"
-                    onClick={() => open("test")}
+                    onClick={() => openDialog("test")}
                   >
                     {t("security.testFactor")}
                   </button>
@@ -372,9 +592,9 @@ export default function SecuritySettings() {
                   <button
                     className={actionClass}
                     data-testid="totp-restart-recovery"
-                    disabled={inlineBusy}
+                    disabled={busy}
                     type="button"
-                    onClick={() => open("recover")}
+                    onClick={() => openDialog("recover")}
                   >
                     {t("security.recover")}
                   </button>
@@ -383,42 +603,68 @@ export default function SecuritySettings() {
             ) : undefined
           }
           icon={<ShieldCheckIcon aria-hidden="true" className="size-4.5" />}
+          open={totpOpen && (bound === false || savingRecovery)}
           status={
-            bound !== undefined && (
-              <Badge color={bound ? "success" : "warning"} size="sm">
-                {t(bound ? "security.bound" : "security.notBound")}
+            !totpError && (bound !== undefined || savingRecovery) && (
+              <Badge
+                color={bound || savingRecovery ? "success" : "warning"}
+                size="sm"
+              >
+                {t(bound || savingRecovery ? "security.bound" : "security.notBound")}
               </Badge>
             )
           }
           summary={
-            bound === undefined && (
+            totpError ? (
+              <div className="flex items-center gap-2" role="alert">
+                <span className="text-error-600 dark:text-error-400">
+                  {totpError}
+                </span>
+                <button
+                  type="button"
+                  className={actionClass}
+                  onClick={() => {
+                    setTotpError("");
+                    setRevision((n) => n + 1);
+                  }}
+                >
+                  {t("security.retry")}
+                </button>
+              </div>
+            ) : bound === undefined ? (
               <span
                 aria-label={t("common.loading")}
-                className="block h-4 w-28 animate-pulse rounded bg-gray-100 motion-reduce:animate-none dark:bg-gray-800"
+                className="block h-4 w-28 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800"
                 role="status"
               />
-            )
+            ) : undefined
           }
           testID="profile-totp"
           title={t("security.authenticator")}
         >
-          {totpOpen && (
+          {totpStarted && allowed("enroll_totp") && (
             <VerifyAccount
               kind="totp"
-              onComplete={refresh}
-              onCancel={close}
-              onBusy={setInlineBusy}
+              completing={totpCompleting}
+              onComplete={completeTotpBinding}
+              onCancel={() => {
+                setTotpOpen(false);
+                setTotpStarted(false);
+                setTotpStage("password");
+              }}
+              onBusy={setTotpBusy}
+              onStage={setTotpStage}
             />
           )}
         </SecuritySection>
       )}
-      {mode === "recover" && (
+      {dialog === "recover" && (
         <RecoveryDialog
           allowEmail={allowed("recover_totp_by_email")}
-          close={() => setMode(undefined)}
+          close={() => setDialog(undefined)}
           complete={async (result) => {
             acceptSession(result);
-            setMode(undefined);
+            setDialog(undefined);
             navigate(await auth.continueLogin("/profile?tab=security"), {
               replace: true,
             });
@@ -427,15 +673,18 @@ export default function SecuritySettings() {
       )}
       <Modal
         ariaLabel={dialogTitle}
-        className="mx-4 mt-24 mb-6 max-w-123 self-start rounded-lg! p-6"
-        isOpen={mode === "test" || mode === "unlink"}
-        onClose={close}
+        className={`mx-4 mt-24 mb-6 self-start overflow-hidden rounded-lg! ${dialog === "test" ? "max-w-md" : "max-w-123"}`}
+        isOpen={dialog === "test" || dialog === "unlink"}
+        onClose={closeDialog}
         showCloseButton={false}
       >
-        <div className="mb-5 flex items-center justify-between gap-3">
-          <h2 className="flex items-center gap-3 text-lg font-semibold">
-            {mode === "unlink" && (
-              <span className="grid size-9.5 shrink-0 place-items-center rounded-md bg-brand-50 text-brand-500 dark:bg-brand-500/10 dark:text-brand-400">
+        <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-4">
+          <h2 className="flex items-center gap-3 text-lg font-semibold text-gray-800 dark:text-white">
+            {dialog === "unlink" && (
+              <span
+                aria-hidden="true"
+                className="grid size-9.5 shrink-0 place-items-center rounded-md bg-brand-50 text-brand-500 dark:bg-brand-500/10 dark:text-brand-400"
+              >
                 <Unlink2Icon aria-hidden="true" className="size-5" />
               </span>
             )}
@@ -445,21 +694,24 @@ export default function SecuritySettings() {
             aria-label={t("common.close")}
             className="grid size-8 shrink-0 place-items-center rounded-md text-gray-500 hover:bg-gray-100 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800"
             disabled={busy}
-            onClick={close}
+            onClick={closeDialog}
             type="button"
           >
             <CloseLineIcon aria-hidden="true" className="size-5" />
           </button>
         </div>
-        {(mode === "test" || mode === "unlink") && (
+        {(dialog === "test" || dialog === "unlink") && (
           <form
-            className="grid gap-4"
             noValidate
             onSubmit={async (e) => {
               e.preventDefault();
+              if (dialog === "test" && testVerified) {
+                closeDialog();
+                return;
+              }
               if (
                 busy ||
-                (mode === "unlink" &&
+                (dialog === "unlink" &&
                   (!unlink || method === "choice" || method === "enroll"))
               )
                 return;
@@ -468,32 +720,46 @@ export default function SecuritySettings() {
                 return;
               }
               if (
-                (mode === "test" || method === "totp") &&
-                value.length !== 6
+                (dialog === "test" || method === "totp") &&
+                !/^\d{6}$/.test(value)
               ) {
-                setError(t("security.codeRequired"));
+                setError("");
+                setCodeError(t("security.codeRequired"));
+                setCodeFailures((n) => n + 1);
                 return;
               }
+              if (
+                dialog === "unlink" &&
+                method === "email" &&
+                unlinkCooldown > now
+              )
+                return;
               setBusy(true);
               setError("");
-              setNotice("");
+              setCodeError("");
               try {
-                if (mode === "test") {
+                if (dialog === "test") {
                   const response = await jsonRequest<{ verified: boolean }>(
                     "/totp/test",
                     "POST",
                     { verification_code: value },
                   );
-                  if (!response.verified)
-                    throw new Error(t("security.invalidCode"));
-                  setNotice(t("security.verified"));
-                  setMode(undefined);
+                  if (!response.verified) {
+                    setCodeError(t("security.invalidCode"));
+                    setCodeFailures((n) => n + 1);
+                    return;
+                  }
+                  setCodeFailures(0);
+                  setTestVerified(true);
                 } else if (method === "email") {
-                  await jsonRequest("/email/unbind/request", "POST", {
-                    browser_uuid: browserID(),
-                  });
-                  setNotice(t("security.unlinkSent"));
-                  setMode(undefined);
+                  const result = await jsonRequest<EmailTicket>(
+                    "/email/unbind/request",
+                    "POST",
+                    { browser_uuid: browserID() },
+                  );
+                  applyUnlinkCooldown(result);
+                  setDialog(undefined);
+                  notifyRequestSuccess(t("security.unlinkSent"));
                 } else {
                   if (method === "password")
                     await jsonRequest(
@@ -503,157 +769,234 @@ export default function SecuritySettings() {
                         password: value,
                       }),
                     );
-                  else
+                  else {
                     await jsonRequest(
                       "/email/unbind",
                       "POST",
                       {},
                       { headers: { "X-TOTP-Code": value } },
                     );
-                  await refresh(
+                    setUnlinkVerified(true);
+                    const controller = new AbortController();
+                    cueAbort.current = controller;
+                    await waitVerificationSuccessCue(controller.signal);
+                    if (controller.signal.aborted) return;
+                  }
+                  notifyRequestSuccess(t("security.unlinked"));
+                  await refreshAfterUnlink(
                     location.pathname + location.search + location.hash,
                   );
                 }
-                setValue("");
+                if (dialog !== "test") setValue("");
               } catch (err) {
-                setError(
-                  err instanceof Error ? err.message : t("errors.network"),
-                );
+                if (
+                  dialog === "unlink" &&
+                  method === "email" &&
+                  err instanceof ApiError &&
+                  typeof err.data.server_time === "number" &&
+                  typeof err.data.retry_at === "number"
+                ) {
+                  setUnlinkCooldown(
+                    emailRetryDeadline(
+                      err.data.server_time,
+                      err.data.retry_at,
+                      Date.now(),
+                    ),
+                  );
+                }
+                const message =
+                  err instanceof Error ? err.message : t("errors.network");
+                if (
+                  (dialog === "test" || method === "totp") &&
+                  isVerificationCodeError(err)
+                ) {
+                  setCodeError(message);
+                  setCodeFailures((n) => n + 1);
+                } else {
+                  setError(message);
+                }
               } finally {
                 setBusy(false);
               }
             }}
           >
-            {mode === "unlink" &&
-              (!unlink ? (
-                <AuthMethodCard
-                  description={masked}
-                  icon={<MailIcon aria-hidden="true" className="size-5" />}
-                  title={t("security.unlinkRecipient")}
-                />
-              ) : method === "choice" ? (
-                <div className="grid gap-2.5">
-                  <p className="text-sm text-gray-500 dark:text-gray-400">
-                    {t("security.unlinkChooseMethod")}
-                  </p>
-                  {allowed("unlink_by_email") && (
+            <div className="grid gap-4 px-6 pb-5.5">
+              {dialog === "test" && (
+                <div
+                  aria-hidden="true"
+                  className={`mx-auto mt-2 mb-3 grid size-19 place-items-center rounded-full transition-colors ${
+                    testVerified
+                      ? "bg-success-50 text-success-600 dark:bg-success-500/10 dark:text-success-400"
+                      : "bg-brand-50 text-brand-500 dark:bg-brand-500/10 dark:text-brand-400"
+                  }`}
+                >
+                  <ShieldCheckIcon className="size-9" />
+                </div>
+              )}
+              {dialog === "unlink" &&
+                (!unlink ? (
+                  <AuthMethodCard
+                    description={masked}
+                    icon={<MailIcon aria-hidden="true" className="size-5" />}
+                    title={t("security.unlinkRecipient")}
+                  />
+                ) : method === "choice" ? (
+                  <div className="grid gap-2.5">
+                    <p className="text-[13px] text-gray-500 dark:text-gray-400">
+                      {t("security.unlinkChooseMethod")}
+                    </p>
+                    {allowed("unlink_by_email") && (
+                      <AuthMethodCard
+                        description={t("security.unlinkEmailRecipient", {
+                          email: masked,
+                        })}
+                        disabled={!unlink.email}
+                        icon={<MailIcon aria-hidden="true" className="size-5" />}
+                        onClick={() => switchUnlink("email")}
+                        title={t("security.unlinkByEmail")}
+                      />
+                    )}
+                    {canUseFallback && (
+                      <AuthMethodCard
+                        description={unlinkHint}
+                        icon={fallbackIcon}
+                        onClick={() => switchUnlink(fallback)}
+                        title={t("security.cannotReceiveEmail")}
+                      />
+                    )}
+                  </div>
+                ) : method === "email" ? (
+                  <>
                     <AuthMethodCard
                       description={t("security.unlinkEmailRecipient", {
                         email: masked,
                       })}
-                      disabled={!unlink.email}
                       icon={<MailIcon aria-hidden="true" className="size-5" />}
-                      onClick={() => switchUnlink("email")}
                       title={t("security.unlinkByEmail")}
                     />
-                  )}
-                  {canUseFallback && (
-                    <AuthMethodCard
-                      description={unlinkHint}
-                      icon={fallbackIcon}
-                      onClick={() => switchUnlink(fallback)}
-                      title={t("security.cannotReceiveEmail")}
+                    <p className="flex items-start gap-2 text-[13px] leading-5 text-gray-500 dark:text-gray-400">
+                      <InfoIcon
+                        aria-hidden="true"
+                        className="mt-0.5 size-4 shrink-0"
+                      />
+                      <span>{t("security.unlinkMailHint")}</span>
+                    </p>
+                  </>
+                ) : method === "enroll" ? (
+                  <p
+                    role="status"
+                    className="flex items-start gap-2 rounded-lg border border-warning-200 bg-warning-50 px-3 py-2.5 text-sm text-warning-800 dark:border-warning-800 dark:bg-warning-500/10 dark:text-warning-300"
+                  >
+                    <AlertIcon
+                      aria-hidden="true"
+                      className="mt-0.5 size-4 shrink-0"
                     />
-                  )}
-                </div>
-              ) : method === "email" ? (
-                <>
-                  <AuthMethodCard
-                    description={t("security.unlinkEmailRecipient", {
-                      email: masked,
-                    })}
-                    icon={<MailIcon aria-hidden="true" className="size-5" />}
-                    title={t("security.unlinkByEmail")}
-                  />
-                  <p className="text-sm text-gray-500 dark:text-gray-400">
-                    {t("security.unlinkMailHint")}
+                    <span>{unlinkHint}</span>
                   </p>
-                </>
-              ) : method === "enroll" ? (
-                <p
-                  role="status"
-                  className="text-sm text-warning-700 dark:text-warning-400"
-                >
-                  {unlinkHint}
+                ) : (
+                  <AuthMethodCard
+                    description={t("security.unlinkEffect", { email: masked })}
+                    icon={fallbackIcon}
+                    title={t(
+                      method === "password"
+                        ? "security.unlinkVerifyPassword"
+                        : "security.unlinkVerifyTotp",
+                    )}
+                  />
+                ))}
+              {dialog === "unlink" && method === "password" && (
+                <div>
+                  <Label htmlFor="unlink-proof">
+                    {t("security.currentPassword")}
+                  </Label>
+                  <AuthPasswordInput
+                    autoComplete="current-password"
+                    autoFocus
+                    disabled={busy}
+                    error={!!error}
+                    id="unlink-proof"
+                    onChange={(e) => {
+                      setValue(e.target.value);
+                      setError("");
+                    }}
+                    toggleVisibility={() =>
+                      setShowPassword((visible) => !visible)
+                    }
+                    value={value}
+                    visible={showPassword}
+                  />
+                </div>
+              )}
+              {(dialog === "test" || method === "totp") && (
+                <div>
+                  <Label htmlFor="unlink-proof">{t("security.code")}</Label>
+                  <AuthVerificationCodeInput
+                    autoFocus
+                    disabled={
+                      busy ||
+                      (dialog === "test" && testVerified) ||
+                      (dialog === "unlink" && method === "totp" && unlinkVerified)
+                    }
+                    error={!!codeError}
+                    success={
+                      (dialog === "test" && testVerified) ||
+                      (dialog === "unlink" && method === "totp" && unlinkVerified)
+                    }
+                    animationAttempt={codeFailures}
+                    hiddenHint
+                    hint={codeError}
+                    id="unlink-proof"
+                    onChange={(code) => {
+                      setValue(code);
+                      setError("");
+                      setCodeError("");
+                      setCodeFailures(0);
+                      setTestVerified(false);
+                      setUnlinkVerified(false);
+                    }}
+                    value={value}
+                  />
+                </div>
+              )}
+              {dialog === "test" && testVerified && (
+                <p role="status" className="sr-only">
+                  {t("security.verified")}
                 </p>
-              ) : (
-                <AuthMethodCard
-                  description={t("security.unlinkEffect", { email: masked })}
-                  icon={fallbackIcon}
-                  title={t(
-                    method === "password"
-                      ? "security.unlinkVerifyPassword"
-                      : "security.unlinkVerifyTotp",
-                  )}
-                />
-              ))}
-            {mode === "unlink" && method === "password" && (
-              <div>
-                <Label htmlFor="unlink-proof">
-                  {t("security.currentPassword")}
-                </Label>
-                <AuthPasswordInput
-                  autoComplete="current-password"
-                  autoFocus
-                  disabled={busy}
-                  error={!!error}
-                  id="unlink-proof"
-                  onChange={(e) => {
-                    setValue(e.target.value);
-                    setError("");
-                  }}
-                  toggleVisibility={() =>
-                    setShowPassword((visible) => !visible)
-                  }
-                  value={value}
-                  visible={showPassword}
-                />
-              </div>
-            )}
-            {(mode === "test" || method === "totp") && (
-              <div>
-                <Label htmlFor="unlink-proof">{t("security.code")}</Label>
-                <AuthVerificationCodeInput
-                  autoFocus
-                  disabled={busy}
-                  error={!!error}
-                  id="unlink-proof"
-                  onChange={(code) => {
-                    setValue(code);
-                    setError("");
-                  }}
-                  value={value}
-                />
-              </div>
-            )}
-            {error && (
-              <p
-                role="alert"
-                className="text-sm text-error-600 dark:text-error-400"
-              >
-                {error}
-              </p>
-            )}
-            <div className="flex items-center justify-end gap-2">
-              <button
-                className={actionClass}
-                disabled={busy}
-                onClick={
-                  mode === "unlink" && method !== "choice"
-                    ? () => switchUnlink("choice")
-                    : close
-                }
-                type="button"
-              >
-                {t(
-                  mode === "unlink" && method !== "choice"
-                    ? "security.unlinkBack"
-                    : "common.cancel",
-                )}
-              </button>
-              {mode === "unlink" && !unlink && error && (
+              )}
+              {error && (
+                <p
+                  role="alert"
+                  className="text-sm text-error-600 dark:text-error-400"
+                >
+                  {error}
+                </p>
+              )}
+            </div>
+            <footer className="flex flex-wrap items-center justify-end gap-2.5 border-t border-gray-200 px-6 py-3.5 dark:border-gray-700">
+              {!(dialog === "test" && testVerified) && (
                 <Button
-                  className="h-8 rounded-md!"
+                  size="compact"
+                  variant="outline"
+                  className="h-9! rounded-sm!"
+                  disabled={busy}
+                  onClick={
+                    dialog === "unlink" && method !== "choice"
+                      ? () => switchUnlink("choice")
+                      : closeDialog
+                  }
+                  type="button"
+                >
+                  {t(
+                    dialog === "unlink" && method !== "choice"
+                      ? "security.unlinkBack"
+                      : "common.cancel",
+                  )}
+                </Button>
+              )}
+              {dialog === "unlink" && !unlink && error && (
+                <Button
+                  size="compact"
+                  className="h-9! rounded-sm!"
                   type="button"
                   onClick={() => {
                     setError("");
@@ -663,29 +1006,40 @@ export default function SecuritySettings() {
                   {t("security.retry")}
                 </Button>
               )}
-              {(mode === "test" ||
+              {(dialog === "test" ||
                 (unlink &&
                   (method === "email" ||
                     method === "password" ||
                     method === "totp"))) && (
                 <Button
-                  className="h-8 rounded-md!"
+                  size="compact"
+                  variant={
+                    dialog === "unlink" &&
+                    (method === "password" || method === "totp")
+                      ? "danger"
+                      : "primary"
+                  }
+                  className="h-9! rounded-sm!"
                   disabled={
                     busy ||
-                    (mode === "unlink" && method === "email" && !unlink?.email)
+                    (dialog === "unlink" &&
+                      method === "email" &&
+                      (!unlink?.email || unlinkCooldown > now))
                   }
                   type="submit"
                 >
-                  {t(
-                    mode === "test"
-                      ? "security.verify"
-                      : method === "email"
-                        ? "security.unlinkSendMail"
-                        : "security.confirmUnlink",
-                  )}
+                  {dialog === "test"
+                    ? t(testVerified ? "security.done" : "security.verify")
+                    : method === "email"
+                      ? unlinkCooldown > now
+                        ? t("security.resendInSeconds", {
+                            count: Math.ceil((unlinkCooldown - now) / 1000),
+                          })
+                        : t("security.unlinkSendMail")
+                      : t("security.confirmUnlink")}
                 </Button>
               )}
-            </div>
+            </footer>
           </form>
         )}
       </Modal>

@@ -290,7 +290,7 @@
     min-width: 0;
     margin-bottom: 0;
   }
-  .group-names :deep(.el-form-item-label > label) {
+  .group-names :deep(.el-form-item__label) {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 8px;

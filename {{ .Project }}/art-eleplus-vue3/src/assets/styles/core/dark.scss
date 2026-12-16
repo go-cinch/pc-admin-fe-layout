@@ -35,8 +35,38 @@ html.dark {
 }
 
 .dark {
+  .el-button--primary.is-disabled:not(.is-plain):not(.is-link):not(.is-text),
+  .el-button--primary.is-disabled:not(.is-plain):not(.is-link):not(.is-text):hover {
+    --el-button-disabled-text-color: color-mix(in srgb, var(--art-primary-fg, #ffffff) 68%, transparent);
+  }
+
+  .el-button--success.is-disabled:not(.is-plain):not(.is-link):not(.is-text),
+  .el-button--success.is-disabled:not(.is-plain):not(.is-link):not(.is-text):hover,
+  .el-button--warning.is-disabled:not(.is-plain):not(.is-link):not(.is-text),
+  .el-button--warning.is-disabled:not(.is-plain):not(.is-link):not(.is-text):hover,
+  .el-button--danger.is-disabled:not(.is-plain):not(.is-link):not(.is-text),
+  .el-button--danger.is-disabled:not(.is-plain):not(.is-link):not(.is-text):hover {
+    --el-button-disabled-text-color: rgba(255, 255, 255, 0.68);
+  }
+
+  .el-tag--success.el-tag--light {
+    --el-tag-text-color: #4ade80;
+  }
+
+  .el-tag--warning.el-tag--light {
+    --el-tag-text-color: #fbbf24;
+  }
+
+  .el-tag--danger.el-tag--light {
+    --el-tag-text-color: #f87171;
+  }
+
+  .el-tag--primary.el-tag--light {
+    --el-tag-text-color: var(--art-primary-text, var(--el-color-primary-dark-2));
+  }
+
   .page-content .article-list .item .left .outer > div {
-    border-right-color: var(--dark-border-color) !important;
+    border-right-color: var(--el-border-color) !important;
   }
 
   // 富文本编辑器

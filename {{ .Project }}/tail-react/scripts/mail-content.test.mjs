@@ -1,15 +1,28 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  correspondingRange,
-  validParameters,
   cleanContent,
+  cleanNames,
+  correspondingRange,
   emptyContent,
+  enabledMailLanguages,
+  enabledMailLocales,
   escapeHTML,
-  parameterNames,
+  mailLanguageLabel,
   matchesPublication,
+  normalizeContent,
+  normalizeNames,
+  parameterNames,
   renderSubject,
+  resolveTemplateName,
+  validParameters,
 } from "../src/pages/System/MailTemplates/content.ts";
+import {
+  clearMailTemplateEditorLocalePreference,
+  normalizeSystemMailLocale,
+  readMailTemplateEditorViewPreferences,
+  writeMailTemplateEditorViewPreferences,
+} from "../src/pages/System/MailTemplates/editor-view-preferences.ts";
 
 test("editing one locale does not modify the other", () => {
   const draft = emptyContent();
@@ -60,4 +73,93 @@ test("a lost publish receipt is reconciled against both languages and does not d
   assert.equal(matchesPublication(draft, version), true);
   version.content["en-US"].subject = "Other";
   assert.equal(matchesPublication(draft, version), false);
+});
+
+
+test("dynamic mail languages and multilingual names resolve with proper fallback", () => {
+  const catalogLocales = [
+    { tag: "zh-CN", name: "简体中文", enabled: true },
+    { tag: "en-US", name: "English", enabled: true },
+    { tag: "ja-JP", name: "日本語", enabled: true },
+    { tag: "fr-FR", name: "Français", enabled: false },
+  ];
+  const langs = enabledMailLanguages(catalogLocales);
+  assert.deepEqual(
+    langs.map((l) => l.tag),
+    ["zh-CN", "en-US", "ja-JP"],
+  );
+  assert.deepEqual(enabledMailLocales(catalogLocales), ["zh-CN", "en-US", "ja-JP"]);
+  assert.equal(mailLanguageLabel("ja-JP", langs), "日本語");
+
+  const normalized = normalizeNames({ "ja-JP": "確認" }, ["zh-CN", "en-US", "ja-JP"]);
+  assert.deepEqual(normalized, { "zh-CN": "", "en-US": "", "ja-JP": "確認" });
+  assert.deepEqual(cleanNames({ "zh-CN": " 标题 ", "en-US": "" }, ["zh-CN", "en-US"]), {
+    "zh-CN": "标题",
+    "en-US": "",
+  });
+  assert.equal(
+    resolveTemplateName(
+      { name: "Legacy", names: { "en-US": "Verify Email" } },
+      "ja-JP",
+      "zh-CN",
+      ["zh-CN", "en-US", "ja-JP"],
+    ),
+    "Verify Email",
+  );
+  const content = normalizeContent(undefined, ["zh-CN", "ja-JP"]);
+  assert.deepEqual(Object.keys(content), ["zh-CN", "ja-JP"]);
+});
+
+test("matchesPublication compares multilingual names and enabled locales", () => {
+  const locales = ["zh-CN", "en-US"];
+  const content = emptyContent(locales);
+  const draft = {
+    name: "Receipt",
+    names: { "zh-CN": "回执", "en-US": "Receipt" },
+    category: "recovery",
+    content,
+  };
+  const version = structuredClone(draft);
+  assert.equal(matchesPublication(draft, version, locales), true);
+  version.names["en-US"] = "Recovery";
+  assert.equal(matchesPublication(draft, version, locales), false);
+});
+
+test("editor view preferences persist viewport across clears and reset locale on system locale change", () => {
+  const store = new Map();
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear(),
+    key: () => null,
+    get length() {
+      return store.size;
+    },
+  };
+  try {
+    assert.equal(normalizeSystemMailLocale("zh"), "zh-CN");
+    assert.equal(normalizeSystemMailLocale("en"), "en-US");
+    writeMailTemplateEditorViewPreferences(
+      { locale: "en-US", systemLocale: "zh-CN", viewport: "narrow" },
+      42,
+    );
+    assert.deepEqual(
+      readMailTemplateEditorViewPreferences(["zh-CN", "en-US"], "zh-CN", 42),
+      { locale: "en-US", viewport: "narrow" },
+    );
+    // Changing system locale ignores saved locale but preserves viewport
+    assert.deepEqual(
+      readMailTemplateEditorViewPreferences(["zh-CN", "en-US"], "en-US", 42),
+      { locale: "en-US", viewport: "narrow" },
+    );
+    clearMailTemplateEditorLocalePreference(42);
+    assert.deepEqual(
+      readMailTemplateEditorViewPreferences(["zh-CN", "en-US"], "zh-CN", 42),
+      { locale: "zh-CN", viewport: "narrow" },
+    );
+  } finally {
+    globalThis.localStorage = prevStorage;
+  }
 });

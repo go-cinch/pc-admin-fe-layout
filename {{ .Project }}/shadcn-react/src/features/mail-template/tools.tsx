@@ -6,12 +6,20 @@ import { useAuth } from '@/features/auth/auth-context';
 import { usePublicOptions } from '@/features/auth/public-options';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { request } from '@/features/auth/api';
 import { useLocale } from '@/features/i18n/locale-context';
-import { parameterNames, parameterNamePattern, correspondingRange } from './content';
+import {
+  correspondingRange,
+  emptyTranslation,
+  mailLanguageLabel,
+  parameterNamePattern,
+  parameterNames,
+  type MailLanguageOption
+} from './content';
 import { templateDifferences } from './comparison';
-import type { MailTemplate, MailVersion, MailLocale } from './types';
+import type { MailLocale, MailTemplate, MailVersion } from './types';
 import zh from './zh-CN.json';
 import en from './en-US.json';
 
@@ -23,10 +31,12 @@ export function useMailText() {
 export function SendTest({
   draft,
   language,
+  languages,
   close
 }: {
   draft: MailTemplate;
   language: MailLocale;
+  languages: MailLanguageOption[];
   close: () => void;
 }) {
   const t = useMailText(),
@@ -41,11 +51,12 @@ export function SendTest({
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false);
   const [error, setError] = useState(''),
-    [edits, setEdits] = useState<Record<MailLocale, Record<string, string>>>(() => ({
-      'zh-CN': { ...draft.content['zh-CN'].preview_values },
-      'en-US': { ...draft.content['en-US'].preview_values }
-    }));
-  const item = draft.content[lang],
+    [edits, setEdits] = useState<Record<string, Record<string, string>>>(() =>
+      Object.fromEntries(
+        languages.map((l) => [l.tag, { ...(draft.content[l.tag]?.preview_values ?? {}) }])
+      )
+    );
+  const item = draft.content[lang] ?? emptyTranslation(),
     keys = parameterNames([item.subject, item.html, item.text].join('\n'));
   useEffect(() => {
     let active = true;
@@ -73,10 +84,14 @@ export function SendTest({
     >
       <DialogContent className='max-h-[85vh] overflow-auto sm:max-w-lg'>
         <DialogTitle>{t('testSend')}</DialogTitle>
-        <div className='flex gap-2'>
-          {(['zh-CN', 'en-US'] as const).map((l) => (
-            <Button key={l} variant={lang === l ? 'default' : 'outline'} onClick={() => setLang(l)}>
-              {l === 'zh-CN' ? '中文' : 'English'}
+        <div className='flex flex-wrap gap-2'>
+          {languages.map((l) => (
+            <Button
+              key={l.tag}
+              variant={lang === l.tag ? 'default' : 'outline'}
+              onClick={() => setLang(l.tag)}
+            >
+              {l.name}
             </Button>
           ))}
         </div>
@@ -84,13 +99,11 @@ export function SendTest({
           <span>{t('recipient')}</span>
           {email ? (
             <strong data-testid='mail-test-recipient'>{email}</strong>
+          ) : loading ? (
+            <Skeleton className='h-5 w-48' />
           ) : (
             <span>
-              {loading
-                ? '…'
-                : options?.email_enabled === false
-                  ? t('testUnavailable')
-                  : t('bindEmailRequired')}
+              {options?.email_enabled === false ? t('testUnavailable') : t('bindEmailRequired')}
             </span>
           )}
         </p>
@@ -98,7 +111,7 @@ export function SendTest({
           <Button
             onClick={() => {
               close();
-              router.push('/profile?tab=security&action=bind-email');
+              router.push('/profile?tab=security&focus=email');
             }}
           >
             {t('bindEmail')}
@@ -109,7 +122,7 @@ export function SendTest({
           onSubmit={async (event) => {
             event.preventDefault();
             if (!email || busy) return;
-            if (keys.some((key) => !edits[lang][key]?.trim())) {
+            if (keys.some((key) => !(edits[lang]?.[key] ?? '').trim())) {
               setError(t('testValueRequired'));
               return;
             }
@@ -122,7 +135,7 @@ export function SendTest({
             const body = JSON.stringify({
               locale: lang,
               content: { subject: item.subject, html: item.html, text: item.text },
-              values: Object.fromEntries(keys.map((k) => [k, edits[lang][k]]))
+              values: Object.fromEntries(keys.map((k) => [k, edits[lang]?.[k] ?? '']))
             });
             const key = pending?.body === body ? pending.key : crypto.randomUUID();
             setPending({ body, key });
@@ -153,9 +166,12 @@ export function SendTest({
             <label key={key} className='grid gap-1 text-sm'>
               {key}
               <Input
-                value={edits[lang][key] ?? ''}
+                value={edits[lang]?.[key] ?? ''}
                 onChange={(event) =>
-                  setEdits({ ...edits, [lang]: { ...edits[lang], [key]: event.target.value } })
+                  setEdits({
+                    ...edits,
+                    [lang]: { ...(edits[lang] ?? {}), [key]: event.target.value }
+                  })
                 }
               />
             </label>
@@ -179,7 +195,15 @@ export function SendTest({
   );
 }
 
-export function CompareDraft({ draft, close }: { draft: MailTemplate; close: () => void }) {
+export function CompareDraft({
+  draft,
+  languages,
+  close
+}: {
+  draft: MailTemplate;
+  languages: MailLanguageOption[];
+  close: () => void;
+}) {
   const t = useMailText();
   const [published, setPublished] = useState<MailVersion>(),
     [loaded, setLoaded] = useState(!draft.published_version),
@@ -203,7 +227,13 @@ export function CompareDraft({ draft, close }: { draft: MailTemplate; close: () 
       current = false;
     };
   }, [draft.id, draft.published_version, retry]);
-  const differences = loaded ? templateDifferences(draft, published) : [];
+  const differences = loaded
+    ? templateDifferences(
+        draft,
+        published,
+        languages.map((l) => l.tag)
+      )
+    : [];
   return (
     <Dialog
       open
@@ -214,19 +244,41 @@ export function CompareDraft({ draft, close }: { draft: MailTemplate; close: () 
       <DialogContent className='max-h-[85vh] overflow-auto sm:max-w-5xl'>
         <DialogTitle>{t('compare')}</DialogTitle>
         {!loaded && !error && (
-          <div aria-busy='true' className='h-28 animate-pulse rounded bg-muted' />
+          <div aria-busy='true' className='space-y-3'>
+            <Skeleton className='h-5 w-40' />
+            <div className='grid grid-cols-2 rounded border'>
+              <div className='border-b bg-muted px-2 py-1.5'>
+                <Skeleton className='h-3.5 w-20' />
+              </div>
+              <div className='border-b border-l bg-muted px-2 py-1.5'>
+                <Skeleton className='h-3.5 w-20' />
+              </div>
+              {Array.from({ length: 4 }, (_, index) => (
+                <div className='contents' key={index}>
+                  <div className='p-2'>
+                    <Skeleton className='h-3.5 w-4/5' />
+                  </div>
+                  <div className='border-l p-2'>
+                    <Skeleton className='h-3.5 w-3/4' />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         )}
         {error && (
-          <>
-            <p role='alert'>{error}</p>
-            <Button onClick={() => setRetry((v) => v + 1)}>{t('retry')}</Button>
-          </>
+          <div role='alert' className='flex items-center gap-3 rounded-md border border-destructive/40 p-3'>
+            <p className='text-sm text-destructive'>{error}</p>
+            <Button variant='outline' size='sm' onClick={() => setRetry((v) => v + 1)}>
+              {t('retry')}
+            </Button>
+          </div>
         )}
         {loaded && !differences.length && <p>{t('noContentDifferences')}</p>}
         {differences.map((field) => (
           <section key={field.key} className='min-w-0'>
             <h3 id={'mail-diff-' + field.key} className='mb-2 font-medium'>
-              {field.locale && (field.locale === 'en-US' ? 'English · ' : '简体中文 · ')}
+              {field.locale && `${mailLanguageLabel(field.locale, languages)} · `}
               {t(field.label as keyof typeof en) ?? field.label}
             </h3>
             <div
@@ -236,10 +288,10 @@ export function CompareDraft({ draft, close }: { draft: MailTemplate; close: () 
               // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users scroll the side-by-side diff within this bounded region.
               tabIndex={0}
             >
-              <span className='sticky top-0 border-b bg-muted px-2 py-1 font-medium'>
+              <span className='sticky top-0 z-10 border-b bg-muted px-2 py-1 font-medium'>
                 {t('removedLine')}
               </span>
-              <span className='sticky top-0 border-b border-l bg-muted px-2 py-1 font-medium'>
+              <span className='sticky top-0 z-10 border-b border-l bg-muted px-2 py-1 font-medium'>
                 {t('addedLine')}
               </span>
               {field.rows.map((row, i) => (
@@ -284,6 +336,7 @@ export function InsertParameter({
   draft,
   existing,
   lang,
+  languages,
   field,
   start,
   end,
@@ -293,6 +346,7 @@ export function InsertParameter({
   draft: MailTemplate;
   existing?: string;
   lang: MailLocale;
+  languages: MailLanguageOption[];
   field: 'html' | 'text';
   start: number;
   end: number;
@@ -301,12 +355,23 @@ export function InsertParameter({
 }) {
   const { pick } = useLocale();
   const t = useMailText(),
+    locales = languages.map((item) => item.tag),
     [name, setName] = useState(existing ?? ''),
-    [samples, setSamples] = useState({
-      'zh-CN': existing ? (draft.content['zh-CN'].preview_values[existing] ?? '') : '',
-      'en-US': existing ? (draft.content['en-US'].preview_values[existing] ?? '') : ''
-    }),
+    [samples, setSamples] = useState<Record<string, string>>(() =>
+      Object.fromEntries(
+        locales.map((locale) => [
+          locale,
+          existing ? (draft.content[locale]?.preview_values?.[existing] ?? '') : ''
+        ])
+      )
+    ),
     [error, setError] = useState('');
+  const sampleLabel = (item: MailLanguageOption) =>
+    item.tag === 'zh-CN'
+      ? t('previewValueZh')
+      : item.tag === 'en-US'
+        ? t('previewValueEn')
+        : t('previewValueFor').replace('{language}', item.name);
   return (
     <Dialog
       open
@@ -325,38 +390,54 @@ export function InsertParameter({
               setError(t('parameterNameInvalid'));
               return;
             }
-            if (!samples['zh-CN'].trim() || !samples['en-US'].trim()) {
+            if (locales.some((locale) => !(samples[locale] ?? '').trim())) {
               setError(t('previewValueRequired'));
               return;
             }
             if (existing) {
               const content = structuredClone(draft.content);
-              for (const locale of ['zh-CN', 'en-US'] as const)
-                content[locale].preview_values[existing] = samples[locale];
+              for (const locale of locales) {
+                content[locale] ??= emptyTranslation();
+                content[locale].preview_values = {
+                  ...content[locale].preview_values,
+                  [existing]: samples[locale] ?? ''
+                };
+              }
               apply({ ...draft, content });
               close();
               return;
             }
-            const other = lang === 'zh-CN' ? 'en-US' : 'zh-CN';
-            const range = correspondingRange(
-              draft.content[lang][field],
-              draft.content[other][field],
-              start,
-              end,
-              samples[lang],
-              samples[other]
-            );
-            if (!range) {
-              setError(t('parameterPositionMismatch'));
-              return;
+            const sourceText = draft.content[lang]?.[field] ?? '';
+            const ranges: Record<string, { start: number; end: number }> = {
+              [lang]: { start, end }
+            };
+            for (const other of locales) {
+              if (other === lang) continue;
+              const range = correspondingRange(
+                sourceText,
+                draft.content[other]?.[field] ?? '',
+                start,
+                end,
+                samples[lang] ?? '',
+                samples[other] ?? ''
+              );
+              if (!range) {
+                setError(t('parameterPositionMismatch'));
+                return;
+              }
+              ranges[other] = range;
             }
             const content = structuredClone(draft.content);
-            for (const l of [lang, other] as const) {
-              const source = content[l][field],
-                r = l === lang ? { start, end } : range;
-              content[l][field] =
+            for (const locale of locales) {
+              content[locale] ??= emptyTranslation();
+              const source = content[locale][field],
+                r = ranges[locale]!;
+              content[locale][field] =
                 source.slice(0, r.start) + '{{' + key + '}}' + source.slice(r.end);
-              content[l].preview_values = { ...content[l].preview_values, [key]: samples[l] };
+              content[locale].preview_values = {
+                ...content[locale].preview_values,
+                [key]: samples[locale] ?? ''
+              };
             }
             apply({ ...draft, content });
             close();
@@ -370,12 +451,12 @@ export function InsertParameter({
               onChange={(event) => setName(event.target.value)}
             />
           </label>
-          {(['zh-CN', 'en-US'] as const).map((l) => (
-            <label key={l}>
-              {t(l === 'zh-CN' ? 'previewValueZh' : 'previewValueEn')}
+          {languages.map((item) => (
+            <label key={item.tag}>
+              {sampleLabel(item)}
               <Input
-                value={samples[l]}
-                onChange={(event) => setSamples({ ...samples, [l]: event.target.value })}
+                value={samples[item.tag] ?? ''}
+                onChange={(event) => setSamples({ ...samples, [item.tag]: event.target.value })}
               />
             </label>
           ))}

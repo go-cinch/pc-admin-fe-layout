@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { ApexOptions } from "apexcharts";
 import type { AuditSummary } from "@/utils/admin/model";
 import { adminDate } from "@/utils/admin/model";
@@ -18,7 +18,10 @@ function readPalette() {
   const dark = root.classList.contains("dark");
   return {
     primary:
-      style.getPropertyValue("--color-brand-500").trim() || fallback.primary,
+      style.getPropertyValue("--color-brand-chart-safe").trim() ||
+      style.getPropertyValue("--color-brand-chart").trim() ||
+      style.getPropertyValue("--color-brand-500").trim() ||
+      fallback.primary,
     failure:
       style.getPropertyValue("--color-error-500").trim() || fallback.failure,
     dark,
@@ -73,82 +76,96 @@ export default function AuditTrend({
       cancelAnimationFrame(frame);
     };
   }, []);
-  const points = summary?.trend ?? [];
-  const options: ApexOptions = {
-    chart: {
-      type: kind === "operation" ? "bar" : "area",
-      stacked: kind === "operation",
-      background: "transparent",
-      foreColor: palette.text,
-      fontFamily: palette.font,
-      toolbar: { show: true },
-      zoom: { enabled: true, type: "x" },
-      events: {
-        dataPointSelection: (
-          _event,
-          _context,
-          config?: { dataPointIndex?: number },
-        ) => {
-          const point = points[config?.dataPointIndex ?? -1];
-          if (point)
-            onScope(
-              Math.max(summary?.from ?? point.at, point.at),
-              Math.min(
-                summary?.to ?? Infinity,
-                point.at + (summary?.bucket_ms ?? 3600000),
-              ),
-            );
+  const summaryRef = useRef(summary);
+  const onScopeRef = useRef(onScope);
+  useEffect(() => {
+    summaryRef.current = summary;
+    onScopeRef.current = onScope;
+  }, [summary, onScope]);
+
+  const options = useMemo<ApexOptions>(
+    () => ({
+      chart: {
+        type: kind === "operation" ? "bar" : "area",
+        stacked: kind === "operation",
+        background: "transparent",
+        foreColor: palette.text,
+        fontFamily: palette.font,
+        animations: { enabled: false },
+        toolbar: { show: true },
+        zoom: { enabled: true, type: "x" },
+        events: {
+          dataPointSelection: (
+            _event,
+            _context,
+            config?: { dataPointIndex?: number },
+          ) => {
+            const current = summaryRef.current;
+            const point = current?.trend?.[config?.dataPointIndex ?? -1];
+            if (point)
+              onScopeRef.current(
+                Math.max(current?.from ?? point.at, point.at),
+                Math.min(
+                  current?.to ?? Infinity,
+                  point.at + (current?.bucket_ms ?? 3600000),
+                ),
+              );
+          },
+          zoomed: (
+            _context,
+            { xaxis }: { xaxis: { min: number; max: number } },
+          ) => onScopeRef.current(xaxis.min, xaxis.max),
         },
-        zoomed: (
-          _context,
-          { xaxis }: { xaxis: { min: number; max: number } },
-        ) => onScope(xaxis.min, xaxis.max),
       },
-    },
-    colors:
-      result === "failure"
-        ? [palette.failure]
-        : [palette.primary, palette.failure],
-    theme: { mode: palette.dark ? "dark" : "light" },
-    grid: { borderColor: palette.grid },
-    stroke: { curve: "smooth", width: 2 },
-    fill: { opacity: 0.15 },
-    dataLabels: { enabled: false },
-    xaxis: {
-      type: "datetime",
-      labels: {
-        formatter: (_value, timestamp) =>
-          adminDate(timestamp, timezone).slice(5, 16),
+      colors:
+        result === "failure"
+          ? [palette.failure]
+          : [palette.primary, palette.failure],
+      theme: { mode: palette.dark ? "dark" : "light" },
+      grid: { borderColor: palette.grid },
+      stroke: { curve: "smooth", width: 2 },
+      fill: { opacity: 0.15 },
+      dataLabels: { enabled: false },
+      xaxis: {
+        type: "datetime",
+        labels: {
+          formatter: (_value, timestamp) =>
+            adminDate(timestamp, timezone).slice(5, 16),
+        },
       },
-    },
-    yaxis: { min: 0, decimalsInFloat: 0 },
-    plotOptions: { bar: { columnWidth: "70%" } },
-    markers: { size: kind === "login" ? 3 : 0 },
-    tooltip: {
-      shared: false,
-      intersect: true,
-      x: { formatter: (value) => adminDate(value, timezone) },
-    },
-    legend: { show: true },
-  };
-  const series = [
-    ...(result !== "failure"
-      ? [
-          {
-            name: text("audit.success"),
-            data: points.map((point) => ({ x: point.at, y: point.success })),
-          },
-        ]
-      : []),
-    ...(result !== "success"
-      ? [
-          {
-            name: text("audit.failure"),
-            data: points.map((point) => ({ x: point.at, y: point.failure })),
-          },
-        ]
-      : []),
-  ];
+      yaxis: { min: 0, decimalsInFloat: 0 },
+      plotOptions: { bar: { columnWidth: "70%" } },
+      markers: { size: kind === "login" ? 3 : 0 },
+      tooltip: {
+        shared: false,
+        intersect: true,
+        x: { formatter: (value) => adminDate(value, timezone) },
+      },
+      legend: { show: true },
+    }),
+    [kind, palette, result, timezone],
+  );
+  const series = useMemo(() => {
+    const points = summary?.trend ?? [];
+    return [
+      ...(result !== "failure"
+        ? [
+            {
+              name: text("audit.success"),
+              data: points.map((point) => ({ x: point.at, y: point.success })),
+            },
+          ]
+        : []),
+      ...(result !== "success"
+        ? [
+            {
+              name: text("audit.failure"),
+              data: points.map((point) => ({ x: point.at, y: point.failure })),
+            },
+          ]
+        : []),
+    ];
+  }, [summary?.trend, result, text]);
   return (
     <div className="h-64" data-testid="audit-trend">
       <Suspense

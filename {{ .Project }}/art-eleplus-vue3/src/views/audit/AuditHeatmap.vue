@@ -81,7 +81,9 @@
     return [...dates.values()]
   })
   const scaleColor = computed(() =>
-    props.result === 'failure' ? 'var(--el-color-danger)' : 'var(--el-color-primary)'
+    props.result === 'failure'
+      ? 'var(--el-color-danger)'
+      : 'var(--art-heatmap-primary, var(--el-color-primary))'
   )
   const maxCount = computed(() => Math.max(1, ...cells.value.map((cell) => cell.count)))
   const peak = computed(() =>
@@ -108,14 +110,16 @@
       !props.result && abnormal(cell)
         ? 28 + (cell.failed / cell.count - 0.5) * 120
         : 18 + Math.sqrt(cell.count / maxCount.value) * 76
-    const accent = abnormal(cell) ? 'var(--el-color-danger)' : 'var(--el-color-primary)'
+    const accent = abnormal(cell)
+      ? 'var(--el-color-danger)'
+      : 'var(--art-heatmap-primary, var(--el-color-primary))'
     return {
       '--cell-color': cell.count
         ? `color-mix(in srgb, ${accent} ${intensity}%, var(--el-bg-color))`
         : 'var(--el-fill-color-light)',
       '--cell-text':
         !abnormal(cell) && cell.count && intensity > 80
-          ? 'var(--el-color-white)'
+          ? 'var(--art-heatmap-fg, var(--art-primary-fg, var(--el-color-white)))'
           : 'var(--el-text-color-primary)',
       '--cell-accent': accent
     }
@@ -335,7 +339,7 @@
     min-width: 0;
     padding: 4px;
     border: 1px solid transparent;
-    border-radius: calc(var(--radius) * 0.5);
+    border-radius: var(--el-border-radius-base, 6px);
     background: var(--cell-color);
     color: var(--cell-text);
     box-shadow: none;
@@ -368,6 +372,9 @@
   .audit-heat-cell.el-button:hover,
   .audit-heat-cell.el-button:focus-visible,
   .audit-heat-cell.el-button.selected {
+    background: var(--cell-color);
+    color: var(--cell-text);
+    border-color: transparent;
     outline: 2px solid var(--cell-accent);
     outline-offset: 1px;
     z-index: 1;

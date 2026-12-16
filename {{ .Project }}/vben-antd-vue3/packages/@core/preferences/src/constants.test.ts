@@ -1,4 +1,8 @@
-import { convertToHslCssVar, TinyColor } from '@vben-core/shared/color';
+import {
+  convertToHslCssVar,
+  getContrastRatio,
+  TinyColor,
+} from '@vben-core/shared/color';
 
 import { expect, it } from 'vitest';
 
@@ -44,6 +48,17 @@ it('resolves every visible builtin theme', () => {
           root.style.getPropertyValue('--primary'),
           `${type} ${mode}`,
         ).toBe(expected);
+        const primaryFg = root.style.getPropertyValue('--primary-foreground');
+        const primaryText = root.style.getPropertyValue('--primary-text');
+        const surface = mode === 'dark' ? '#1d1f23' : '#ffffff';
+        expect(
+          getContrastRatio(`hsl(${primaryFg})`, `hsl(${expected})`),
+          `${type} ${mode} --primary-foreground`,
+        ).toBeGreaterThanOrEqual(3.5);
+        expect(
+          getContrastRatio(`hsl(${primaryText})`, surface),
+          `${type} ${mode} --primary-text`,
+        ).toBeGreaterThanOrEqual(4.5);
         expect(preferences.theme.colorPrimary).toBe(
           defaultPreferences.theme.colorPrimary,
         );

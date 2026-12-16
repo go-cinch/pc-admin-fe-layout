@@ -1,6 +1,7 @@
 import { acceptLanguages, type CatalogLocale } from '@/locales/choices'
-import { shallowRef } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { isAxiosError } from 'axios'
+import { clearRecentUserInfo } from './auth'
 import { authClient, authPublicClient, encryptCredential, getAuthInfo } from './auth-service'
 import type { SessionResult } from './auth-service'
 import { nextStep, resolveRequirements } from '@/utils/onboarding'
@@ -14,8 +15,16 @@ interface Options {
   registration_enabled: boolean
   email_enabled: boolean
   totp_enabled: boolean
+  msg_broadcast_expiry_days?: number
 }
 export const publicOptions = shallowRef<Options>()
+const DEFAULT_BROADCAST_EXPIRY_DAYS = 90
+export const msgBroadcastExpiryDays = computed(() => {
+  const days = publicOptions.value?.msg_broadcast_expiry_days
+  return typeof days === 'number' && Number.isInteger(days) && days > 0
+    ? days
+    : DEFAULT_BROADCAST_EXPIRY_DAYS
+})
 let optionsFlight: Promise<Options> | undefined
 export function loadOptions() {
   return (optionsFlight ??= authPublicClient
@@ -40,6 +49,7 @@ export async function skipStep(step: Step) {
     email: 'email_binding_skipped'
   }
   await authClient.patch('/info', { metadata: { [fields[step]]: true } })
+  clearRecentUserInfo()
 }
 
 export const requirements = shallowRef<Requirements>()
@@ -51,11 +61,12 @@ export function invalidateOnboarding() {
   requirements.value = undefined
 }
 let gate: Step | undefined
-export function sessionStep(): Promise<Step | undefined> {
+export function sessionStep(promptForEmail = true): Promise<Step | undefined> {
   const store = useUserStore()
   const token = store.accessToken
-  if (token === cachedToken && requirements.value) return Promise.resolve(gate)
-  if (currentFlight?.token === token) return currentFlight.promise
+  const cacheKey = `${token}:${promptForEmail ? 1 : 0}`
+  if (cacheKey === cachedToken && requirements.value) return Promise.resolve(gate)
+  if (currentFlight?.token === cacheKey) return currentFlight.promise
   const assertCurrent = () => {
     if (!token || store.accessToken !== token || currentFlight?.promise !== promise)
       throw new Error('Session changed')
@@ -73,6 +84,7 @@ export function sessionStep(): Promise<Step | undefined> {
     let next = nextStep(status)
     if (
       !next &&
+      promptForEmail &&
       !status.email_onboarding_hidden &&
       (publicOptions.value ?? (await loadOptions())).email_enabled
     ) {
@@ -87,12 +99,12 @@ export function sessionStep(): Promise<Step | undefined> {
     assertCurrent()
     requirements.value = status
     gate = next
-    cachedToken = token
+    cachedToken = cacheKey
     return next
   })().finally(() => {
     if (currentFlight?.promise === promise) currentFlight = undefined
   })
-  currentFlight = { token, promise }
+  currentFlight = { token: cacheKey, promise }
   return promise
 }
 
@@ -111,6 +123,7 @@ export interface EmailTicket {
   retry_at: number
   verification_id?: string
   expired_at?: number
+  completed?: boolean
 }
 
 export async function emailStatus(mode: 'login' | 'bind', address: string) {
@@ -165,7 +178,9 @@ export async function bindEmail(email: string, verification_id: string, verifica
 
 export async function setupTotp(password?: string) {
   if (password === undefined)
-    return (await authClient.post<{ secret: string; uri: string }>('/totp/setup', {})).data
+    return (
+      await authClient.post<{ secret: string; uri: string; expired_at?: number }>('/totp/setup', {})
+    ).data
   const owner = useUserStore().accessToken
   const renewCredential = async () => {
     if (owner !== useUserStore().accessToken) throw new Error('Session changed')
@@ -173,7 +188,7 @@ export async function setupTotp(password?: string) {
   }
   const options = { renewCredential, headers: {} }
   return (
-    await authClient.post<{ secret: string; uri: string }>(
+    await authClient.post<{ secret: string; uri: string; expired_at?: number }>(
       '/totp/setup',
       await renewCredential(),
       options
@@ -186,4 +201,158 @@ export async function confirmTotp(verification_code: string) {
       verification_code
     })
   ).data
+}
+
+export interface EmailChangeStatus {
+  address: string
+  email: boolean
+  email_code: EmailTicket
+  fallback: 'password' | 'totp'
+  grant_expired_at: number
+  server_time: number
+  totp: boolean
+}
+
+export type EmailChangeVerifyProof =
+  | { mode: 'email'; verification_code: string; verification_id: string }
+  | { mode: 'grant' }
+  | { mode: 'password'; password: string }
+  | { mode: 'totp'; verification_code: string }
+
+export async function getEmailChangeStatus(): Promise<EmailChangeStatus> {
+  const { data } = await authClient.get<{
+    server_time: number
+    methods?: {
+      address?: string
+      email?: boolean
+      fallback?: 'password' | 'totp'
+      totp?: boolean
+    }
+    grant?: { expired_at?: number }
+    email_code?: Omit<EmailTicket, 'server_time'>
+  }>('/status', {
+    params: {
+      purpose: 'email_change',
+      f: 'methods,grant,email_code',
+      browser_uuid: browserId()
+    }
+  })
+  return {
+    address: data.methods?.address ?? '',
+    email: Boolean(data.methods?.email),
+    email_code: {
+      retry_at: 0,
+      ...(data.email_code ?? {}),
+      server_time: data.server_time
+    },
+    fallback: data.methods?.fallback === 'totp' || data.methods?.totp ? 'totp' : 'password',
+    grant_expired_at: data.grant?.expired_at ?? 0,
+    server_time: data.server_time,
+    totp: Boolean(data.methods?.totp)
+  }
+}
+
+export async function getEmailChangeCodeStatus(email?: string): Promise<EmailTicket> {
+  const { data } = await authClient.get<{
+    server_time: number
+    email_code: Omit<EmailTicket, 'server_time'>
+  }>('/status', {
+    params: {
+      purpose: 'email_change',
+      f: 'email_code',
+      browser_uuid: browserId(),
+      ...(email ? { email } : {})
+    }
+  })
+  return { ...data.email_code, server_time: data.server_time }
+}
+
+export async function readSensitiveEmailCode(): Promise<EmailTicket> {
+  const { data } = await authClient.get<{
+    server_time: number
+    email_code: Omit<EmailTicket, 'server_time'>
+  }>('/status', {
+    params: { purpose: 'sensitive', f: 'email_code', browser_uuid: browserId() }
+  })
+  return { ...data.email_code, server_time: data.server_time }
+}
+
+export async function sendSensitiveEmailCode(): Promise<EmailTicket> {
+  return (
+    await authClient.post<EmailTicket>('/email/sensitive-code', {
+      browser_uuid: browserId()
+    })
+  ).data
+}
+
+export async function verifyEmailChange(proof: EmailChangeVerifyProof) {
+  if (proof.mode === 'grant') {
+    return (
+      await authClient.post<{ change_token: string; expired_at: number }>(
+        '/email/change/verify',
+        {}
+      )
+    ).data
+  }
+  if (proof.mode === 'totp') {
+    return (
+      await authClient.post<{ change_token: string; expired_at: number }>(
+        '/email/change/verify',
+        {},
+        { headers: { 'X-TOTP-Code': proof.verification_code } }
+      )
+    ).data
+  }
+  if (proof.mode === 'email') {
+    const encrypted = await encryptCredential('sensitive', {
+      method: 'email',
+      browser_uuid: browserId(),
+      verification_id: proof.verification_id,
+      verification_code: proof.verification_code
+    })
+    return (
+      await authClient.post<{ change_token: string; expired_at: number }>(
+        '/email/change/verify',
+        {},
+        {
+          headers: {
+            'X-Step-Up-Challenge': encrypted.challenge_id,
+            'X-Step-Up-Credential': encrypted.credential
+          }
+        }
+      )
+    ).data
+  }
+  const encrypted = await encryptCredential('email_change_verify', {
+    password: proof.password
+  })
+  return (
+    await authClient.post<{ change_token: string; expired_at: number }>(
+      '/email/change/verify',
+      encrypted
+    )
+  ).data
+}
+
+export async function sendChangeEmailCode(change_token: string, email: string) {
+  return (
+    await authClient.post<EmailTicket>('/email/change/code', {
+      browser_uuid: browserId(),
+      change_token,
+      email
+    })
+  ).data
+}
+
+export async function changeEmail(data: {
+  change_token: string
+  email: string
+  verification_code: string
+  verification_id: string
+}) {
+  const encrypted = await encryptCredential('email_change', {
+    browser_uuid: browserId(),
+    ...data
+  })
+  return (await authClient.post<SessionResult>('/email/change', encrypted)).data
 }

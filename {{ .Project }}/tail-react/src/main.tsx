@@ -9,6 +9,9 @@ import { ThemeProvider } from "./context/ThemeContext.tsx";
 import { CopyrightProvider } from "./context/CopyrightContext.tsx";
 import "./i18n";
 import "./index.css";
+import { initAutoHideScrollbars } from "./utils/scrollbar.ts";
+
+initAutoHideScrollbars();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

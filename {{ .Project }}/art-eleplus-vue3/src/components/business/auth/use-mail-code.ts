@@ -5,10 +5,35 @@ export function useMailCode() {
   const ticket = shallowRef<EmailTicket>()
   const clock = ref(Date.now())
   let synced = clock.value
-  const timer = setInterval(() => {
-    clock.value = Date.now()
-  }, 250)
-  onScopeDispose(() => clearInterval(timer))
+  let timer: ReturnType<typeof setInterval> | undefined
+
+  const stopTimer = () => {
+    if (timer !== undefined) {
+      clearInterval(timer)
+      timer = undefined
+    }
+  }
+
+  const needsTick = (value?: EmailTicket) => {
+    if (!value) return false
+    const now = (value.server_time ?? 0) + clock.value - synced
+    return (value.retry_at ?? 0) > now || (!!value.verification_id && (value.expired_at ?? 0) > now)
+  }
+
+  const ensureTimer = () => {
+    if (!needsTick(ticket.value)) {
+      stopTimer()
+      return
+    }
+    if (timer === undefined) {
+      timer = setInterval(() => {
+        clock.value = Date.now()
+        if (!needsTick(ticket.value)) stopTimer()
+      }, 250)
+    }
+  }
+
+  onScopeDispose(stopTimer)
   const serverNow = computed(() => (ticket.value?.server_time ?? 0) + clock.value - synced)
   const remaining = computed(() =>
     Math.max(0, Math.ceil(((ticket.value?.retry_at ?? 0) - serverNow.value) / 1000))
@@ -19,6 +44,7 @@ export function useMailCode() {
   function accept(value?: EmailTicket) {
     synced = clock.value = Date.now()
     ticket.value = value
+    ensureTimer()
   }
   return { ticket, remaining, valid, accept }
 }

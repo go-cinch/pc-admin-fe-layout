@@ -1,5 +1,6 @@
 'use client';
 
+import { GlobalLoading } from '@/components/layout/global-loading';
 import { canVisit, stepPaths } from '../navigation';
 import { SessionError } from './auth-step-guard';
 import { useAuth } from '@/features/auth/auth-context';
@@ -20,12 +21,7 @@ export function DashboardGuard({ children }: { children: React.ReactNode }) {
     else if(pathname!=='/forbidden' && !canVisit(auth.user.permission,pathname))router.replace('/forbidden');
   }, [auth.loading, auth.step, auth.user, auth.sessionError, pathname, router]);
   if (auth.sessionError) return <SessionError />;
-  if (auth.loading || !auth.user || auth.step)
-    return (
-      <div className='flex min-h-screen items-center justify-center text-sm text-muted-foreground'>
-        {pick('Loading session…', '正在加载会话…')}
-      </div>
-    );
+  if (auth.loading || auth.synchronizing || !auth.user || auth.step) return <GlobalLoading />;
   const allowed = pathname==='/forbidden' || canVisit(auth.user.permission, pathname);
   if (!allowed)
     return (

@@ -27,7 +27,7 @@ defineProps<{ type: string }>();
   place-items: center;
   width: 36px;
   height: 38px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 8%);
   border-radius: calc(var(--radius) * 0.875);
 }

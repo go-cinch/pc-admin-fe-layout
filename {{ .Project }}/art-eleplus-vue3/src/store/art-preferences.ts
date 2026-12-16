@@ -1,15 +1,23 @@
 import { reactive, watch } from 'vue'
 import { useWorktabStore } from './modules/worktab'
+import { clearRecentUserInfo } from '@/api/auth'
 import { authClient } from '@/api/auth-service'
-import { localeKey, localeTag, enabledLanguage, defaultLanguage } from '@/locales/choices'
+import { publicOptions } from '@/api/onboarding'
+import { localeKey, isEnabledLanguage, enabledLanguage, systemLanguage } from '@/locales/choices'
 import { i18n } from '@/locales/instance'
 import { MenuTypeEnum, SystemThemeEnum } from '@/enums/appEnum'
 import { useTheme } from '@/hooks/core/useTheme'
 import {
   changedPreferences,
+  clearArtLoginPageUIPreferences,
+  extractArtLoginPageUI,
   menuLayout,
   preferenceClient,
+  readArtLoginPagePreferences,
+  resolveAccountGlobalPreference,
+  resolveArtIncrementalUIPatch,
   tabStyles,
+  writeArtLoginPagePreferences,
   type ArtPreferences
 } from '@/utils/art-preferences'
 import { useSettingStore } from './modules/setting'
@@ -82,6 +90,7 @@ export function shortcutEnabled(key: Exclude<ShortcutKey, 'enable'>) {
 let owner = ''
 let ownerRevision = 0
 let lastSaved: ArtPreferences | undefined
+let serverDefaults: ArtPreferences | undefined
 let applying = false
 let anonymousReady = false
 let pendingWrites = 0
@@ -91,6 +100,18 @@ interface AnonymousChoices {
   language?: string
   timezone?: string
 }
+function systemTimezone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+}
+function isValidTimezone(value: string) {
+  if (!value || value === 'Local') return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value }).format()
+    return true
+  } catch {
+    return false
+  }
+}
 function anonymousChoices(): AnonymousChoices {
   try {
     return JSON.parse(sessionStorage.getItem(anonymousKey) || '{}') || {}
@@ -99,16 +120,62 @@ function anonymousChoices(): AnonymousChoices {
   }
 }
 function applyAnonymousLanguage(language?: string) {
-  const key = localeKey(enabledLanguage(language || defaultLanguage.value))
+  const cached = readArtLoginPagePreferences().language
+  const resolved = enabledLanguage(language || cached || systemLanguage())
+  const key = localeKey(resolved)
   const current = i18n.global.locale
   if (typeof current !== 'string') current.value = key
   useUserStore().setLanguage(key)
 }
+function rememberResolvedLoginPageUI(resolved: ArtPreferences, defaults?: ArtPreferences) {
+  const existing = readArtLoginPagePreferences()
+  const ui = extractArtLoginPageUI(resolved)
+  const nextApp =
+    ui.app?.auth_page_layout &&
+    (ui.app.auth_page_layout !== defaults?.app?.auth_page_layout || existing.app?.auth_page_layout)
+      ? { auth_page_layout: ui.app.auth_page_layout }
+      : undefined
+  const nextMode =
+    ui.theme?.mode && (ui.theme.mode !== defaults?.theme?.mode || existing.theme?.mode)
+      ? ui.theme.mode
+      : undefined
+  const nextColor =
+    ui.theme?.color_primary &&
+    (ui.theme.color_primary !== defaults?.theme?.color_primary || existing.theme?.color_primary)
+      ? ui.theme.color_primary
+      : undefined
+  if (nextApp || nextMode || nextColor) {
+    writeArtLoginPagePreferences({
+      ...(nextApp ? { app: nextApp } : {}),
+      ...(nextMode || nextColor
+        ? {
+            theme: {
+              ...(nextMode ? { mode: nextMode } : {}),
+              ...(nextColor ? { color_primary: nextColor } : {})
+            }
+          }
+        : {})
+    })
+  }
+}
 export function applyAnonymousPreferences(defaults: ArtPreferences) {
-  applyPreferences(defaults, { preserveRememberedAuthPanel: true })
+  serverDefaults = defaults
+  const cached = readArtLoginPagePreferences()
   const choices = anonymousChoices()
+  applyPreferences(defaults, { preserveRememberedAuthPanel: true })
+  const cachedUI: ArtPreferences = {
+    ...(cached.app ? { app: { ...cached.app } } : {}),
+    ...(cached.theme ? { theme: { ...cached.theme } } : {})
+  }
+  if (Object.keys(cachedUI).length > 0) applyPreferences(cachedUI)
   if (choices.preferences) applyPreferences(choices.preferences)
   applyAnonymousLanguage(choices.language)
+  const timezone =
+    (choices.timezone && isValidTimezone(choices.timezone) ? choices.timezone : undefined) ??
+    (cached.timezone && isValidTimezone(cached.timezone) ? cached.timezone : undefined) ??
+    systemTimezone()
+  localStorage.setItem('art-timezone', timezone)
+  window.dispatchEvent(new CustomEvent('art-timezone-change', { detail: timezone }))
   anonymousReady = true
 }
 function stageChoices(update: AnonymousChoices) {
@@ -211,26 +278,54 @@ export function applyAccountPreferences(
     }
     const choices = anonymousChoices()
     sessionStorage.removeItem(anonymousKey)
-    if (choices.preferences && Object.keys(choices.preferences).length) {
-      applyPreferences(choices.preferences)
-      send({ ui_preferences: { [preferenceClient]: choices.preferences } })
-    }
-    if (choices.language) send({ language: choices.language })
-    if (choices.timezone) send({ timezone: choices.timezone })
-    const currentLocale = i18n.global.locale
-    const displayed = localeTag(
-      typeof currentLocale === 'string' ? currentLocale : currentLocale.value
+    const cached = readArtLoginPagePreferences()
+    const defaultsBase = publicOptions.value?.ui_preferences?.art_pc ?? serverDefaults
+    const incrementalPatch = resolveArtIncrementalUIPatch(
+      data,
+      defaultsBase,
+      choices.preferences,
+      cached
     )
-    const chosen = enabledLanguage(choices.language || metadata?.language || displayed)
-    if (!choices.language && !metadata?.language) send({ language: chosen })
-    const key = localeKey(chosen)
+    const resolvedUI: ArtPreferences = {
+      ...data,
+      ...Object.fromEntries(
+        Object.entries(incrementalPatch).map(([group, fields]) => [
+          group,
+          { ...data[group], ...fields }
+        ])
+      )
+    }
+    if (Object.keys(incrementalPatch).length) {
+      applyPreferences(incrementalPatch)
+      send({ ui_preferences: { [preferenceClient]: incrementalPatch } })
+    }
+    rememberResolvedLoginPageUI(resolvedUI, defaultsBase)
+
+    const langResult = resolveAccountGlobalPreference({
+      backend: metadata?.language,
+      manual: choices.language,
+      cached: cached.language,
+      system: systemLanguage(),
+      validate: isEnabledLanguage
+    })
+    if (langResult.shouldSave) send({ language: langResult.value })
+    const key = localeKey(langResult.value)
     useUserStore().setLanguage(key)
+    const currentLocale = i18n.global.locale
     if (typeof currentLocale !== 'string') currentLocale.value = key
-    const timezone =
-      choices.timezone || metadata?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone
-    if (!choices.timezone && !metadata?.timezone) send({ timezone })
-    localStorage.setItem('art-timezone', timezone)
-    window.dispatchEvent(new CustomEvent('art-timezone-change', { detail: timezone }))
+    writeArtLoginPagePreferences({ language: langResult.value })
+
+    const tzResult = resolveAccountGlobalPreference({
+      backend: metadata?.timezone,
+      manual: choices.timezone,
+      cached: cached.timezone,
+      system: systemTimezone(),
+      validate: isValidTimezone
+    })
+    if (tzResult.shouldSave) send({ timezone: tzResult.value })
+    localStorage.setItem('art-timezone', tzResult.value)
+    window.dispatchEvent(new CustomEvent('art-timezone-change', { detail: tzResult.value }))
+    writeArtLoginPagePreferences({ timezone: tzResult.value })
   }
 }
 
@@ -245,7 +340,15 @@ function send(metadata: Record<string, unknown>) {
     .then(async () => {
       if (!current()) return
       const { data } = await authClient.patch('/info', { metadata })
-      if (current() && data?.ui_preferences?.art_pc) lastSaved = data.ui_preferences.art_pc
+      clearRecentUserInfo()
+      if (current() && data?.ui_preferences?.art_pc) {
+        const saved: ArtPreferences = data.ui_preferences.art_pc
+        lastSaved = saved
+        rememberResolvedLoginPageUI(
+          saved,
+          publicOptions.value?.ui_preferences?.art_pc ?? serverDefaults
+        )
+      }
     })
     .catch(() => {
       if (current() && pendingWrites === 1 && metadata.ui_preferences && lastSaved)
@@ -257,6 +360,11 @@ function send(metadata: Record<string, unknown>) {
 }
 
 export function saveAccountSetting(key: 'language' | 'timezone', value: string) {
+  if (key === 'language' && isEnabledLanguage(value)) {
+    writeArtLoginPagePreferences({ language: value })
+  } else if (key === 'timezone' && isValidTimezone(value)) {
+    writeArtLoginPagePreferences({ timezone: value })
+  }
   stageChoices({ [key]: value })
   send({ [key]: value })
 }
@@ -265,6 +373,7 @@ export function selectAuthPageLayout(layout: AuthPageLayout) {
   const unchanged = desktopOptions.authPageLayout === layout
   desktopOptions.authPageLayout = layout
   applyAuthPanelDataset(layout, true)
+  writeArtLoginPagePreferences({ app: { auth_page_layout: layout } })
   if (unchanged && !owner) {
     stageChoices({ preferences: { app: { auth_page_layout: layout } } })
   }
@@ -312,6 +421,8 @@ export function observePreferences() {
     (current, previous) => {
       const patch = changedPreferences(previous, current)
       if (Object.keys(patch).length && !applying) {
+        const loginUI = extractArtLoginPageUI(patch)
+        if (loginUI.app || loginUI.theme) writeArtLoginPagePreferences(loginUI)
         stageChoices({ preferences: patch })
         send({ ui_preferences: { [preferenceClient]: patch } })
       }
@@ -331,9 +442,11 @@ export async function resetDesktopPreferences() {
     account = owner
   await writes
   if (!account || owner !== account || token !== user.accessToken) return
+  clearArtLoginPageUIPreferences()
   const { data } = await authClient.patch<{ ui_preferences: { art_pc: ArtPreferences } }>('/info', {
     metadata: { ui_preferences: { art_pc: null } }
   })
+  clearRecentUserInfo()
   if (owner === account && token === user.accessToken) {
     lastSaved = data.ui_preferences.art_pc
     applyPreferences(lastSaved)

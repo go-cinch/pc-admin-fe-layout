@@ -2,7 +2,9 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
-import { GlobeIcon, LanguagesIcon } from "@/icons";
+import { writeTailLoginPagePreferences } from "@/utils/pendingTheme";
+import { ChevronLeftIcon, LanguagesIcon } from "@/icons";
+import { clearUserInfoCache } from "@/api/auth";
 import { jsonRequest } from "@/api/client";
 
 const defaults = [
@@ -24,10 +26,11 @@ export default function LanguageControl({
   const menu = useRef<HTMLDetailsElement>(null);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  const Icon = authenticated ? GlobeIcon : LanguagesIcon;
   const choices = (options?.locales ?? defaults).filter(
     (x) => x.enabled && (x.tag === "zh-CN" || x.tag === "en-US"),
   );
+  const currentChoice =
+    choices.find((item) => language === item.tag.split("-")[0]) ?? choices[0];
   return (
     <details
       className="relative"
@@ -51,8 +54,17 @@ export default function LanguageControl({
           authenticated ? "header.language" : "authControls.language",
         )}
       >
-        <Icon aria-hidden="true" className={authenticated ? "size-5" : "size-4"} />
-        {caption && t("header.language")}
+        {caption ? (
+          <>
+            <span>{t("header.language")}</span>
+            <span className="flex items-center gap-1.5 text-sm font-normal text-gray-500 dark:text-gray-400">
+              <span>{currentChoice?.name ?? language}</span>
+              <ChevronLeftIcon aria-hidden="true" className="size-4 rotate-180" />
+            </span>
+          </>
+        ) : (
+          <LanguagesIcon aria-hidden="true" className={authenticated ? "size-4.5" : "size-4"} />
+        )}
       </summary>
       <div
         role="menu"
@@ -73,12 +85,14 @@ export default function LanguageControl({
               setError("");
               const next = item.tag === "zh-CN" ? "zh" : "en";
               try {
-                if (authenticated)
+                if (authenticated) {
                   await jsonRequest("/info", "PATCH", {
                     metadata: { language: item.tag },
                   });
-                else
+                  clearUserInfoCache();
+                } else
                   localStorage.setItem("tail-react:anonymous-language", next);
+                writeTailLoginPagePreferences({ language: item.tag });
                 setLanguage(next);
                 if (menu.current) menu.current.open = false;
               } catch (err) {
@@ -89,7 +103,7 @@ export default function LanguageControl({
                 setBusy(false);
               }
             }}
-            className="block w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-gray-100 aria-current:bg-brand-50 aria-current:text-brand-700 dark:hover:bg-gray-800 dark:aria-current:bg-brand-500/15"
+            className="block w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-gray-100 aria-current:bg-[var(--color-brand-tint-bg)] aria-current:font-medium aria-current:text-[var(--color-brand-text)] dark:hover:bg-gray-800"
           >
             {item.name}
           </button>

@@ -91,7 +91,7 @@ export function resolveResourceConfig(
   const node: ResourceNode | undefined = catalog.resources[key];
   if (node?.permission_scope === '*' && operation === '*') {
     if (selected.length) throw new Error('Wildcard scope does not select features');
-    return { resource_key: key, operation, permission_scope: '*', feature_keys: [], ui: [], endpoints: [] };
+    return { permission_scope: '*', bindings: [{ resource_key: key, operation, feature_keys: [] }], ui: [], endpoints: [] };
   }
   const binding = node?.operations?.[operation];
   if (
@@ -123,10 +123,7 @@ export function resolveResourceConfig(
     ...feature.grpc.map((path) => ({ protocol: 'grpc' as const, method: 'GRPC', path })),
   ]);
   return {
-    ...(features.some((feature) => feature.permission_resource) ? { permission_scopes: [...new Set(features.filter((feature) => feature.permission_resource).map((feature) => `${feature.permission_resource}:${operation}`))] } : {}),
-    resource_key: key,
-    operation,
-    feature_keys: [...selected],
+    bindings: [{ resource_key: key, operation, feature_keys: [...selected] }],
     ui: [...entries]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([menu_key, entry]) => ({
@@ -183,8 +180,8 @@ export function resolveResourceSelectionConfig(
       ),
     );
   });
-  const ui = new Map<string, ActionConfig['ui'][number]>();
-  for (const entry of grants.flatMap((grant) => grant.ui)) {
+  const ui = new Map<string, NonNullable<ActionConfig['ui']>[number]>();
+  for (const entry of grants.flatMap((grant) => grant.ui ?? [])) {
     const previous = ui.get(entry.menu_key);
     ui.set(
       entry.menu_key,
@@ -204,14 +201,13 @@ export function resolveResourceSelectionConfig(
   }
   return {
     builtin: 'default',
-    ...(grants.some((grant) => grant.permission_scopes?.length) ? { permission_scopes: [...new Set(grants.flatMap((grant) => grant.permission_scopes ?? []))] } : {}),
     resource_keys: [...keys],
     feature_keys: [...selected],
     ui: [...ui.values()],
     endpoints: [
       ...new Map(
         grants
-          .flatMap((grant) => grant.endpoints)
+          .flatMap((grant) => grant.endpoints ?? [])
           .map((endpoint) => [
             `${endpoint.protocol}:${endpoint.method ?? ''}:${endpoint.path}`,
             endpoint,
@@ -222,10 +218,7 @@ export function resolveResourceSelectionConfig(
 }
 
 export function actionResourceBindings(config?: ActionConfig): ActionResourceBinding[] {
-  if (config?.bindings) return config.bindings;
-  return config?.resource_key && config.operation
-    ? [{ resource_key: config.resource_key, operation: config.operation, feature_keys: config.feature_keys }]
-    : [];
+  return config?.bindings ?? [];
 }
 
 export function resolveResourceBindings(
@@ -242,8 +235,8 @@ export function resolveResourceBindings(
     return resolveResourceConfig(catalog, key, binding.operation,
       binding.feature_keys ?? catalog.resources[key]?.operations?.[binding.operation]?.button_keys ?? []);
   });
-  const ui = new Map<string, ActionConfig['ui'][number]>();
-  for (const entry of grants.flatMap((grant) => grant.ui)) {
+  const ui = new Map<string, NonNullable<ActionConfig['ui']>[number]>();
+  for (const entry of grants.flatMap((grant) => grant.ui ?? [])) {
     const previous = ui.get(entry.menu_key);
     ui.set(entry.menu_key, previous ? {
       ...previous,
@@ -253,10 +246,9 @@ export function resolveResourceBindings(
   }
   return {
     ...(grants.some((grant) => grant.permission_scope === '*') ? { permission_scope: '*' as const } : {}),
-    ...(grants.some((grant) => grant.permission_scopes?.length) ? { permission_scopes: [...new Set(grants.flatMap((grant) => grant.permission_scopes ?? []))] } : {}),
     bindings: bindings.map((binding) => ({ ...binding, feature_keys: binding.feature_keys == null ? binding.feature_keys : [...binding.feature_keys] })),
     ui: [...ui.values()],
-    endpoints: [...new Map(grants.flatMap((grant) => grant.endpoints).map((endpoint) => [
+    endpoints: [...new Map(grants.flatMap((grant) => grant.endpoints ?? []).map((endpoint) => [
       `${endpoint.protocol}:${endpoint.method ?? ''}:${endpoint.path}`, endpoint,
     ])).values()],
   };

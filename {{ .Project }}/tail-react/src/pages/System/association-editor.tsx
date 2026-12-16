@@ -85,11 +85,15 @@ export default function AssociationEditor({
         loadOptions()
           .then((result) => {
             if (active) {
+              const filteredItems =
+                resource === "user" && kind !== "recipient"
+                  ? result.items.filter((item) => item.manageable !== false)
+                  : result.items;
               setCached(
                 (current) =>
                   new Map([
                     ...current,
-                    ...result.items.map(
+                    ...filteredItems.map(
                       (record) =>
                         [
                           String(
@@ -102,10 +106,10 @@ export default function AssociationEditor({
               );
               setOptions((current) =>
                 page === 1
-                  ? result.items
+                  ? filteredItems
                   : [
                       ...new Map(
-                        [...current, ...result.items].map((row) => [
+                        [...current, ...filteredItems].map((row) => [
                           row.id,
                           row,
                         ]),
@@ -240,7 +244,7 @@ export default function AssociationEditor({
           data-member-query={
             resource === "user" && kind !== "recipient" ? true : undefined
           }
-          className="mb-4 w-full rounded-lg border bg-transparent p-3"
+          className="mb-4 h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs placeholder:text-gray-400 focus:border-brand-300 focus:ring-3 focus:ring-brand-500/10 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
           aria-label={text(
             kind === "recipient"
               ? "system-editor.searchRecipient"
@@ -271,7 +275,17 @@ export default function AssociationEditor({
           </div>
         )}
         <div aria-busy={loading} className="space-y-2">
-          {options.map((option) => {
+          {loading && !options.length
+            ? [1, 2, 3, 4].map((item) => (
+                <div
+                  key={item}
+                  className="space-y-2 rounded-lg border border-gray-200 p-4 dark:border-gray-700"
+                >
+                  <div className="h-4 w-40 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  <div className="h-3 w-24 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                </div>
+              ))
+            : options.map((option) => {
             const id = key(option);
             const added = value.includes(id);
             return (

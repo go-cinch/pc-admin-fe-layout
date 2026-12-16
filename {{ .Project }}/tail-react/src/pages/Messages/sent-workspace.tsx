@@ -85,9 +85,40 @@ export default function SentWorkspace({
   if (loading && !rows.length)
     return (
       <div
-        className="h-96 animate-pulse rounded bg-gray-100 dark:bg-gray-800"
+        className="grid gap-4 xl:grid-cols-[minmax(260px,1fr)_minmax(0,1.5fr)]"
         aria-busy="true"
-      />
+      >
+        <div className="divide-y divide-gray-200 rounded border border-gray-200 dark:divide-gray-800 dark:border-gray-800">
+          <div className="flex items-center gap-3 p-3">
+            <div className="size-5 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            <div className="h-4 w-28 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+          </div>
+          {[1, 2, 3, 4].map((item) => (
+            <div key={item} className="space-y-2.5 p-4">
+              <div className="flex gap-2">
+                <div className="h-5 w-14 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                <div className="h-5 w-16 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              </div>
+              <div className="h-4 w-3/4 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              <div className="h-3.5 w-full rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              <div className="h-3 w-28 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            </div>
+          ))}
+        </div>
+        <div className="space-y-4 rounded border border-gray-200 p-5 dark:border-gray-800">
+          <div className="h-4 w-24 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+          <div className="flex gap-2">
+            <div className="h-5 w-14 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            <div className="h-5 w-16 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+          </div>
+          <div className="h-6 w-2/3 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+          <div className="space-y-2 pt-2">
+            <div className="h-4 w-full rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            <div className="h-4 w-5/6 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            <div className="h-4 w-3/4 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+          </div>
+        </div>
+      </div>
     );
   if (!rows.length)
     return <p className="py-16 text-center">{text("msg.empty")}</p>;
@@ -101,7 +132,7 @@ export default function SentWorkspace({
         data-testid="message-sent-list"
         aria-label={text("msg.publishedRecords")}
       >
-        <div className="sticky top-0 flex items-center gap-3 border-b bg-white p-3 dark:bg-gray-900">
+        <div className="sticky top-0 z-10 flex items-center gap-3 border-b bg-white p-3 dark:bg-gray-900">
           {selectionVisible && (
             <ACheck
               showLabel
@@ -118,7 +149,7 @@ export default function SentWorkspace({
         {rows.map((row) => (
           <article
             key={row.id}
-            className="flex items-start gap-3 border-b p-4"
+            className={`flex items-start gap-3 border-b p-4 transition-colors ${row.id === id ? "bg-brand-50/70 dark:bg-brand-500/15" : ""}`}
             data-testid={`message-sent-item-${row.id}`}
           >
             {selectionVisible && (
@@ -142,14 +173,14 @@ export default function SentWorkspace({
               disabled={!canView}
               onClick={() => setId(row.id)}
             >
-              <div className="flex flex-wrap gap-2 text-xs opacity-70">
+              <div className="flex flex-wrap gap-2 text-xs text-gray-600 dark:text-gray-300">
                 {visible.includes("type") && (
-                  <span className="rounded border px-2 py-1">
+                  <span className="rounded border border-gray-200 px-2 py-1 dark:border-gray-700">
                     {text(`msg.${row.type}`)}
                   </span>
                 )}
                 {visible.includes("scope") && (
-                  <span className="rounded border px-2 py-1">
+                  <span className="rounded border border-gray-200 px-2 py-1 dark:border-gray-700">
                     {text(`msg.${row.scope}`)}
                   </span>
                 )}
@@ -166,7 +197,7 @@ export default function SentWorkspace({
                 </p>
               )}
               {visible.includes("published_at") && (
-                <time className="mt-3 block text-xs opacity-60">
+                <time className="mt-3 block whitespace-nowrap text-xs tabular-nums text-gray-500 dark:text-gray-400">
                   {adminDate(row.published_at, zone)}
                 </time>
               )}
@@ -197,7 +228,19 @@ export default function SentWorkspace({
           )}
         </header>
         {detailLoading ? (
-          <div className="h-64 animate-pulse rounded bg-gray-100 dark:bg-gray-800" />
+          <div className="space-y-4">
+            <div className="flex gap-2">
+              <div className="h-5 w-14 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              <div className="h-5 w-16 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            </div>
+            <div className="h-6 w-2/3 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            <div className="h-4 w-48 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            <div className="space-y-2 pt-2">
+              <div className="h-4 w-full rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              <div className="h-4 w-5/6 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              <div className="h-4 w-3/4 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            </div>
+          </div>
         ) : error ? (
           <div role="alert">
             {text("msg.detailError")}

@@ -2,6 +2,7 @@
 import { useCatalogLabels } from '@/features/permissions/catalog-context';
 import { useStatisticsWarning } from '@/features/admin/statistics-warning';
 import { useEffect, useState } from 'react';
+import { Skeleton } from '@/components/ui/skeleton';
 import { AButton, useAdminText, useAdminTimezone, panelClass, mutedClass } from './admin-ui';
 import { getAdminSummary } from '@/features/admin/service';
 import {
@@ -96,7 +97,13 @@ export default function ManagementOverview({
           }
           className='mt-2 block text-2xl tabular-nums'
         >
-          {loading || error ? '—' : value.toLocaleString()}
+          {loading ? (
+            <Skeleton className='h-8 w-16' />
+          ) : error ? (
+            '—'
+          ) : (
+            value.toLocaleString()
+          )}
         </strong>
       </button>
     );
@@ -172,45 +179,67 @@ export default function ManagementOverview({
             </h2>
             <div
               data-testid='management-group-distribution'
-              className='grid h-[180px] auto-rows-[minmax(26px,1fr)] gap-x-5 gap-y-3 overflow-auto [scrollbar-gutter:stable] min-[741px]:grid-cols-2 min-[951px]:grid-cols-1 min-[1201px]:grid-cols-2'
+              className='grid h-[180px] auto-rows-[minmax(26px,1fr)] gap-x-5 gap-y-3 overflow-auto min-[741px]:grid-cols-2 min-[951px]:grid-cols-1 min-[1201px]:grid-cols-2'
             >
-              {(summary?.groups ?? []).map((group) => {
-                const name = groupName(group.name);
-                const pressed = selectedGroups.includes(group.name);
-                return (
-                  <button
-                    type='button'
-                    key={`${group.id ?? ''}:${group.name}`}
-                    data-testid={isRole ? 'management-role-group' : undefined}
-                    aria-label={isRole ? text('system-insights.selectGroup', { name }) : name}
-                    aria-pressed={isRole ? pressed : undefined}
-                    disabled={loading || error || (isRole ? !onFilter : !onGroup)}
-                    className='grid min-w-0 grid-cols-[minmax(80px,1fr)_minmax(50px,2fr)_26px] items-center gap-3 rounded-md px-2 py-1 text-left text-xs hover:bg-muted/50 aria-pressed:bg-muted'
-                    onClick={() => {
-                      if (!isRole) {
-                        if (group.id) onGroup?.(group.id);
-                        return;
-                      }
-                      const next = pressed
-                        ? selectedGroups.filter((value) => value !== group.name)
-                        : [...selectedGroups, group.name];
-                      onFilter?.({ [groupKey]: next.length ? JSON.stringify(next) : undefined });
-                    }}
+              {(() => {
+                const groups = summary?.groups ?? [];
+                const labelCounts = new Map<string, number>();
+                for (const g of groups) {
+                  const lbl = groupName(g.name);
+                  labelCounts.set(lbl, (labelCounts.get(lbl) ?? 0) + 1);
+                }
+                return groups.map((group) => {
+                  const baseName = groupName(group.name);
+                  const isDup = (labelCounts.get(baseName) ?? 0) > 1 && group.name !== baseName;
+                  const displayName = isDup ? `${baseName} (${group.name})` : baseName;
+                  const pressed = selectedGroups.includes(group.name);
+                  return (
+                    <button
+                      type='button'
+                      key={`${group.id ?? ''}:${group.name}`}
+                      data-testid={isRole ? 'management-role-group' : undefined}
+                      aria-label={isRole ? text('system-insights.selectGroup', { name: baseName }) : displayName}
+                      aria-pressed={isRole ? pressed : undefined}
+                      disabled={loading || error || (isRole ? !onFilter : !onGroup)}
+                      className='grid min-w-0 grid-cols-[minmax(80px,1fr)_minmax(50px,2fr)_minmax(2rem,auto)] items-center gap-3 rounded-md px-2 py-1 text-left text-xs hover:bg-muted/50 aria-pressed:bg-muted'
+                      onClick={() => {
+                        if (!isRole) {
+                          if (group.id) onGroup?.(group.id);
+                          return;
+                        }
+                        const next = pressed
+                          ? selectedGroups.filter((value) => value !== group.name)
+                          : [...selectedGroups, group.name];
+                        onFilter?.({ [groupKey]: next.length ? JSON.stringify(next) : undefined });
+                      }}
+                    >
+                      <span className='min-w-0 truncate text-muted-foreground' title={displayName}>
+                        {displayName}
+                      </span>
+                      <span className='h-[7px] overflow-hidden rounded bg-muted'>
+                        <span
+                          className='block h-full rounded bg-primary'
+                          style={{ width: `${(100 * group.count) / maxGroup}%` }}
+                        />
+                      </span>
+                      <strong className='text-right font-medium tabular-nums'>{group.count}</strong>
+                    </button>
+                  );
+                });
+              })()}
+              {loading &&
+                !summary &&
+                Array.from({ length: 6 }, (_, index) => (
+                  <div
+                    key={index}
+                    aria-hidden='true'
+                    className='grid min-w-0 grid-cols-[minmax(80px,1fr)_minmax(50px,2fr)_minmax(2rem,auto)] items-center gap-3 px-2 py-1'
                   >
-                    <span className='min-w-0 wrap-anywhere text-muted-foreground'>{name}</span>
-                    <span className='h-[7px] overflow-hidden rounded bg-muted'>
-                      <span
-                        className='block h-full rounded bg-primary'
-                        style={{ width: `${(100 * group.count) / maxGroup}%` }}
-                      />
-                    </span>
-                    <strong className='text-right font-medium tabular-nums'>{group.count}</strong>
-                  </button>
-                );
-              })}
-              {loading && !summary && (
-                <div className='col-span-full mx-2 my-auto h-8 animate-pulse rounded bg-muted' />
-              )}
+                    <Skeleton className='h-3.5 w-4/5' />
+                    <Skeleton className='h-[7px] w-full' />
+                    <Skeleton className='ms-auto h-3.5 w-6' />
+                  </div>
+                ))}
               {!loading && !summary?.groups.length && (
                 <p className='col-span-full m-auto text-sm text-muted-foreground'>
                   {text('system-insights.noSummary')}
@@ -232,7 +261,13 @@ export default function ManagementOverview({
                       data-testid={`management-stat-${id === 'empty' ? 'empty-groups' : id}`}
                       className='mb-2 block text-[28px] font-semibold leading-tight tabular-nums'
                     >
-                      {loading || error ? '—' : value.toLocaleString()}
+                      {loading ? (
+                        <Skeleton className='h-8 w-16' />
+                      ) : error ? (
+                        '—'
+                      ) : (
+                        value.toLocaleString()
+                      )}
                     </strong>
                     <button
                       type='button'
@@ -318,83 +353,135 @@ export default function ManagementOverview({
       {resource === 'user' && (
         <div className='mt-5'>
           <h3 className='mb-3 font-medium'>{text('system-insights.userTrend')}</h3>
-          <div className='flex gap-1 overflow-x-auto pb-3' style={{ minHeight: 160 }}>
-            {(
-              summary?.trend ??
-              Array.from({ length: days }, (_, i) => ({
-                date: String(i),
-                count: 0,
-                recent_logged_in_users: 0,
-                from: 0,
-                to: 0
-              }))
-            ).map((day) => (
-              <div className='flex min-w-8 flex-1 flex-col items-center' key={day.date}>
-                <div className='flex h-28 w-full items-end justify-center gap-1'>
-                  {[false, true].map((login) => (
-                    <button
-                      key={String(login)}
-                      type='button'
-                      disabled={loading || !onFilter}
-                      aria-pressed={
-                        Number(filters[login ? 'last_logged_in_from' : 'created_from']) === day.from
-                      }
-                      data-testid={login ? undefined : 'management-day-' + day.date}
-                      aria-label={text(
-                        login ? 'system-insights.recentLoginDay' : 'system-insights.newUserDay',
-                        { date: day.date, count: login ? day.recent_logged_in_users : day.count }
-                      )}
-                      title={text(
-                        login ? 'system-insights.recentLoginDay' : 'system-insights.newUserDay',
-                        { date: day.date, count: login ? day.recent_logged_in_users : day.count }
-                      )}
-                      className={
-                        login
-                          ? 'w-2 rounded-t bg-emerald-500 focus:ring-2'
-                          : 'w-2 rounded-t bg-primary focus:ring-2'
-                      }
-                      style={{
-                        height: `${Math.max(3, (100 * (login ? day.recent_logged_in_users : day.count)) / maxDay)}%`
-                      }}
-                      onClick={() => selectDay(day, login)}
-                    />
-                  ))}
-                </div>
-                <span className='mt-2 text-xs'>{day.date.slice(5)}</span>
-              </div>
-            ))}
+          <div className='flex gap-1 pb-3' style={{ minHeight: 160 }}>
+            {loading && !summary
+              ? Array.from({ length: days }, (_, i) => {
+                  const showTick =
+                    days <= 14 || i === 0 || i === days - 1 || i % Math.ceil(days / 7) === 0;
+                  return (
+                    <div
+                      className='flex min-w-0 flex-1 flex-col items-center'
+                      key={i}
+                      aria-hidden='true'
+                    >
+                      <div className='flex h-28 w-full items-end justify-center gap-0.5'>
+                        <Skeleton
+                          className='w-1.5 max-w-2 flex-1 rounded-t'
+                          style={{ height: `${25 + ((i * 19) % 55)}%` }}
+                        />
+                        <Skeleton
+                          className='w-1.5 max-w-2 flex-1 rounded-t'
+                          style={{ height: `${20 + ((i * 29) % 50)}%` }}
+                        />
+                      </div>
+                      <span className='mt-2 h-4 text-xs'>
+                        {showTick ? <Skeleton className='h-3 w-8' /> : null}
+                      </span>
+                    </div>
+                  );
+                })
+              : (summary?.trend ?? []).map((day, index, list) => {
+                  const showTick =
+                    list.length <= 14 ||
+                    index === 0 ||
+                    index === list.length - 1 ||
+                    index % Math.ceil(list.length / 7) === 0;
+                  return (
+                    <div className='flex min-w-0 flex-1 flex-col items-center' key={day.date}>
+                      <div className='flex h-28 w-full items-end justify-center gap-0.5'>
+                        {[false, true].map((login) => (
+                          <button
+                            key={String(login)}
+                            type='button'
+                            disabled={loading || !onFilter}
+                            aria-pressed={
+                              Number(filters[login ? 'last_logged_in_from' : 'created_from']) ===
+                              day.from
+                            }
+                            data-testid={login ? undefined : 'management-day-' + day.date}
+                            aria-label={text(
+                              login
+                                ? 'system-insights.recentLoginDay'
+                                : 'system-insights.newUserDay',
+                              {
+                                date: day.date,
+                                count: login ? day.recent_logged_in_users : day.count
+                              }
+                            )}
+                            title={text(
+                              login
+                                ? 'system-insights.recentLoginDay'
+                                : 'system-insights.newUserDay',
+                              {
+                                date: day.date,
+                                count: login ? day.recent_logged_in_users : day.count
+                              }
+                            )}
+                            className={
+                              login
+                                ? 'w-1.5 max-w-2 flex-1 rounded-t bg-emerald-500 focus:ring-2'
+                                : 'w-1.5 max-w-2 flex-1 rounded-t bg-primary focus:ring-2'
+                            }
+                            style={{
+                              height: `${Math.max(3, (100 * (login ? day.recent_logged_in_users : day.count)) / maxDay)}%`
+                            }}
+                            onClick={() => selectDay(day, login)}
+                          />
+                        ))}
+                      </div>
+                      <span className='mt-2 h-4 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums'>
+                        {showTick ? day.date.slice(5) : ''}
+                      </span>
+                    </div>
+                  );
+                })}
           </div>
         </div>
       )}
       {resource === 'action' && (
         <div className='mt-4 grid max-h-40 gap-2 overflow-y-auto pe-1 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-6'>
-          {(summary?.groups ?? []).map((group) => (
-            <button
-              aria-label={text('system-insights.selectGroup', { name: groupName(group.name) })}
-              key={`${group.id ?? ''}:${group.name}`}
-              type='button'
-              disabled={loading || error || !onFilter}
-              aria-pressed={selectedGroups.includes(group.name)}
-              className='min-w-0 rounded-lg border p-2 text-start text-sm hover:bg-muted/50'
-              onClick={() => {
-                const next = selectedGroups.includes(group.name)
-                  ? selectedGroups.filter((value) => value !== group.name)
-                  : [...selectedGroups, group.name];
-                onFilter?.({ [groupKey]: next.length ? JSON.stringify(next) : undefined });
-              }}
-            >
-              <span className='flex justify-between gap-3'>
-                <span>{groupName(group.name)}</span>
-                <strong>{group.count}</strong>
-              </span>
-              <span className='mt-1 block h-1 overflow-hidden rounded bg-muted'>
-                <span
-                  className='block h-full rounded bg-primary'
-                  style={{ width: `${(100 * group.count) / maxGroup}%` }}
-                />
-              </span>
-            </button>
-          ))}
+          {loading && !summary
+            ? Array.from({ length: 6 }, (_, index) => (
+                <div key={index} className='rounded-lg border p-2' aria-hidden='true'>
+                  <div className='flex items-center justify-between gap-2'>
+                    <Skeleton className='h-4 w-2/3' />
+                    <Skeleton className='h-4 w-6' />
+                  </div>
+                  <Skeleton className='mt-1.5 h-1 w-full' />
+                </div>
+              ))
+            : (summary?.groups ?? []).map((group) => {
+                const name = groupName(group.name);
+                return (
+                  <button
+                    aria-label={text('system-insights.selectGroup', { name })}
+                    key={`${group.id ?? ''}:${group.name}`}
+                    type='button'
+                    disabled={loading || error || !onFilter}
+                    aria-pressed={selectedGroups.includes(group.name)}
+                    className='min-w-0 rounded-lg border p-2 text-start text-sm hover:bg-muted/50'
+                    onClick={() => {
+                      const next = selectedGroups.includes(group.name)
+                        ? selectedGroups.filter((value) => value !== group.name)
+                        : [...selectedGroups, group.name];
+                      onFilter?.({ [groupKey]: next.length ? JSON.stringify(next) : undefined });
+                    }}
+                  >
+                    <span className='flex items-center justify-between gap-2'>
+                      <span className='min-w-0 truncate' title={name}>
+                        {name}
+                      </span>
+                      <strong className='shrink-0 tabular-nums'>{group.count}</strong>
+                    </span>
+                    <span className='mt-1 block h-1 overflow-hidden rounded bg-muted'>
+                      <span
+                        className='block h-full rounded bg-primary'
+                        style={{ width: `${(100 * group.count) / maxGroup}%` }}
+                      />
+                    </span>
+                  </button>
+                );
+              })}
         </div>
       )}
     </section>

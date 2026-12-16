@@ -252,9 +252,11 @@ async function copy(value: string) {
 }
 
 .audit-detail-heading h3 {
+  min-width: 0;
   margin: 0;
   font-size: 16px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .audit-facts {
@@ -277,7 +279,7 @@ async function copy(value: string) {
 }
 
 .audit-avatar {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: color-mix(in srgb, hsl(var(--primary)) 14%, hsl(var(--card)));
 }
 

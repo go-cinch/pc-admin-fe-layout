@@ -2,6 +2,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useLocale } from '@/features/i18n/locale-context';
 import { type AdminRecord } from '@/features/admin/model';
 import { getPermissionCatalog, hydrateActions } from './service';
@@ -178,20 +179,41 @@ export default function PermissionDetail({
         </>
       )}
       {failed && (
-        <div role='alert'>
-          {pick('Unable to load permissions', '无法加载权限')}
-          <Button type='button' onClick={() => setRetry((value) => value + 1)}>
+        <div role='alert' className='flex items-center gap-3 rounded-lg border border-destructive/40 p-3'>
+          <span>{pick('Unable to load permissions', '无法加载权限')}</span>
+          <Button type='button' variant='outline' onClick={() => setRetry((value) => value + 1)}>
             {pick('Retry', '重试')}
           </Button>
         </div>
       )}
       {missing.filter((code) => !sources || visibleCodes.includes(code)).length > 0 && (
-        <p className='text-amber-600'>
+        <p className='text-amber-600 dark:text-amber-400'>
           {pick('Some revoked definitions cannot be displayed.', '部分已撤销的权限定义无法显示。')}
         </p>
       )}
       {loading ? (
-        <div className='h-64 animate-pulse rounded bg-muted' />
+        <div className='space-y-3 rounded-lg border p-4' aria-hidden='true'>
+          <div className='flex items-center gap-2'>
+            <Skeleton className='h-6 w-28' />
+            <Skeleton className='h-6 w-20' />
+          </div>
+          <div className='grid gap-4 md:grid-cols-[14rem_1fr]'>
+            <div className='space-y-2 border-e pe-3'>
+              {Array.from({ length: 4 }, (_, index) => (
+                <Skeleton key={index} className='h-8 w-full' />
+              ))}
+            </div>
+            <div className='space-y-3'>
+              <Skeleton className='h-5 w-36' />
+              <div className='flex flex-wrap gap-2'>
+                {Array.from({ length: 4 }, (_, index) => (
+                  <Skeleton key={index} className='h-7 w-20' />
+                ))}
+              </div>
+              <Skeleton className='h-20 w-full' />
+            </div>
+          </div>
+        </div>
       ) : (
         !failed &&
         catalog && (

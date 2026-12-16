@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from '@/components/ui/empty';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useEffect, useRef, useState } from 'react';
 import { useInboxFeed } from './use-inbox-feed';
@@ -141,13 +142,13 @@ export default function InboxFeed({
             }}
             className={cn('relative', target ? 'mt-3' : 'mt-5')}
           >
-            <input
+            <Input
               role='combobox'
               aria-autocomplete='list'
               aria-expanded={suggestOpen && options.length > 0}
               aria-label={text('msg.searchMessages')}
               placeholder={text('msg.searchMessages')}
-              className='h-[38px] w-full rounded-lg border bg-transparent px-3 text-sm'
+              className='h-9'
               value={f.draft}
               disabled={f.busy}
               onChange={(event) => {
@@ -175,9 +176,7 @@ export default function InboxFeed({
                 className='absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border bg-card p-2 shadow-lg'
                 role='listbox'
               >
-                {f.suggesting && (
-                  <div aria-busy='true' className='h-10 animate-pulse rounded bg-muted' />
-                )}
+                {f.suggesting && <Skeleton aria-busy='true' className='h-10 w-full' />}
                 {options.map((option) => (
                   <button
                     type='button'
@@ -290,7 +289,7 @@ export default function InboxFeed({
         ref={viewport}
         data-testid='inbox-scroll'
         className='min-h-0 flex-1 overflow-auto px-[18px] min-[601px]:px-7'
-        style={{ overflowAnchor: 'none', overscrollBehavior: 'contain', scrollbarGutter: 'stable' }}
+        style={{ overflowAnchor: 'none', overscrollBehavior: 'contain' }}
         aria-busy={f.loading || f.loadingMore}
         onScroll={() => {
           const node = viewport.current;

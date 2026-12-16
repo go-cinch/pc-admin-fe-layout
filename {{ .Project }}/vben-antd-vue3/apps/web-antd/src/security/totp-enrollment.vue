@@ -486,7 +486,7 @@ async function copyRecoveryCodes() {
 }
 
 .totp-step.is-current {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .is-current .totp-step-icon {
@@ -543,7 +543,7 @@ async function copyRecoveryCodes() {
   font: inherit;
   font-size: 12px;
   line-height: 1.6;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   cursor: pointer;
   background: transparent;
   border: 0;
@@ -877,7 +877,7 @@ async function copyRecoveryCodes() {
 }
 
 .totp-inline .totp-cancel {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: transparent;
   border-color: transparent;
   box-shadow: none;

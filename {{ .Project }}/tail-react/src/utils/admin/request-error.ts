@@ -12,6 +12,11 @@ export function notifyRequestFailure(message: string) {
     new CustomEvent("cinch-request-error", { detail: message }),
   );
 }
+export function notifyRequestSuccess(message: string) {
+  window.dispatchEvent(
+    new CustomEvent("cinch-request-success", { detail: message }),
+  );
+}
 export function isBadGatewayError(error: unknown) {
   return Boolean(
     error &&

@@ -35,6 +35,23 @@
     $t(
       `pc.audit.${({ status: 'httpStatus', operation: 'operationType', resource_type: 'resourceType', resource_id: 'resourceId' } as Record<string, string>)[key] ?? key}`
     )
+  function formatOperationType(operation: string) {
+    const key = `pc.audit.operationTypes.${operation}`
+    const translated = $t(key)
+    return translated === key ? operation.replace(/[_-]+/g, ' ') : translated
+  }
+  function formatModuleName(moduleName: string) {
+    const key = `pc.audit.modules.${moduleName}`
+    const translated = $t(key)
+    return translated === key ? moduleName.replace(/[_-]+/g, ' ') : translated
+  }
+  function formatDetailValue(event: AuditEvent, key: string) {
+    if (key === 'operation' && event.operation) return formatOperationType(event.operation)
+    if ((key === 'module' || key === 'resource_type') && event[key])
+      return formatModuleName(String(event[key]))
+    if (key === 'duration_ms' && event.duration_ms != null) return `${event.duration_ms} ms`
+    return event[key as keyof AuditEvent] ?? '—'
+  }
   async function copy(value: string) {
     try {
       await navigator.clipboard.writeText(value)
@@ -65,7 +82,29 @@
           :aria-label="$t('pc.audit.closeDetail')"
           @click="emit('close')"
           ><ArtSvgIcon icon="lucide:x" /></ElButton></div></header
-    ><ElSkeleton v-if="loading" animated :rows="8" /><ElAlert
+    ><div v-if="loading" class="audit-detail-skeleton" aria-hidden="true">
+      <ElSkeleton animated>
+        <template #template>
+          <ElSkeletonItem variant="rect" style="width: 64px; height: 24px; border-radius: 4px" />
+          <ElSkeletonItem variant="text" style="width: 150px; height: 12px; margin-top: 10px" />
+          <div class="facts">
+            <template v-for="idx in 6" :key="idx">
+              <ElSkeletonItem variant="text" style="width: 64px; height: 14px" />
+              <ElSkeletonItem variant="text" style="width: 82%; height: 14px" />
+            </template>
+          </div>
+          <ElSkeletonItem variant="text" style="width: 72px; height: 13px; margin: 12px 0 6px" />
+          <ElSkeletonItem variant="rect" style="width: 100%; height: 34px; border-radius: 6px" />
+          <ElSkeletonItem variant="text" style="width: 72px; height: 13px; margin: 14px 0 6px" />
+          <ElSkeletonItem variant="rect" style="width: 100%; height: 34px; border-radius: 6px" />
+          <div class="investigation" style="margin-top: 18px">
+            <ElSkeletonItem variant="rect" style="width: 76px; height: 26px; border-radius: 4px" />
+            <ElSkeletonItem variant="rect" style="width: 76px; height: 26px; border-radius: 4px" />
+            <ElSkeletonItem variant="rect" style="width: 56px; height: 26px; border-radius: 4px" />
+          </div>
+        </template>
+      </ElSkeleton>
+    </div><ElAlert
       v-else-if="error"
       type="error"
       :closable="false"
@@ -86,9 +125,7 @@
           :key="key"
           ><dt>{{ label(key) }}</dt
           ><dd :data-testid="key === 'resource_id' ? 'audit-resource-id' : undefined">{{
-            key === 'operation' && event.operation
-              ? $t(`pc.audit.operationTypes.${event.operation}`)
-              : (event[key] ?? '—')
+            formatDetailValue(event, key)
           }}</dd></template
         ></dl
       >
@@ -139,9 +176,10 @@
           <template #icon><ArtSvgIcon icon="lucide:link" /></template>
           {{ $t('pc.audit.samePath') }}
         </ElButton
-        ><ElButton size="small" @click="emit('related', 'ip', event.ip)">{{
-          $t('pc.audit.ip')
-        }}</ElButton></div
+        ><ElButton size="small" @click="emit('related', 'ip', event.ip)">
+          <template #icon><ArtSvgIcon icon="lucide:network" /></template>
+          {{ $t('pc.audit.ip') }}
+        </ElButton></div
       ></template
     ><ElEmpty v-else :image-size="50" :description="$t('pc.audit.selectRecord')"
   /></section>

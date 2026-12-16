@@ -33,15 +33,23 @@
   })
 
   // 使用新的图表组件抽象
-  const { chartRef, isDark, getAnimationConfig, getTooltipStyle } = useChartComponent({
-    props,
-    checkEmpty: () => {
-      return !props.data?.length || props.data.every((item) => item.value.every((val) => val === 0))
-    },
-    watchSources: [() => props.data, () => props.indicator, () => props.colors],
-    generateOptions: (): EChartsOption => {
-      return {
-        tooltip: props.showTooltip ? getTooltipStyle('item') : undefined,
+  const { chartRef, isDark, getAnimationConfig, getTooltipStyle, getLegendStyle } =
+    useChartComponent({
+      props,
+      checkEmpty: () => {
+        return !props.data?.length || props.data.every((item) => item.value.every((val) => val === 0))
+      },
+      watchSources: [
+        () => props.data,
+        () => props.indicator,
+        () => props.colors,
+        () => props.showLegend,
+        () => props.legendPosition
+      ],
+      generateOptions: (): EChartsOption => {
+        return {
+          tooltip: props.showTooltip ? getTooltipStyle('item') : undefined,
+          legend: props.showLegend ? getLegendStyle(props.legendPosition) : undefined,
         radar: {
           indicator: props.indicator,
           center: ['50%', '50%'],

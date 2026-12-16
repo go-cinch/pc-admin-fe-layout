@@ -372,11 +372,7 @@ onBeforeUnmount(() => {
 }
 
 .permission-provenance :deep(.ant-segmented-item-selected) {
-  color: hsl(var(--primary));
-}
-
-.dark .permission-provenance :deep(.ant-segmented-item-selected) {
-  color: hsl(var(--primary-400));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .permission-provenance :deep(.ant-segmented-item:has(input:focus-visible)) {

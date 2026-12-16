@@ -196,9 +196,9 @@
       @create="edit()"
     />
     <section class="catalog-group-detail">
-      <Alert v-if="failed" type="error" show-icon :message="$t('action-editor.groupCountsFailed')"
+      <Alert v-if="failed" type="warning" show-icon :message="$t('action-editor.groupCountsFailed')"
         ><template #action
-          ><Button size="small" @click="refreshCounts">{{ $t('common.retry') }}</Button></template
+          ><Button size="small" @click="refreshCounts">{{ $t('developer.retry') }}</Button></template
         ></Alert
       >
       <template v-if="editing">

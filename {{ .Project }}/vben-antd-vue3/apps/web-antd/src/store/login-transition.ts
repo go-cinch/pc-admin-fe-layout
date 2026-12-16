@@ -14,6 +14,10 @@ export function registerLoginTransition(
   };
 }
 
+export function hasLoginTransition() {
+  return Boolean(transition && transition.timeoutMs > 0);
+}
+
 export async function playLoginTransition() {
   const current = transition;
   if (!current) return;

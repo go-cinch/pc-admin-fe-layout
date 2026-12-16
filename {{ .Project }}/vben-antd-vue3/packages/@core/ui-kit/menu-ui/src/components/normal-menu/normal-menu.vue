@@ -135,7 +135,7 @@ function menuIcon(menu: MenuRecordRaw) {
 }
 
 .vben-normal-menu__item:not(.is-active):hover {
-  @apply bg-heavy text-primary dark:bg-accent dark:text-foreground;
+  @apply bg-heavy text-primary-text dark:bg-accent dark:text-foreground;
 }
 
 .vben-normal-menu__item:hover .vben-normal-menu__icon {

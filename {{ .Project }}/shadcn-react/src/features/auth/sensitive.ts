@@ -13,7 +13,9 @@ export function sensitiveTarget(method: string, path: string) {
     (method === 'PATCH' && /^\/mail-template\/\d+$/.test(route))
   )
     return false;
-  return /^\/(?:mail-template|dictionary|action|role|user-group|user)(?:\/|$)/.test(route);
+  return /^\/(?:metadata|mail-template|dictionary|action|role|user-group|user)(?:\/|$)/.test(
+    route
+  );
 }
 
 export interface Methods {
@@ -24,6 +26,7 @@ export interface Methods {
 export type VerifiedRequest = (proof: Record<string, string>) => Promise<Response>;
 export type Prompt = (methods: Methods, send: VerifiedRequest) => Promise<Response>;
 let prompt: Prompt | undefined;
+let activeVerification: Promise<void> | undefined;
 export function registerPrompt(handler: Prompt) {
   prompt = handler;
   return () => {
@@ -39,7 +42,29 @@ export async function sendSensitiveRequest(send: VerifiedRequest, force = false)
   if (!force && (grant.expired_at ?? 0) > server_time) return send({});
   if (!methods.email && !methods.totp && !force) return send({});
   if (!prompt || (!methods.email && !methods.totp)) throw new Error('Verification unavailable');
-  return prompt(methods, send);
+  if (activeVerification) {
+    await activeVerification;
+    return send({});
+  }
+  let resolveWait!: () => void;
+  let rejectWait!: (err: unknown) => void;
+  const gate = new Promise<void>((resolve, reject) => {
+    resolveWait = resolve;
+    rejectWait = reject;
+  });
+  activeVerification = gate;
+  try {
+    if (typeof window !== 'undefined')
+      window.dispatchEvent(new Event('go-cinch-sensitive-prompt'));
+    const response = await prompt(methods, send);
+    resolveWait();
+    return response;
+  } catch (err) {
+    rejectWait(err);
+    throw err;
+  } finally {
+    if (activeVerification === gate) activeVerification = undefined;
+  }
 }
 export async function sensitiveEmailStatus() {
   const data = await request<{ server_time: number; email_code: Omit<EmailTicket, 'server_time'> }>(

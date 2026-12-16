@@ -14,12 +14,13 @@ import { preferences, usePreferences } from '@vben/preferences';
 import { useAccessStore, useUserStore } from '@vben/stores';
 import { userCache } from '@vben/utils/cache';
 
-import { App, Button, ConfigProvider, theme } from 'ant-design-vue';
+import { App, Button, ConfigProvider } from 'ant-design-vue';
 
 import { $t, antdLocale } from '#/locales';
 import { sessionRetryTarget } from '#/router/guard';
 import VerificationDialog from '#/security/verification-dialog.vue';
 import { useAuthStore } from '#/store';
+import { buildAntdThemeConfig } from '#/theme/antd-theme';
 import LoginForm from '#/views/_core/authentication/login.vue';
 
 defineOptions({ name: 'App' });
@@ -121,58 +122,31 @@ watch(
   { immediate: true },
 );
 
-function readableDarkAccent(hslColor: string, minLightness = 64): string {
-  const match = hslColor.match(
-    /^hsl\(\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%\s*\)$/i,
-  );
-  if (!match) return hslColor;
-  const [, h, s, l] = match;
-  return Number(l) < minLightness ? `hsl(${h} ${s}% ${minLightness}%)` : hslColor;
-}
+const tokenTheme = computed(() =>
+  buildAntdThemeConfig({
+    compact: preferences.app.compact,
+    isDark: isDark.value,
+    tokens,
+  }),
+);
 
-const tokenTheme = computed(() => {
-  const algorithm = isDark.value
-    ? [theme.darkAlgorithm]
-    : [theme.defaultAlgorithm];
-
-  // antd 紧凑模式算法
-  if (preferences.app.compact) {
-    algorithm.push(theme.compactAlgorithm);
-  }
-
-  if (!isDark.value) {
-    return {
-      algorithm,
-      token: tokens,
-    };
-  }
-
-  const darkAccent = readableDarkAccent(tokens.colorPrimary, 64);
-  const darkAccentHover = readableDarkAccent(tokens.colorPrimary, 72);
-  const darkAccentActive = readableDarkAccent(tokens.colorPrimary, 58);
-  return {
-    algorithm,
-    token: {
-      ...tokens,
-      colorLink: darkAccent,
-      colorLinkHover: darkAccentHover,
-      colorLinkActive: darkAccentActive,
-      colorTextDisabled: 'rgba(242, 242, 242, 0.45)',
-    },
-    components: {
-      Button: {
-        colorLink: darkAccent,
-        colorLinkHover: darkAccentHover,
-        colorLinkActive: darkAccentActive,
-      },
-      Tabs: {
-        colorPrimary: darkAccent,
-        colorPrimaryHover: darkAccentHover,
-        colorPrimaryActive: darkAccentActive,
-      },
-    },
-  };
-});
+watch(
+  () => ({
+    accentActive: tokenTheme.value.token.colorPrimaryTextActive,
+    accentHover: tokenTheme.value.token.colorPrimaryTextHover,
+    accentText: tokenTheme.value.token.colorPrimaryText,
+    fg: tokenTheme.value.components.Button.colorTextLightSolid,
+  }),
+  ({ accentActive, accentHover, accentText, fg }) => {
+    if (typeof document === 'undefined') return;
+    const style = document.documentElement.style;
+    if (fg) style.setProperty('--antd-primary-foreground', fg);
+    if (accentText) style.setProperty('--antd-accent-text', accentText);
+    if (accentHover) style.setProperty('--antd-accent-hover', accentHover);
+    if (accentActive) style.setProperty('--antd-accent-active', accentActive);
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -262,6 +236,18 @@ const tokenTheme = computed(() => {
       <AuthenticationLoginExpiredModal v-model:open="access.loginExpired">
         <LoginForm v-if="access.loginExpired" />
       </AuthenticationLoginExpiredModal>
+      <div
+        v-if="authStore.postLoginLoading"
+        class="global-auth-loading"
+        role="status"
+        aria-live="polite"
+        data-testid="global-auth-loading"
+      >
+        <div class="global-auth-loading__cube" aria-hidden="true"></div>
+        <div v-if="brandName" class="global-auth-loading__title">
+          {{ brandName }}
+        </div>
+      </div>
       <VerificationDialog />
     </App>
   </ConfigProvider>
@@ -302,7 +288,7 @@ const tokenTheme = computed(() => {
   box-shadow: 0 12px 36px rgb(0 0 0 / 16%);
 }
 
-:global(html:not(.dark)) .session-recovery-card {
+:global(html:not(.dark) .session-recovery-card) {
   box-shadow: 0 12px 36px rgb(15 23 42 / 7%);
 }
 
@@ -340,5 +326,93 @@ const tokenTheme = computed(() => {
   font-size: 14px;
   font-weight: 550;
   border-radius: 8px;
+}
+
+.global-auth-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  align-items: center;
+  justify-content: center;
+  color: hsl(var(--foreground));
+  background: hsl(var(--background));
+}
+
+.global-auth-loading__cube {
+  position: relative;
+  width: 48px;
+  height: 48px;
+}
+
+.global-auth-loading__cube::before {
+  position: absolute;
+  top: 58px;
+  left: 0;
+  width: 48px;
+  height: 5px;
+  content: '';
+  background: hsl(var(--primary-solid, var(--primary)) / 28%);
+  border-radius: 50%;
+  animation: global-auth-shadow 0.5s linear infinite;
+}
+
+.global-auth-loading__cube::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  background: hsl(var(--primary-solid, var(--primary)));
+  border-radius: 6px;
+  animation: global-auth-jump 0.5s linear infinite;
+}
+
+.global-auth-loading__title {
+  margin-top: 12px;
+  font-size: 20px;
+  font-weight: 700;
+  color: hsl(var(--foreground));
+}
+
+@keyframes global-auth-jump {
+  15% {
+    border-bottom-right-radius: 4px;
+  }
+
+  25% {
+    transform: translateY(9px) rotate(22.5deg);
+  }
+
+  50% {
+    border-bottom-right-radius: 40px;
+    transform: translateY(18px) scale(1, 0.9) rotate(45deg);
+  }
+
+  75% {
+    transform: translateY(9px) rotate(67.5deg);
+  }
+
+  100% {
+    transform: translateY(0) rotate(90deg);
+  }
+}
+
+@keyframes global-auth-shadow {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+
+  50% {
+    transform: scale(1.2, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .global-auth-loading__cube::before,
+  .global-auth-loading__cube::after {
+    animation: none;
+  }
 }
 </style>

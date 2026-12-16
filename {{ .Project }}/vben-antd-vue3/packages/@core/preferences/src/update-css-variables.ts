@@ -2,11 +2,34 @@ import type { Preferences } from './types';
 
 import {
   convertToHslCssVar,
+  ensureReadableAccent,
+  ensureSolidButtonPrimary,
   generatorColorVariables,
+  mixSurfaceTint,
+  pickReadableForeground,
 } from '@vben-core/shared/color';
 import { updateCSSVariables as executeUpdateCSSVariables } from '@vben-core/shared/utils';
 
 import { BUILT_IN_THEME_PRESETS } from './constants';
+
+let modeSwitchRaf1 = 0;
+let modeSwitchRaf2 = 0;
+
+function freezeInstantModeSwitch(root: HTMLElement) {
+  if (typeof window === 'undefined' || root.classList.contains('theme-transitioning')) {
+    return;
+  }
+  root.classList.add('theme-mode-switching');
+  if (modeSwitchRaf1) window.cancelAnimationFrame(modeSwitchRaf1);
+  if (modeSwitchRaf2) window.cancelAnimationFrame(modeSwitchRaf2);
+  modeSwitchRaf1 = window.requestAnimationFrame(() => {
+    modeSwitchRaf1 = 0;
+    modeSwitchRaf2 = window.requestAnimationFrame(() => {
+      modeSwitchRaf2 = 0;
+      root.classList.remove('theme-mode-switching');
+    });
+  });
+}
 
 /**
  * 更新主题的 CSS 变量以及其他 CSS 变量
@@ -26,6 +49,10 @@ function updateCSSVariables(preferences: Preferences) {
   // html 设置 dark 类
   if (Reflect.has(theme, 'mode')) {
     const dark = isDarkTheme(mode);
+    const wasDark = root.classList.contains('dark');
+    if (wasDark !== dark) {
+      freezeInstantModeSwitch(root);
+    }
     root.classList.toggle('dark', dark);
   }
 
@@ -124,6 +151,72 @@ function updateMainColorVariables(
       document.documentElement.style.setProperty(targetVar, colorValue);
     }
   });
+
+  const effectivePrimary = builtinPrimary || colorPrimary;
+  if (effectivePrimary) {
+    const dark = isDarkTheme(preference.theme.mode);
+    // Use both elevated neutral surface and 15%~18% primary-tinted pill surface
+    // so --primary-text stays >= 4.65:1 on cards, tabs, segmented pills,
+    // sidebar active items, and tinted avatars alike.
+    const baseSurface = dark ? '#1d1f23' : '#ffffff';
+    const surfaceBg = dark ? '#2e3033' : '#f4f4f5';
+    const tintedSurfaceBg = mixSurfaceTint(
+      effectivePrimary,
+      baseSurface,
+      dark ? 22 : 18,
+    );
+    const ensureOnAll = (minContrast: number) =>
+      ensureReadableAccent(
+        ensureReadableAccent(
+          ensureReadableAccent(effectivePrimary, baseSurface, minContrast),
+          surfaceBg,
+          minContrast,
+        ),
+        tintedSurfaceBg,
+        minContrast,
+      );
+    const solidPrimary = ensureSolidButtonPrimary(effectivePrimary, {
+      dark: '#18181b',
+      light: '#ffffff',
+      minContrast: 4.6,
+      surface: baseSurface,
+    });
+    const solidPrimaryForeground = pickReadableForeground(solidPrimary, {
+      dark: '#18181b',
+      light: '#ffffff',
+    });
+    const primaryForeground = pickReadableForeground(effectivePrimary, {
+      dark: '#18181b',
+      light: '#ffffff',
+    });
+    const primaryText = ensureOnAll(5.0);
+    const primaryTextHover = ensureOnAll(dark ? 5.8 : 5.6);
+    const primaryTextActive = ensureOnAll(dark ? 5.2 : 6.2);
+    document.documentElement.style.setProperty(
+      '--primary-foreground',
+      convertToHslCssVar(primaryForeground, 2),
+    );
+    document.documentElement.style.setProperty(
+      '--primary-solid',
+      convertToHslCssVar(solidPrimary, 2),
+    );
+    document.documentElement.style.setProperty(
+      '--primary-solid-foreground',
+      convertToHslCssVar(solidPrimaryForeground, 2),
+    );
+    document.documentElement.style.setProperty(
+      '--primary-text',
+      convertToHslCssVar(primaryText, 2),
+    );
+    document.documentElement.style.setProperty(
+      '--primary-text-hover',
+      convertToHslCssVar(primaryTextHover, 2),
+    );
+    document.documentElement.style.setProperty(
+      '--primary-text-active',
+      convertToHslCssVar(primaryTextActive, 2),
+    );
+  }
 
   executeUpdateCSSVariables(colorVariables);
 }

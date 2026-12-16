@@ -42,6 +42,7 @@ import { messagePermissions } from '@/features/messages/permissions';
 import { useLocale } from '@/features/i18n/locale-context';
 import { LanguageMenu, LanguageMenuItems } from '@/features/i18n/language-menu';
 import { TimezonePicker } from '@/features/preferences/timezone';
+import { useTheme } from 'next-themes';
 import { usePreferences } from '@/features/preferences/context';
 import { toast } from 'sonner';
 import { useCopyright } from '@/features/preferences/copyright-context';
@@ -83,6 +84,11 @@ export default function Header() {
   const { isMobile, toggleSidebar } = useSidebar();
 
   const { settings, change, reset } = usePreferences();
+  const { theme: resolvedColorMode } = useTheme();
+  const effectiveThemeMode =
+    settings.theme?.mode ??
+    (resolvedColorMode === 'dark' ? 'dark' : resolvedColorMode === 'light' ? 'light' : 'auto');
+  const effectiveLayout = settings.app?.layout ?? 'sidebar-nav';
   const defaultSize = useDefaultPageSize();
   const { preferences: copyright, update: updateCopyright } = useCopyright();
 
@@ -255,7 +261,7 @@ export default function Header() {
           >
             <nav
               aria-label={pick('Preference sections', '偏好设置分区')}
-              className='grid grid-cols-5 rounded-md border bg-muted p-1'
+              className='no-scrollbar flex items-center gap-1 overflow-x-auto rounded-md border bg-muted p-1'
             >
               {[
                 ['appearance', pick('Appearance', '外观')],
@@ -268,7 +274,7 @@ export default function Header() {
                   key={section}
                   variant='ghost'
                   size='sm'
-                  className='px-0 data-[selected=true]:bg-background'
+                  className='shrink-0 px-2.5 text-xs whitespace-nowrap data-[selected=true]:bg-background'
                   aria-current={selectedSection === section ? 'location' : undefined}
                   data-selected={selectedSection === section}
                   onClick={() => {
@@ -291,8 +297,12 @@ export default function Header() {
                   key={mode}
                   size='sm'
                   variant='outline'
-                  className='h-16 flex-col gap-1 px-1 aria-pressed:border-primary aria-pressed:bg-primary/10'
-                  aria-pressed={settings.theme?.mode === mode}
+                  className={cn(
+                    'h-16 flex-col gap-1 px-1',
+                    effectiveThemeMode === mode &&
+                      'border-primary! bg-primary/10! font-medium text-primary'
+                  )}
+                  aria-pressed={effectiveThemeMode === mode}
                   onClick={() => change({ theme: { mode } })}
                 >
                   {mode === 'dark' ? (
@@ -339,8 +349,12 @@ export default function Header() {
                   type='button'
                   key={layout}
                   variant='outline'
-                  className='h-16 flex-col gap-1 aria-pressed:border-primary aria-pressed:bg-primary/10'
-                  aria-pressed={settings.app?.layout === layout}
+                  className={cn(
+                    'h-16 flex-col gap-1',
+                    effectiveLayout === layout &&
+                      'border-primary! bg-primary/10! font-medium text-primary'
+                  )}
+                  aria-pressed={effectiveLayout === layout}
                   onClick={() => change({ app: { layout } })}
                 >
                   {layout === 'full-content' ? <Icons.maximize /> : <Icons.panelLeft />}
@@ -430,10 +444,7 @@ export default function Header() {
           </section>
           <section id='preferences-general' className='grid scroll-mt-12 gap-3 border-t px-1 py-4'>
             <h3 className='text-base font-semibold'>{pick('General', '通用')}</h3>
-            <div className='flex items-center justify-between gap-2'>
-              <span>{pick('Timezone', '时区')}</span>
-              <TimezonePicker />
-            </div>
+            <TimezonePicker settingsEntry />
           </section>
           <section id='preferences-custom' className='grid scroll-mt-12 gap-3 border-t px-1 py-4'>
             <h3 className='text-base font-semibold'>shadcn/ui</h3>
@@ -534,7 +545,7 @@ export default function Header() {
       {preferencesPanel}
       <header
         role='banner'
-        className='sticky top-0 z-20 flex h-[50px] shrink-0 items-center justify-between gap-2 border-b bg-background/85 px-2 backdrop-blur-md'
+        className='sticky top-0 z-30 flex h-[50px] shrink-0 items-center justify-between gap-2 border-b bg-background px-2'
       >
         <div className='flex min-w-0 items-center gap-2'>
           {settings.sidebar?.enable !== false && (
@@ -557,7 +568,7 @@ export default function Header() {
             </div>
           )}
         </div>
-        <div className='flex min-w-0 items-center gap-1 overflow-x-auto'>
+        <div className='flex shrink-0 items-center gap-1'>
           {widgetOrder.map((key) => (
             <React.Fragment key={key}>{headerWidgets[key]}</React.Fragment>
           ))}

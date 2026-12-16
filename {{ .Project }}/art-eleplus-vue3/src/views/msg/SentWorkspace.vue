@@ -44,7 +44,53 @@
   }
 </script>
 <template>
-  <ElSkeleton v-if="loading && !rows.length && !selected" animated :rows="12" /><ElEmpty
+  <div
+    v-if="loading && !rows.length && !selected"
+    class="sent-workspace"
+    :class="{ 'sent-bordered': bordered }"
+    aria-busy="true"
+  >
+    <section class="sent-list" aria-hidden="true">
+      <header>
+        <ElSkeleton animated style="display: contents">
+          <template #template>
+            <ElSkeletonItem variant="text" style="width: 110px; height: 16px" />
+            <ElSkeletonItem variant="text" style="width: 56px; height: 13px" />
+          </template>
+        </ElSkeleton>
+      </header>
+      <article v-for="idx in 5" :key="idx">
+        <ElSkeleton animated style="display: block; width: 100%">
+          <template #template>
+            <div class="sent-tags" style="margin-bottom: 10px">
+              <ElSkeletonItem variant="rect" style="width: 48px; height: 20px; border-radius: 4px" />
+              <ElSkeletonItem variant="rect" style="width: 56px; height: 20px; border-radius: 4px" />
+            </div>
+            <ElSkeletonItem variant="text" style="width: 78%; height: 16px; margin-bottom: 8px" />
+            <ElSkeletonItem variant="text" style="width: 92%; height: 12px; margin-bottom: 10px" />
+            <ElSkeletonItem variant="text" style="width: 120px; height: 11px" />
+          </template>
+        </ElSkeleton>
+      </article>
+    </section>
+    <section class="sent-preview" aria-hidden="true">
+      <ElSkeleton animated>
+        <template #template>
+          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 20px">
+            <ElSkeletonItem variant="circle" style="width: 18px; height: 18px" />
+            <ElSkeletonItem variant="text" style="width: 96px; height: 15px" />
+          </div>
+          <ElSkeletonItem variant="rect" style="width: 64px; height: 24px; border-radius: 4px" />
+          <ElSkeletonItem variant="text" style="width: 66%; height: 24px; margin: 18px 0 12px" />
+          <ElSkeletonItem variant="text" style="width: 54%; height: 12px; margin-bottom: 24px" />
+          <ElSkeletonItem variant="text" style="width: 100%; height: 14px; margin-bottom: 10px" />
+          <ElSkeletonItem variant="text" style="width: 94%; height: 14px; margin-bottom: 10px" />
+          <ElSkeletonItem variant="text" style="width: 76%; height: 14px; margin-bottom: 24px" />
+          <ElSkeletonItem variant="rect" style="width: 100%; height: 84px; border-radius: 6px" />
+        </template>
+      </ElSkeleton>
+    </section>
+  </div><ElEmpty
     v-else-if="!rows.length && !selected"
     :description="text('empty')"
     :image-size="100"
@@ -115,7 +161,19 @@
           <ArtSvgIcon icon="lucide:panel-right-open" />
         </ElButton>
       </header
-      ><ElSkeleton v-if="detailLoading" animated :rows="10" /><ElAlert
+      ><div v-if="detailLoading" class="sent-preview-skeleton" aria-hidden="true">
+        <ElSkeleton animated>
+          <template #template>
+            <ElSkeletonItem variant="rect" style="width: 64px; height: 24px; border-radius: 4px" />
+            <ElSkeletonItem variant="text" style="width: 68%; height: 24px; margin: 18px 0 12px" />
+            <ElSkeletonItem variant="text" style="width: 52%; height: 12px; margin-bottom: 24px" />
+            <ElSkeletonItem variant="text" style="width: 100%; height: 14px; margin-bottom: 10px" />
+            <ElSkeletonItem variant="text" style="width: 92%; height: 14px; margin-bottom: 10px" />
+            <ElSkeletonItem variant="text" style="width: 74%; height: 14px; margin-bottom: 24px" />
+            <ElSkeletonItem variant="rect" style="width: 100%; height: 84px; border-radius: 6px" />
+          </template>
+        </ElSkeleton>
+      </div><ElAlert
         v-else-if="detailError"
         type="error"
         :closable="false"
@@ -182,7 +240,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    z-index: 1;
+    z-index: 10;
     background: var(--el-bg-color);
     padding: 14px;
     border-bottom: 1px solid var(--el-border-color);
@@ -190,6 +248,7 @@
   .sent-sticky .sent-list > header {
     position: sticky;
     top: 0;
+    z-index: 10;
   }
   .sent-list > header small {
     color: var(--el-text-color-secondary);
@@ -205,6 +264,10 @@
   .sent-striped .sent-list article:nth-of-type(even) {
     background: var(--el-fill-color-lighter);
   }
+  .sent-workspace .sent-list article:has(button[aria-pressed='true']) {
+    background: var(--el-color-primary-light-9);
+    box-shadow: inset 3px 0 0 var(--el-color-primary);
+  }
   .sent-list article button {
     flex: 1;
     min-width: 0;
@@ -215,7 +278,7 @@
     cursor: pointer;
   }
   .sent-list article button[aria-pressed='true'] {
-    color: var(--el-color-primary);
+    color: var(--art-primary-text, var(--el-color-primary));
   }
   .sent-tags {
     display: flex;

@@ -41,11 +41,11 @@ const Button: React.FC<ButtonProps> = ({
   // Variant Classes
   const variantClasses = {
     danger:
-      "bg-white text-error-500 ring-1 ring-inset ring-error-500 hover:bg-error-50 dark:bg-gray-800 dark:text-error-400 dark:ring-error-500",
+      "bg-white text-error-600 ring-1 ring-inset ring-error-500 hover:bg-error-50 disabled:hover:bg-white dark:bg-gray-800 dark:text-error-400 dark:ring-error-500/80 dark:disabled:hover:bg-gray-800",
     primary:
-      "bg-brand-500 text-white shadow-theme-xs hover:bg-brand-600 disabled:bg-brand-300",
+      "bg-[var(--color-brand-solid,var(--color-brand-500))] text-[var(--color-brand-fg,#ffffff)] shadow-theme-xs hover:bg-[var(--color-brand-solid-hover,var(--color-brand-600))] disabled:opacity-65 disabled:shadow-none",
     outline:
-      "bg-white text-gray-700 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-400 dark:ring-gray-700 dark:hover:bg-white/3 dark:hover:text-gray-300",
+      "bg-white text-gray-700 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 disabled:hover:bg-white dark:bg-gray-800 dark:text-gray-300 dark:ring-gray-700 dark:hover:bg-white/5 dark:hover:text-gray-200 dark:disabled:hover:bg-gray-800",
   };
 
   return (
@@ -55,10 +55,14 @@ const Button: React.FC<ButtonProps> = ({
       aria-label={ariaLabel}
       aria-keyshortcuts={ariaKeyShortcuts}
       onKeyDown={onKeyDown}
-      className={`inline-flex items-center justify-center gap-2 font-medium transition ${size === "compact" ? "" : "rounded-lg"} ${className} ${
+      className={`inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition ${size === "compact" ? "" : "rounded-lg"} ${className} ${
         sizeClasses[size]
       } ${variantClasses[variant]} ${
-        disabled ? "cursor-not-allowed opacity-50" : ""
+        disabled
+          ? variant === "primary"
+            ? "cursor-not-allowed"
+            : "cursor-not-allowed opacity-50"
+          : ""
       }`}
       onClick={onClick}
       disabled={disabled}

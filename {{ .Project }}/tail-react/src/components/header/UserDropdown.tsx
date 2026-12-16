@@ -48,7 +48,7 @@ export default function UserDropdown({
           <Avatar alt={user?.username || ""} size="large" status="online" className="shrink-0" />
           <div className="min-w-0">
             <p className="mb-1 break-all text-sm font-medium">{user?.username}</p>
-            <p className="text-xs text-gray-500 dark:text-gray-400">{t("app.name")}</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400">{t("app.shortName")}</p>
           </div>
         </div>
         <Link

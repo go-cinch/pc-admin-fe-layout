@@ -24,7 +24,11 @@ export interface EmailProof {
 }
 interface Prompt {
   methods: Methods
-  verify: (code: string, email?: EmailProof) => Promise<void>
+  verify: (
+    code: string,
+    email?: EmailProof,
+    onVerified?: () => Promise<void>
+  ) => Promise<void>
   cancel: () => void
 }
 export const sensitivePrompt = shallowRef<Prompt>()
@@ -80,6 +84,7 @@ export function installSensitiveOperations(client: AxiosInstance) {
     }
     sensitivePrompt.value?.cancel()
     let result: AxiosResponse | undefined
+    let settled = false
     let resolve!: () => void, reject!: (cause: unknown) => void
     const done = new Promise<void>((yes, no) => {
       resolve = yes
@@ -90,9 +95,13 @@ export function installSensitiveOperations(client: AxiosInstance) {
     sensitivePrompt.value = {
       methods,
       cancel() {
+        if (settled) {
+          resolve()
+          return
+        }
         reject(new DOMException('Verification cancelled', 'AbortError'))
       },
-      async verify(code, email) {
+      async verify(code, email, onVerified) {
         assertOwner()
         const headers: Record<string, string> = {}
         if (email) {
@@ -106,6 +115,8 @@ export function installSensitiveOperations(client: AxiosInstance) {
         } else headers['X-TOTP-Code'] = code
         try {
           result = await replay(headers)
+          settled = true
+          await onVerified?.()
           resolve()
         } catch (error: any) {
           if (!isVerificationFailure(error.response?.data?.error_code)) reject(error)

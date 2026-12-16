@@ -1,3 +1,4 @@
+import { clearUserInfoCache } from "./auth";
 import { jsonRequest } from "./client";
 
 export const preferenceClient = "tail_pc";
@@ -71,8 +72,10 @@ export interface TailPreferences {
 export interface PreferenceResponse {
   ui_preferences: { tail_pc: TailPreferences };
 }
-export function patchPreferences(patch: PreferencePatch) {
-  return jsonRequest<PreferenceResponse>("/info", "PATCH", {
+export async function patchPreferences(patch: PreferencePatch) {
+  const response = await jsonRequest<PreferenceResponse>("/info", "PATCH", {
     metadata: { ui_preferences: { [preferenceClient]: patch } },
   });
+  clearUserInfoCache();
+  return response;
 }

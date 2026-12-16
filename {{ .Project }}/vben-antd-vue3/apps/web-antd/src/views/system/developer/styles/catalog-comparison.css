@@ -309,7 +309,7 @@
 }
 
 .catalog-ide-row-current .catalog-ide-gutter > span {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .catalog-ide-token-key {

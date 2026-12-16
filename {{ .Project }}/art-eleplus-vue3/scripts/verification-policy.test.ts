@@ -13,7 +13,8 @@ test('credential and administrative writes use the check without intercepting pr
     ['PATCH', '/change/pwd'],
     ['POST', '/totp/setup'],
     ['POST', '/user/12/reset-password'],
-    ['PATCH', '/action/group']
+    ['PATCH', '/action/group'],
+    ['PATCH', '/metadata']
   ]) {
     assert.equal(needsSensitivePreflight(method, path, true), true, path)
   }

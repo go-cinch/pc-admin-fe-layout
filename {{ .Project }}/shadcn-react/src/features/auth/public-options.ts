@@ -18,6 +18,7 @@ export interface PublicOptions {
   registration_enabled: boolean;
   email_enabled: boolean;
   totp_enabled: boolean;
+  msg_broadcast_expiry_days?: number;
 }
 
 let pending: Promise<PublicOptions> | undefined;
@@ -32,6 +33,11 @@ export function loadOptions() {
       pending = undefined;
     });
   return pending;
+}
+
+export function msgBroadcastExpiryDays(options?: PublicOptions | null): number {
+  const days = options?.msg_broadcast_expiry_days;
+  return typeof days === 'number' && Number.isInteger(days) && days > 0 ? days : 90;
 }
 
 export function usePublicOptions() {

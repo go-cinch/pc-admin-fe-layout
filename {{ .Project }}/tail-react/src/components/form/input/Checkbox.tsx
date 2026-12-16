@@ -8,6 +8,8 @@ interface CheckboxProps {
   checked: boolean;
   className?: string;
   id?: string;
+  value?: string;
+  "data-operation"?: string;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
 }
@@ -18,6 +20,8 @@ const Checkbox: React.FC<CheckboxProps> = ({
   indeterminate = false,
   checked,
   id,
+  value,
+  "data-operation": dataOperation,
   onChange,
   className = "",
   disabled = false,
@@ -32,6 +36,8 @@ const Checkbox: React.FC<CheckboxProps> = ({
       <div className="relative flex items-center justify-center w-5 h-5">
         <input
           id={id}
+          value={value}
+          data-operation={dataOperation}
           aria-label={ariaLabel}
           aria-checked={indeterminate ? "mixed" : checked}
           ref={(node) => {
@@ -63,24 +69,6 @@ const Checkbox: React.FC<CheckboxProps> = ({
               d="M11.6666 3.5L5.24992 9.91667L2.33325 7"
               stroke="white"
               strokeWidth="1.94437"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        )}
-        {disabled && (
-          <svg
-            className="pointer-events-none absolute inset-0 m-auto"
-            xmlns="http://www.w3.org/2000/svg"
-            width="14"
-            height="14"
-            viewBox="0 0 14 14"
-            fill="none"
-          >
-            <path
-              d="M11.6666 3.5L5.24992 9.91667L2.33325 7"
-              stroke="#E4E7EC"
-              strokeWidth="2.33333"
               strokeLinecap="round"
               strokeLinejoin="round"
             />

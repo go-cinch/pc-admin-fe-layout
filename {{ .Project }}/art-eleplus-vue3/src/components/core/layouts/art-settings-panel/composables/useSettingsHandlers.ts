@@ -142,7 +142,6 @@ export function useSettingsHandlers() {
     // 选择主题色
     selectColor: (theme: string) => {
       settingStore.setElementTheme(theme)
-      settingStore.reload()
     }
   }
 

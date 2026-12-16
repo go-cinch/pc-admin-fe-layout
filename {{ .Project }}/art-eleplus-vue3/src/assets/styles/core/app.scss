@@ -275,6 +275,7 @@
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
+  backdrop-filter: blur(4px);
 }
 
 .art-loading-fix .el-loading-spinner {

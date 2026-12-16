@@ -2,9 +2,13 @@ import {
   authLayoutToPosition,
   markAnonymousAuthLayout,
   markAnonymousTheme,
+  markAnonymousThemeColor,
   positionToAuthLayout,
+  readTailLoginPagePreferences,
+  writeTailLoginPagePreferences,
   type AuthPanelPosition,
 } from "@/utils/pendingTheme";
+import { QUICK_COLOR_PRESETS } from "@/utils/themeColors";
 import { useAuth } from "@/context/AuthContext";
 import TimezoneControl from "@/components/common/TimezoneControl";
 import TintedLogo from "@/components/common/TintedLogo";
@@ -22,10 +26,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { Copyright } from "@/context/CopyrightContext";
-import { syncBrandFavicon } from "@/utils/tintedLogo";
 
 type PanelPosition = AuthPanelPosition;
-type Accent = "blue" | "purple";
 const panelPositions = [
   { value: "start", label: "authControls.alignStart", Icon: PanelLeftIcon },
   { value: "center", label: "authControls.alignCenter", Icon: PanelCenterIcon },
@@ -35,35 +37,58 @@ const panelPositions = [
 export default function AuthLayout({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const auth = useAuth();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, colorPreset, setThemeColor } = useTheme();
   const userPosition = authLayoutToPosition(
     auth.user?.ui_preferences?.tail_pc?.app?.auth_page_layout,
   );
+  const defaultPosition = authLayoutToPosition(
+    auth.options?.ui_preferences?.tail_pc?.app?.auth_page_layout,
+  );
   const [position, setPosition] = useState<PanelPosition>(() => {
+    const cached = authLayoutToPosition(
+      readTailLoginPagePreferences().app?.auth_page_layout,
+    );
+    if (cached) return cached;
     const saved = localStorage.getItem("auth-panel-position");
     if (saved === "start" || saved === "center" || saved === "end")
       return saved;
-    return userPosition ?? "end";
+    return userPosition ?? defaultPosition ?? "end";
   });
-  const [accent, setAccent] = useState<Accent>(() =>
-    localStorage.getItem("color-accent") === "purple" ? "purple" : "blue",
-  );
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const panelMenu = useRef<HTMLDetailsElement>(null);
   const CurrentPanelIcon =
     position === "center" ? PanelCenterIcon : PanelLeftIcon;
 
   useEffect(() => {
-    if (userPosition) setPosition(userPosition);
-  }, [userPosition]);
-  useEffect(
-    () => localStorage.setItem("auth-panel-position", position),
-    [position],
-  );
-  useEffect(() => {
-    document.documentElement.dataset.accent = accent;
-    localStorage.setItem("color-accent", accent);
-    void syncBrandFavicon();
-  }, [accent]);
+    if (userPosition) {
+      setPosition(userPosition);
+      return;
+    }
+    const cached = authLayoutToPosition(
+      readTailLoginPagePreferences().app?.auth_page_layout,
+    );
+    if (cached) {
+      setPosition(cached);
+    } else if (defaultPosition) {
+      setPosition(defaultPosition);
+    }
+  }, [userPosition, defaultPosition]);
+
+  const handleSelectColor = (presetType: string, colorHex: string) => {
+    setThemeColor(presetType, colorHex);
+    writeTailLoginPagePreferences({
+      theme: { builtin_type: presetType, color_primary: colorHex },
+    });
+    if (auth.user?.ui_preferences?.tail_pc) {
+      void auth
+        .savePreferences({
+          theme: { builtin_type: presetType, color_primary: colorHex },
+        })
+        .catch(() => {});
+    } else {
+      markAnonymousThemeColor(sessionStorage, presetType, colorHex);
+    }
+  };
 
   const controlClass =
     "flex size-8 items-center justify-center rounded-md text-gray-600 transition hover:bg-gray-100 hover:text-brand-500 dark:text-gray-300 dark:hover:bg-gray-700";
@@ -86,17 +111,63 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
         </span>
       </Link>
       <div className="fixed end-2 top-4 z-50 flex items-center rounded-lg bg-white px-3 py-1 shadow-theme-xs dark:bg-gray-800">
-        <button
-          aria-label={t("authControls.color")}
-          className={`${controlClass} hidden md:flex`}
-          onClick={() =>
-            setAccent((value) => (value === "blue" ? "purple" : "blue"))
-          }
-          title={t("authControls.color")}
-          type="button"
+        <div
+          className="group relative flex items-center overflow-hidden"
+          onMouseLeave={() => setPaletteOpen(false)}
         >
-          <PaletteIcon aria-hidden="true" className="size-4 text-brand-500" />
-        </button>
+          <div
+            className={`flex items-center overflow-hidden transition-all duration-300 ease-out ${
+              paletteOpen
+                ? "w-64 opacity-100"
+                : "w-0 opacity-0 md:group-hover:w-64 md:group-hover:opacity-100"
+            }`}
+          >
+            {QUICK_COLOR_PRESETS.map((preset) => {
+              const active = colorPreset === preset.type;
+              return (
+                <button
+                  key={preset.type}
+                  type="button"
+                  aria-label={t(`tailPreferences.colors.${preset.type}`)}
+                  aria-pressed={active}
+                  title={t(`tailPreferences.colors.${preset.type}`)}
+                  onClick={() => handleSelectColor(preset.type, preset.color)}
+                  className="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"
+                >
+                  <span
+                    style={{ backgroundColor: preset.color }}
+                    className="relative flex size-4.5 items-center justify-center rounded-full transition-transform hover:scale-110"
+                  >
+                    {active && (
+                      <svg
+                        aria-hidden="true"
+                        className="size-3 text-white"
+                        viewBox="0 0 15 15"
+                      >
+                        <path
+                          clipRule="evenodd"
+                          d="M11.467 3.727c.289.189.37.576.181.865l-4.25 6.5a.625.625 0 0 1-.944.12l-2.75-2.5a.625.625 0 0 1 .841-.925l2.208 2.007l3.849-5.886a.625.625 0 0 1 .865-.181"
+                          fill="currentColor"
+                          fillRule="evenodd"
+                        />
+                      </svg>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            aria-label={t("authControls.color")}
+            aria-expanded={paletteOpen}
+            className={controlClass}
+            onClick={() => setPaletteOpen((prev) => !prev)}
+            title={t("authControls.color")}
+            type="button"
+          >
+            <PaletteIcon aria-hidden="true" className="size-4 text-brand-500" />
+          </button>
+        </div>
         <details
           className="relative hidden md:block"
           ref={panelMenu}
@@ -132,6 +203,9 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
                   setPosition(value);
                   localStorage.setItem("auth-panel-position", value);
                   const layout = positionToAuthLayout(value);
+                  writeTailLoginPagePreferences({
+                    app: { auth_page_layout: layout },
+                  });
                   if (auth.user?.ui_preferences?.tail_pc) {
                     void auth
                       .savePreferences({ app: { auth_page_layout: layout } })
@@ -161,7 +235,12 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
           onClick={() => {
             const next = theme === "dark" ? "light" : "dark";
             localStorage.setItem("tail-react:anonymous-theme", next);
-            markAnonymousTheme(sessionStorage, next);
+            writeTailLoginPagePreferences({ theme: { mode: next } });
+            if (auth.user?.ui_preferences?.tail_pc) {
+              void auth.savePreferences({ theme: { mode: next } }).catch(() => {});
+            } else {
+              markAnonymousTheme(sessionStorage, next);
+            }
             toggleTheme();
           }}
           title={t("authControls.theme")}

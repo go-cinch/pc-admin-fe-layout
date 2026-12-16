@@ -766,7 +766,7 @@ h2 {
 }
 
 .timeline-more-btn:hover .more-node-circle {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 10%);
   border-color: hsl(var(--primary));
   transform: translateY(1px);

@@ -115,7 +115,9 @@
     }
     loading.value = true
     try {
-      const document = await getPermissionCatalog('scopes,operations,resource_catalog')
+      const document = await getPermissionCatalog(
+        'scopes,enabled_scopes,operations,resource_catalog'
+      )
       if (current !== request) return
       const definitions = new Map(
         assignedActions.value.filter((item) => item.config).map((item) => [item.code, item])
@@ -167,7 +169,13 @@
         )
       }))
       unresolvedCodes.value = unknown
-      scope.value = selections.value[0]?.resource_key.split(':')[0] ?? document.scopes[0] ?? 'admin'
+      const availableScopes = document.enabled_scopes?.length
+        ? document.enabled_scopes
+        : document.scopes
+      const initialScope = selections.value
+        .map((binding) => binding.resource_key.split(':')[0] ?? '')
+        .find((candidate) => availableScopes.includes(candidate))
+      scope.value = initialScope ?? availableScopes[0] ?? 'admin'
       catalog.value = document
     } catch {
       if (current === request) failed.value = true
@@ -309,15 +317,12 @@
   .permission-provenance {
     margin-bottom: 20px;
   }
-  .permission-provenance :deep(.ant-segmented-item-label) {
+  .permission-provenance :deep(.el-segmented__item-label) {
     min-height: 38px;
     line-height: 38px;
     padding-inline: 20px;
   }
-  .permission-provenance :deep(.ant-segmented-item-selected) {
-    color: var(--el-color-primary);
-  }
-  .permission-provenance :deep(.ant-segmented-item:has(input:focus-visible)) {
+  .permission-provenance :deep(.el-segmented__item:has(input:focus-visible)) {
     outline: 2px solid var(--el-color-primary);
     outline-offset: 2px;
   }

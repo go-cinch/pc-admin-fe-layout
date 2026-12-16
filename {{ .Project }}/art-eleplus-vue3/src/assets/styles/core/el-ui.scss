@@ -4,7 +4,6 @@
   // 系统主色
   --main-color: var(--el-color-primary);
   --el-color-white: white !important;
-  --el-color-black: white !important;
   // 输入框边框颜色
   // --el-border-color: #E4E4E7 !important; // DCDFE6
   // 按钮粗度
@@ -26,10 +25,17 @@
   }
 }
 
-// 优化 el-form-item 标签高度
+// 优化 el-form-item 标签高度（顶部标签允许自适应换行，避免遮挡下方输入框）
 .el-form-item__label {
-  height: var(--el-component-custom-height) !important;
-  line-height: var(--el-component-custom-height) !important;
+  min-height: var(--el-component-custom-height);
+  line-height: var(--el-component-custom-height);
+}
+
+.el-form--label-top .el-form-item__label,
+.el-form-item--label-top .el-form-item__label {
+  height: auto;
+  min-height: 22px;
+  line-height: 1.4;
 }
 
 // 日期选择器
@@ -81,14 +87,16 @@ html.dark .el-card {
 }
 
 // -------------------------------- 修改 el-size=default 组件默认高度 start --------------------------------
-// 修改 el-button 高度
-.el-button--default {
-  height: var(--el-component-custom-height) !important;
+// 修改 el-button 高度（避免强制固定高度裁切多行按钮）
+.el-button--default:not(.is-link):not(.is-text) {
+  min-height: var(--el-component-custom-height);
+  height: auto;
 }
 
 // circle 按钮宽度优化
 .el-button--default.is-circle {
-  width: var(--el-component-custom-height) !important;
+  width: var(--el-component-custom-height);
+  height: var(--el-component-custom-height);
 }
 
 // 修改 el-select 高度
@@ -194,10 +202,12 @@ html.dark .el-card {
   }
 }
 
-// 隐藏 select、dropdown 的三角
+// 隐藏 select、dropdown 的三角（仅向下弹出时收紧间距，避免向上弹出遮挡输入框）
 .el-select__popper,
 .el-dropdown__popper {
-  margin-top: -6px !important;
+  &[data-popper-placement^='bottom'] {
+    margin-top: -6px;
+  }
 
   .el-popper__arrow {
     display: none;
@@ -249,7 +259,12 @@ html.dark .el-card {
   transition: all 0s !important;
 
   &.el-tag--default {
-    height: 26px !important;
+    min-height: 26px;
+    height: auto;
+  }
+
+  &.el-tag--info.el-tag--light {
+    --el-tag-text-color: var(--el-text-color-regular);
   }
 }
 
@@ -349,9 +364,15 @@ html.dark .el-card {
   margin: -3px 0 0 2px;
 }
 
-// 去除 el-dropdown 鼠标放上去出现的边框
+// 仅隐藏鼠标点击时的聚焦环，保留键盘 Tab 导航的 :focus-visible 可见轮廓
+.el-tooltip__trigger:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .el-tooltip__trigger:focus-visible {
-  outline: unset;
+  outline: 2px solid var(--art-primary-text, var(--el-color-primary)) !important;
+  outline-offset: 2px !important;
+  border-radius: 6px;
 }
 
 // ipad 表单右侧按钮优化
@@ -468,10 +489,14 @@ html.dark .el-card {
   }
 }
 
-// 实现水波纹在文字下面效果
+// 实现水波纹在文字下面效果（隔离层叠上下文，避免按钮文字穿透吸顶表头和弹层）
+.el-button {
+  isolation: isolate;
+}
+
 .el-button > span {
   position: relative;
-  z-index: 10;
+  z-index: 2;
 }
 
 // 优化颜色选择器圆角
@@ -531,4 +556,111 @@ html.dark .el-card {
 }
 .el-checkbox__input:focus-within .el-checkbox__inner {
   outline-offset: 2px;
+}
+
+// =========================================================================
+// PC-050 / PC-002 / PC-039: 明暗自适应对比度、防语义撞色与键盘焦点环
+// =========================================================================
+:root {
+  --art-primary-fg: #ffffff;
+  --art-primary-text: var(--el-color-primary);
+  --art-primary-action-text: var(--art-primary-text);
+  --art-heatmap-primary: var(--el-color-primary);
+  --art-heatmap-fg: var(--art-primary-fg);
+}
+
+// 1. 实心主色控件（按钮、分段、单选按钮组、分页高亮、复选框勾选）自适应前景色
+.el-button--primary:not(.is-plain):not(.is-link):not(.is-text) {
+  --el-button-text-color: var(--art-primary-fg);
+  --el-button-hover-text-color: var(--art-primary-fg);
+  --el-button-active-text-color: var(--art-primary-fg);
+  --el-button-disabled-text-color: color-mix(in srgb, var(--art-primary-fg) 70%, transparent);
+  color: var(--art-primary-fg);
+}
+
+.el-segmented {
+  --el-segmented-item-selected-color: var(--art-primary-fg);
+}
+
+.el-radio-button__original-radio:checked + .el-radio-button__inner {
+  color: var(--art-primary-fg) !important;
+}
+
+.el-pagination.is-background .el-pager li.is-active {
+  color: var(--art-primary-fg) !important;
+}
+
+.el-checkbox__input.is-checked .el-checkbox__inner::after {
+  border-color: var(--art-primary-fg) !important;
+}
+
+.el-checkbox__input.is-indeterminate .el-checkbox__inner::before {
+  background-color: var(--art-primary-fg) !important;
+}
+
+// 2. 浅底/深底文本主色控件（链接、文字按钮、页签、标签、激活工作台页签、.text-theme）使用高对比度派生色
+.text-theme,
+.\!text-theme {
+  color: var(--art-primary-text, var(--el-color-primary)) !important;
+}
+
+.el-button--primary.is-link:not(.is-disabled),
+.el-button--primary.is-text:not(.is-disabled) {
+  --el-button-text-color: var(--art-primary-text);
+  --el-button-hover-text-color: var(--art-primary-text);
+  color: var(--art-primary-text) !important;
+}
+
+.el-button--primary.is-plain:not(.is-disabled) {
+  --el-button-text-color: var(--art-primary-text);
+  --el-button-hover-text-color: var(--art-primary-fg);
+  --el-button-active-text-color: var(--art-primary-fg);
+  color: var(--art-primary-text) !important;
+
+  &:hover,
+  &:focus-visible,
+  &:active {
+    color: var(--art-primary-fg) !important;
+  }
+}
+
+.el-link.el-link--primary:not(.is-disabled) {
+  --el-link-text-color: var(--art-primary-text);
+  --el-link-hover-text-color: var(--art-primary-text);
+  color: var(--art-primary-text) !important;
+}
+
+.el-tabs__item.is-active,
+.el-tabs__item:hover {
+  color: var(--art-primary-text) !important;
+}
+
+.el-tag--primary:not(.el-tag--dark),
+.el-tag.el-tag--primary:not(.el-tag--dark) {
+  --el-tag-text-color: var(--art-primary-text);
+  color: var(--art-primary-text) !important;
+}
+
+// 3. 玫瑰红等红色系主题防与危险红“删除”撞色：表格及卡片常规行操作自动切为高对比中性色
+html[data-primary-red-collision='true'] {
+  .el-table .el-button--primary.is-link:not(.is-disabled),
+  .el-table .el-button--primary.is-text:not(.is-disabled),
+  .el-table .el-link--primary:not(.is-disabled),
+  .card-actions .el-button--primary.is-link:not(.is-disabled),
+  .card-actions .el-button--primary.is-text:not(.is-disabled),
+  .record-actions .el-button--primary.is-link:not(.is-disabled),
+  .record-actions .el-button--primary.is-text:not(.is-disabled) {
+    --el-button-text-color: var(--art-primary-action-text);
+    --el-button-hover-text-color: var(--art-primary-text);
+    color: var(--art-primary-action-text) !important;
+  }
+}
+
+// 4. 键盘焦点轮廓统一强化（修复顶栏语言下拉按钮 outline: none 无焦点环问题）
+.action-language .el-tooltip__trigger:focus-visible,
+.action-language button:focus-visible,
+.layout-header button:focus-visible,
+.layout-sidebar button:focus-visible {
+  outline: 2px solid var(--art-primary-text) !important;
+  outline-offset: 2px !important;
 }

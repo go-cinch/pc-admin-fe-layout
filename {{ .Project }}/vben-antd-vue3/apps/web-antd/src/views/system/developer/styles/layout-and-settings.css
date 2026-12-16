@@ -267,7 +267,7 @@
   height: 44px;
   font-size: 22px;
   font-weight: 500;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 8%);
   border-radius: calc(var(--radius) * 0.75);
 }
@@ -467,11 +467,7 @@
 }
 
 .catalog-scope-switch .ant-segmented-item-selected {
-  color: hsl(var(--primary));
-}
-
-.dark .catalog-scope-switch .ant-segmented-item-selected {
-  color: hsl(var(--primary-400));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .catalog-draft-state-skeleton {

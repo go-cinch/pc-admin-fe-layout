@@ -94,6 +94,10 @@
 
   --color-primary: hsl(var(--primary));
   --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-primary-solid: hsl(var(--primary-solid, var(--primary)));
+  --color-primary-solid-foreground: hsl(
+    var(--primary-solid-foreground, var(--primary-foreground))
+  );
   --color-primary-50: hsl(var(--primary-50));
   --color-primary-100: hsl(var(--primary-100));
   --color-primary-200: hsl(var(--primary-200));
@@ -109,9 +113,13 @@
   --color-primary-border: hsl(var(--primary-400));
   --color-primary-border-light: hsl(var(--primary-300));
   --color-primary-hover: hsl(var(--primary-600));
-  --color-primary-text: hsl(var(--primary-500));
-  --color-primary-text-active: hsl(var(--primary-700));
-  --color-primary-text-hover: hsl(var(--primary-600));
+  --color-primary-text: hsl(var(--primary-text, var(--primary-500)));
+  --color-primary-text-active: hsl(
+    var(--primary-text-active, var(--primary-700))
+  );
+  --color-primary-text-hover: hsl(
+    var(--primary-text-hover, var(--primary-600))
+  );
 
   /* ===== Destructive Palette ===== */
 
@@ -358,6 +366,21 @@
     @apply animate-none mix-blend-normal;
   }
 
+  /* Suppress element-level color/border/bg transitions while View Transition captures
+     and plays the theme wipe (or during instant dark/light mode switches), preventing
+     borders from snapping ahead of Antd button/text colors. */
+  html.theme-transitioning,
+  html.theme-transitioning *,
+  html.theme-transitioning *::before,
+  html.theme-transitioning *::after,
+  html.theme-mode-switching,
+  html.theme-mode-switching *,
+  html.theme-mode-switching *::before,
+  html.theme-mode-switching *::after {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+  }
+
   ::view-transition-old(root) {
     @apply z-1;
   }
@@ -449,7 +472,7 @@
   }
 
   .vben-link {
-    @apply cursor-pointer text-primary hover:text-primary-hover active:text-primary-active;
+    @apply cursor-pointer text-primary-text hover:text-primary-text-hover active:text-primary-text-active;
   }
 
   .card-box {

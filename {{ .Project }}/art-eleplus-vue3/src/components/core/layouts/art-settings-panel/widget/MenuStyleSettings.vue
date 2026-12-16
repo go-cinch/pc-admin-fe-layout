@@ -1,6 +1,6 @@
 <template>
   <SectionTitle :title="$t('setting.menu.title')" />
-  <div class="setting-box-wrap">
+  <div class="setting-box-wrap" :aria-disabled="disabled">
     <div
       class="setting-item"
       v-for="item in menuThemeList"
@@ -9,15 +9,16 @@
     >
       <div
         class="box"
-        :class="{ 'is-active': item.theme === menuThemeType }"
-        :style="{
-          cursor: disabled ? 'no-drop' : 'pointer'
-        }"
+        :class="{ 'is-active': !disabled && item.theme === menuThemeType, 'is-disabled': disabled }"
+        :aria-disabled="disabled"
       >
         <img :src="item.img" />
       </div>
     </div>
   </div>
+  <p v-if="disabled" class="menu-style-disabled-hint">
+    {{ $t('setting.menu.disabledHint') }}
+  </p>
 </template>
 
 <script setup lang="ts">
@@ -42,3 +43,12 @@
     settingStore.switchMenuStyles(theme)
   }
 </script>
+
+<style scoped>
+  .menu-style-disabled-hint {
+    margin: -2px 0 12px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--el-text-color-secondary);
+  }
+</style>

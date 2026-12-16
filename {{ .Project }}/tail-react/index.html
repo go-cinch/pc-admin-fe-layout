@@ -6,6 +6,22 @@
     <script>
       (function () {
         try {
+          if (localStorage.getItem("theme") === "dark") {
+            document.documentElement.classList.add("dark");
+            document.documentElement.setAttribute("data-color-scheme", "dark");
+          }
+          var savedColor = JSON.parse(localStorage.getItem("tail-react:theme-color") || "null");
+          if (savedColor && savedColor.scale && typeof savedColor.scale === "object") {
+            Object.keys(savedColor.scale).forEach(function (stop) {
+              var val = savedColor.scale[stop];
+              if (typeof val === "string") {
+                document.documentElement.style.setProperty("--color-brand-" + stop, val);
+              }
+            });
+            if (typeof savedColor.preset === "string") {
+              document.documentElement.dataset.accent = savedColor.preset;
+            }
+          }
           var cached = JSON.parse(localStorage.getItem("tail-brand-favicon") || "null");
           if (
             cached &&

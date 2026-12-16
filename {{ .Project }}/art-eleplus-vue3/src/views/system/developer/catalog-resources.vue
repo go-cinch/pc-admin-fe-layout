@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
   import { IconifyIcon } from '@/components/catalog/element-adapter'
-  import { preferences } from '@/components/catalog/runtime'
+  import { preferences, useUserStore } from '@/components/catalog/runtime'
   import {
     Button,
     Collapse,
@@ -21,7 +21,7 @@
   } from '@/components/catalog/element-adapter'
   import { $t } from '@/locales'
   import type { Catalog, CatalogNavigate, EditorUI, ResourceDetailTab } from './catalog-model'
-  import { text } from './catalog-model'
+  import { enabledScopes, isResourceHidden, setResourceVisibility, text } from './catalog-model'
   import groupPreview from './data/permission-groups.json'
   import { resourceBreadcrumb } from '../components/resource-catalog'
   import {
@@ -42,6 +42,14 @@
   import type { ResourceDestination, ResourceKeyChange } from './resource-movement'
   import { childOrderKey, resourceChildren } from '../components/resource-order'
   import { mergeKeyRenames } from './resource-renames'
+  import {
+    expandedCacheKey,
+    mergeScopeExpanded,
+    readScopeExpandedCache,
+    remapScopeExpandedCache,
+    resolveScopeExpanded,
+    writeScopeExpandedCache
+  } from './resource-tree-expanded-cache'
 
   const props = defineProps<{
     catalog: Catalog
@@ -74,11 +82,23 @@
     clearTimeout(expandTimer)
   })
   const resources = computed(() => props.catalog.resource_catalog.resources)
+  const visibleScopes = computed(() => enabledScopes(props.catalog))
   const selected = computed(() =>
     props.ui.resource.startsWith(`${props.ui.scope}:`)
       ? resources.value[props.ui.resource]
       : undefined
   )
+  const selectedHidden = computed(() =>
+    selected.value ? isResourceHidden(resources.value, props.ui.resource) : false
+  )
+  function toggleVisibility() {
+    if (props.disabled || !selected.value) return
+    setResourceVisibility(
+      props.catalog.resource_catalog.resources,
+      props.ui.resource,
+      selectedHidden.value
+    )
+  }
   const selectedSiblings = computed(() =>
     resourceChildren(props.catalog.resource_catalog, selected.value?.parent ?? '', props.ui.scope)
   )
@@ -258,7 +278,7 @@
       if (candidate && !props.ui.expanded.includes(candidate))
         expandTimer = setTimeout(() => {
           if (expandCandidate === candidate)
-            props.ui.expanded = [...new Set([...props.ui.expanded, candidate])]
+            updateExpandedKeys([...new Set([...props.ui.expanded, candidate])])
         }, 550)
     }
   }
@@ -319,9 +339,14 @@
         props.ui.featureRenames = mergeKeyRenames(props.ui.featureRenames, result.featureKeys)
         Object.assign(props.catalog, result.document)
         props.ui.resource = result.key
-        props.ui.expanded = [
+        const remapped = [
           ...new Set(props.ui.expanded.map((id) => result.resourceKeys[id] ?? id))
         ]
+        props.ui.expanded = remapped
+        const cache = readScopeExpandedCache(localStorage, expandedCacheStorageKey.value)
+        const nextCache = remapScopeExpandedCache(cache, result.resourceKeys)
+        writeScopeExpandedCache(localStorage, expandedCacheStorageKey.value, nextCache)
+        persistScopeExpanded(props.ui.scope, remapped)
         keyChanges.value = result.changes
         movementVersion.value++
         target = result.key
@@ -436,7 +461,7 @@
           ancestors.add(parent)
           expanded.add(parent)
         }
-        props.ui.expanded = [...expanded]
+        updateExpandedKeys([...expanded])
       }))
     )
       return
@@ -457,12 +482,83 @@
       jumpTarget.value = ''
     }, 1800)
   }
+  const userStore = useUserStore()
+  const expandedCacheStorageKey = computed(() =>
+    expandedCacheKey(String(userStore.userInfo?.userId ?? ''))
+  )
+  function persistScopeExpanded(scope: string, expanded: string[]) {
+    const prefix = `${scope}:`
+    const keys = [
+      ...new Set(
+        expanded.filter(
+          (key) => key.startsWith(prefix) && resources.value[key]?.kind === 'directory'
+        )
+      )
+    ]
+    const cache = readScopeExpandedCache(localStorage, expandedCacheStorageKey.value)
+    writeScopeExpandedCache(localStorage, expandedCacheStorageKey.value, {
+      ...cache,
+      [scope]: keys
+    })
+  }
+  function updateExpandedKeys(nextKeys: string[], scope = props.ui.scope) {
+    props.ui.expanded = nextKeys
+    persistScopeExpanded(scope, nextKeys)
+  }
+  function handleTreeExpand(keys: unknown[]) {
+    const nextScopeKeys = keys.map(String)
+    const merged = mergeScopeExpanded(props.ui.expanded, props.ui.scope, nextScopeKeys)
+    updateExpandedKeys(merged)
+  }
+  watch(
+    () => [props.ui.scope, expandedCacheStorageKey.value] as const,
+    ([scope, storageKey]) => {
+      const cache = readScopeExpandedCache(localStorage, storageKey)
+      const resolved = resolveScopeExpanded(cache, resources.value, scope)
+      const merged = mergeScopeExpanded(props.ui.expanded, scope, resolved.keys)
+      if (
+        merged.length !== props.ui.expanded.length ||
+        merged.some((item, index) => item !== props.ui.expanded[index])
+      ) {
+        props.ui.expanded = merged
+      }
+      if (!resolved.hit) {
+        writeScopeExpandedCache(localStorage, storageKey, {
+          ...cache,
+          [scope]: resolved.keys
+        })
+      }
+    },
+    { immediate: true }
+  )
+  watch(
+    visibleScopes,
+    (scopes) => {
+      if (scopes.length === 0 || scopes.includes(props.ui.scope)) return
+      const nextScope = scopes[0]
+      if (!nextScope) return
+      persistScopeExpanded(props.ui.scope, props.ui.expanded)
+      props.ui.scope = nextScope
+      props.ui.resource = ''
+    },
+    { immediate: true }
+  )
   function selectScope(value: unknown) {
     const scope = String(value)
     if (scope === props.ui.scope) return
     void props.navigate(() => {
+      persistScopeExpanded(props.ui.scope, props.ui.expanded)
       props.ui.scope = scope
       props.ui.resource = ''
+      const cache = readScopeExpandedCache(localStorage, expandedCacheStorageKey.value)
+      const resolved = resolveScopeExpanded(cache, resources.value, scope)
+      props.ui.expanded = mergeScopeExpanded(props.ui.expanded, scope, resolved.keys)
+      if (!resolved.hit) {
+        writeScopeExpandedCache(localStorage, expandedCacheStorageKey.value, {
+          ...cache,
+          [scope]: resolved.keys
+        })
+      }
     })
   }
   function save() {
@@ -483,7 +579,7 @@
       const expanded = new Set(props.ui.expanded)
       for (let parent = editor.parent; parent; parent = resources.value[parent]?.parent ?? '')
         expanded.add(parent)
-      props.ui.expanded = [...expanded]
+      updateExpandedKeys([...expanded])
       props.ui.resourceTab = editor.editorTab || 'basic'
       props.ui.resourceEditor = null
       message.success(t('savedToDraft'))
@@ -556,14 +652,14 @@
       </FormItem>
     </Form>
   </Modal>
-  <div class="catalog-scope">
+  <div v-if="visibleScopes.length > 1" class="catalog-scope">
     <span>{{ t('scope') }}</span>
     <Segmented
       :value="ui.scope"
       class="catalog-scope-switch"
       :aria-label="t('scope')"
       :disabled="disabled"
-      :options="catalog.scopes"
+      :options="visibleScopes"
       @change="selectScope"
     />
   </div>
@@ -592,7 +688,7 @@
         :tree-data="tree"
         :selected-keys="ui.resource ? [ui.resource] : []"
         :expanded-keys="ui.expanded"
-        @expand="(keys: any) => (ui.expanded = keys.map(String))"
+        @expand="(keys: any) => handleTreeExpand(keys)"
         @select="(keys: any) => selectResource(String(keys[0] ?? ''))"
       >
         <template #title="{ key, title }"
@@ -600,6 +696,8 @@
             class="catalog-tree-title"
             :class="{
               'catalog-tree-reference': references.has(String(key)),
+              'catalog-tree-hidden':
+                !references.has(String(key)) && isResourceHidden(resources, String(key)),
               'catalog-tree-jump': jumpTarget === String(key),
               'catalog-tree-dragging': dragKey === String(key),
               'catalog-tree-drop-before':
@@ -720,6 +818,16 @@
           ></Button>
           <Button
             :disabled="disabled"
+            data-testid="toggle-resource-visibility"
+            @click="toggleVisibility"
+          >
+            <template #icon>
+              <IconifyIcon :icon="selectedHidden ? 'lucide:eye' : 'lucide:eye-off'" />
+            </template>
+            {{ t(selectedHidden ? 'showNode' : 'hideNode') }}
+          </Button>
+          <Button
+            :disabled="disabled"
             @click="edit(detailTab === 'references' ? 'basic' : detailTab)"
             ><template #icon><IconifyIcon icon="lucide:pencil" /></template>{{ t('edit') }}</Button
           ><Button danger :disabled="disabled" @click="remove">{{ t('delete') }}</Button>
@@ -794,10 +902,10 @@
                 selected.permission_scope === '*' ? '*' : t('configuredScope')
               }}</dd>
             </div>
-            <div v-if="selected.kind === 'directory' && !selected.parent">
+            <div>
               <dt>{{ t('frontendVisible') }}</dt>
               <dd data-testid="resource-frontend-visible">{{
-                t((selected.frontend_visible ?? true) ? 'frontendShown' : 'frontendHidden')
+                t(selectedHidden ? 'frontendHidden' : 'frontendShown')
               }}</dd>
             </div>
           </dl>

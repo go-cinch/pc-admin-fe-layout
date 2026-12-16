@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { Textarea } from '@/components/ui/textarea';
 import { AButton, useAdminText } from './admin-ui';
 export default function RuleListEditor({
   label,
@@ -27,11 +28,11 @@ export default function RuleListEditor({
   return (
     <div className='space-y-2' data-testid='rule-list-editor'>
       {rows.map((row, index) => (
-        <div key={index} className='flex gap-2 rounded-lg border p-2'>
-          <textarea
+        <div key={index} className='flex items-start gap-2 rounded-lg border p-2'>
+          <Textarea
             aria-label={`${label} ${index + 1}`}
             rows={1}
-            className='min-w-0 flex-1 resize-y rounded bg-transparent p-2 font-mono text-sm'
+            className='min-h-8 min-w-0 flex-1 resize-y font-mono text-sm'
             value={row}
             onChange={(event) =>
               publish(rows.map((value, i) => (i === index ? event.target.value : value)))

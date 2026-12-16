@@ -54,7 +54,6 @@ export interface AuthInfo {
   permission: {
     profile_actions?: string[]
     permission_scope?: '*'
-    permission_scopes?: string[]
     navigation?: PermissionNavigation[]
     words: string[]
     menus: Array<{ menu_key: string; menu_path: string; parent_menu_key?: string; btns: string[] }>
@@ -62,7 +61,13 @@ export interface AuthInfo {
   role?: { id: number; name: string; word: string }
   email?: string
   email_verified_at?: number
-  metadata?: { email_binding_skipped?: boolean; language?: string; timezone?: string }
+  email_binding_required?: boolean
+  metadata?: {
+    email_binding_skipped?: boolean
+    language?: string
+    security_frozen_until?: number
+    timezone?: string
+  }
   username: string
 }
 
@@ -297,7 +302,7 @@ export async function getAuthInfo() {
     await client.get<AuthInfo>('/info', {
       params: {
         ui: 'art_pc',
-        f: 'id,username,code,role,scope,permission,email,email_verified_at,metadata,ui_preferences'
+        f: 'id,username,code,role,scope,permission,email,email_verified_at,email_binding_required,metadata,ui_preferences'
       }
     })
   ).data
@@ -362,6 +367,67 @@ export async function verifyPasswordCaptcha(captchaId: string, points: CaptchaPo
 
 export async function createPasswordCredential(password: string) {
   return encryptCredential('register', { password })
+}
+
+export interface EmailUnlinkInspectResult {
+  status: 'active' | 'expired' | 'invalid' | 'used'
+  account?: string
+  email?: string
+  expired_at?: number
+  language?: string
+  ui_preferences?: { art_pc?: import('@/utils/art-preferences').ArtPreferences }
+}
+
+export async function inspectEmailUnlink(token: string) {
+  return (
+    await publicClient.post<EmailUnlinkInspectResult>(
+      '/pub/email/unbind/inspect',
+      { token },
+      { params: { ui: 'art_pc' } }
+    )
+  ).data
+}
+
+export async function confirmEmailUnlink(token: string) {
+  return (await publicClient.post<{ already_confirmed: boolean }>('/pub/email/unbind', { token }))
+    .data
+}
+
+export interface EmailRecoveryInspectResult {
+  status: 'active' | 'expired' | 'invalid' | 'invalidated' | 'reverted'
+  action?: 'change' | 'unbind'
+  account?: string
+  restore_email?: string
+  current_email?: string
+  occurred_at?: number
+  expired_at?: number
+  freeze_duration_ms?: number
+  language?: string
+  ui_preferences?: { art_pc?: import('@/utils/art-preferences').ArtPreferences }
+}
+
+export interface EmailRecoveryConfirmResult {
+  account: string
+  restored_email: string
+  frozen_until: number
+  totp_reset: boolean
+}
+
+export async function inspectEmailRecovery(token: string) {
+  return (
+    await publicClient.post<EmailRecoveryInspectResult>(
+      '/pub/email/recovery/inspect',
+      { token },
+      { params: { ui: 'art_pc' } }
+    )
+  ).data
+}
+
+export async function confirmEmailRecovery(data: { new_password: string; token: string }) {
+  const encrypted = await encryptCredential('email_recovery', data)
+  return (
+    await publicClient.post<EmailRecoveryConfirmResult>('/pub/email/recovery/confirm', encrypted)
+  ).data
 }
 
 export { client as authClient, publicClient as authPublicClient }

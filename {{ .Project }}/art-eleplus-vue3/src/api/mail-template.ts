@@ -1,18 +1,25 @@
 import { authRequestClient } from './catalog-client'
 
-export type MailLocale = 'en-US' | 'zh-CN'
-export type MailCategory = 'confirmation' | 'notification' | 'security' | 'verification'
+export type MailLocale = string
+export type MailNames = Record<string, string>
+export type MailCategory =
+  | 'confirmation'
+  | 'notification'
+  | 'recovery'
+  | 'security'
+  | 'verification'
 export interface MailTranslation {
   subject: string
   html: string
   text: string
   preview_values: Record<string, string>
 }
-export type MailContent = Record<MailLocale, MailTranslation>
+export type MailContent = Record<string, MailTranslation>
 export interface MailTemplate {
   id: number
   template_id: string
   name: string
+  names: MailNames
   category: MailCategory
   created_at: number
   updated_at: number
@@ -27,6 +34,7 @@ export interface MailVersion {
   created_at: number
   version: number
   name: string
+  names: MailNames
   category: MailCategory
   published_by: number
   content: MailContent
@@ -46,7 +54,7 @@ export const listMailTemplates = (params: {
 export const getMailTemplate = (id: number) =>
   authRequestClient.get<MailTemplate>(`/mail-template/${id}`)
 export const createMailTemplate = (
-  data: Pick<MailTemplate, 'category' | 'content' | 'name' | 'template_id'>,
+  data: Pick<MailTemplate, 'category' | 'content' | 'names' | 'template_id'>,
   key: string
 ) =>
   authRequestClient.post<MailTemplate>('/mail-template', data, {
@@ -55,7 +63,7 @@ export const createMailTemplate = (
 export const updateMailTemplate = (
   id: number,
   data: Partial<Pick<MailTemplate, 'template_id'>> &
-    Pick<MailTemplate, 'category' | 'content' | 'name' | 'revision'>
+    Pick<MailTemplate, 'category' | 'content' | 'names' | 'revision'>
 ) =>
   authRequestClient.request<MailTemplate>(`/mail-template/${id}`, {
     method: 'PATCH',

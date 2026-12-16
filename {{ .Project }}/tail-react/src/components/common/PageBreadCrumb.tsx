@@ -17,17 +17,17 @@ const PageBreadcrumb: React.FC<BreadcrumbProps> = ({ pageTitle }) => {
         {pageTitle}
       </h2>
       <nav>
-        <ol className="flex items-center gap-1.5">
-          <li>
+        <ol className="flex flex-wrap items-center gap-1.5">
+          <li className="whitespace-nowrap">
             <Link
-              className="inline-flex items-center gap-1.5 text-sm text-gray-500 dark:text-gray-400"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400"
               to="/"
             >
               {t("common.home")}
               <ArrowRightIcon aria-hidden="true" className="size-4 shrink-0 text-gray-400 rtl:rotate-180" />
             </Link>
           </li>
-          <li className="text-sm text-gray-800 dark:text-white/90">
+          <li className="whitespace-nowrap text-sm text-gray-800 dark:text-white/90">
             {pageTitle}
           </li>
         </ol>

@@ -1,17 +1,16 @@
 'use client';
 
-import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { IconShield } from '@tabler/icons-react';
 import { Icons } from '@/components/icons';
 import { Badge } from '@/components/ui/badge';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyMedia } from '@/components/ui/empty';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { auditProfileFields } from '@/features/admin/field-selectors';
 import { adminDate, type AuditEvent, type AuditKind } from '@/features/admin/model';
-import { getAuditList } from '@/features/admin/service';
+import { getSelfAuditList } from '@/features/admin/service';
 import { clientLabel } from '@/features/audit/presentation';
 import { useLocale } from '@/features/i18n/locale-context';
 import {
@@ -22,7 +21,23 @@ import {
 } from '@/features/system/components/admin-ui';
 import { cn } from '@/lib/utils';
 
+const INITIAL_LIMIT = 3;
+const MAX_ITEMS = 50;
+const SKELETON_TITLE_WIDTHS = ['w-2/5', 'w-1/3', 'w-3/8'] as const;
+// Cumulative stages: 3 -> 6 (+3) -> 10 (+4) -> 20 (+10) -> 50 (+30).
+const LOAD_STAGES = [
+  { p: 1, s: 3 },
+  { p: 2, s: 3 },
+  { p: 1, s: 10 },
+  { p: 2, s: 10 },
+  { p: 1, s: 50 }
+] as const;
+
 const auditKinds = ['login', 'operation'] as const;
+const profileAuditActions = {
+  login: 'self_login_audit',
+  operation: 'self_operation_audit'
+} as const;
 const outcomeClasses = {
   success: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   failure: 'bg-destructive/10 text-destructive',
@@ -30,52 +45,160 @@ const outcomeClasses = {
 };
 const detailsClass = 'grid grid-cols-2 gap-x-[18px] gap-y-2 min-[1101px]:grid-cols-4';
 
+function mergeRows(
+  existing: AuditEvent[],
+  incoming: AuditEvent[]
+): { added: number; merged: AuditEvent[] } {
+  const seen = new Set(existing.map((item) => item.id));
+  const merged = [...existing];
+  let added = 0;
+  for (const item of incoming) {
+    if (merged.length >= MAX_ITEMS) break;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+    added += 1;
+  }
+  return { added, merged };
+}
+
 export default function ProfileActivity() {
   const text = useAdminText();
   const user = useAdminIdentity();
   const timezone = useAdminTimezone();
   const { locale } = useLocale();
   const [preferredKind, setPreferredKind] = useState<AuditKind>('login');
-  const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<{ key: string; events: AuditEvent[] | null }>();
-  const kinds = auditKinds.filter(
-    (kind) =>
-      user?.permission.permission_scope === '*' || user?.permission.menus.includes(`/audit/${kind}`)
+  const [rows, setRows] = useState<AuditEvent[]>([]);
+  const [total, setTotal] = useState(0);
+  const [stage, setStage] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
+  const [exhausted, setExhausted] = useState(false);
+
+  const generationRef = useRef(0);
+  const anchorRef = useRef({ from: 0, to: 0 });
+
+  const kinds = auditKinds.filter((item) =>
+    user?.permission.profile_actions?.includes(profileAuditActions[item])
   );
   const kind = kinds.includes(preferredKind) ? preferredKind : kinds[0];
-  const username = user?.username;
-  const key = JSON.stringify([user?.id, username, kind, locale, timezone, retry]);
-  const current = result?.key === key ? result : undefined;
-  const events = current?.events;
-  const loading = Boolean(kind && username && !current);
+  const userId = user?.id;
+
+  const displayCap = Math.min(total, MAX_ITEMS);
+  const hasMore =
+    !loading &&
+    !error &&
+    !exhausted &&
+    rows.length > 0 &&
+    rows.length < displayCap &&
+    stage < LOAD_STAGES.length - 1;
+  const canCollapse = rows.length > INITIAL_LIMIT;
+  const skeletonCount = loading
+    ? INITIAL_LIMIT
+    : Math.max(1, Math.min(2, displayCap - rows.length));
+
+  const load = useCallback(async () => {
+    const run = ++generationRef.current;
+    setRows([]);
+    setTotal(0);
+    setStage(0);
+    setError(false);
+    setLoadMoreError(false);
+    setLoading(false);
+    setLoadingMore(false);
+    setExhausted(false);
+    if (!kind || !userId) return;
+
+    setLoading(true);
+    const to = Date.now();
+    const from = to - 30 * 86_400_000;
+    anchorRef.current = { from, to };
+    const initialStage = LOAD_STAGES[0];
+    try {
+      const data = await getSelfAuditList(kind, {
+        f: auditProfileFields[kind],
+        from,
+        to,
+        p: initialStage.p,
+        s: initialStage.s,
+        sort: 'newest',
+        time_zone: timezone
+      });
+      if (run !== generationRef.current) return;
+      const initial = data.items.slice(0, INITIAL_LIMIT);
+      const nextTotal = Math.max(data.t ?? data.items.length, initial.length);
+      setRows(initial);
+      setTotal(nextTotal);
+      setExhausted(initial.length >= Math.min(nextTotal, MAX_ITEMS));
+    } catch {
+      if (run === generationRef.current) setError(true);
+    } finally {
+      if (run === generationRef.current) setLoading(false);
+    }
+  }, [kind, timezone, userId]);
 
   useEffect(() => {
-    if (!kind || !username) return;
-    let active = true;
-    const to = Date.now();
-    getAuditList(kind, {
-      f: auditProfileFields[kind],
-      username,
-      from: to - 30 * 86_400_000,
-      to,
-      p: 1,
-      s: 6,
-      sort: 'newest',
-      time_zone: timezone
-    })
-      .then(({ items }) => {
-        if (active) setResult({ key, events: items });
-      })
-      .catch(() => {
-        if (active) setResult({ key, events: null });
-      });
+    void load();
     return () => {
-      active = false;
+      generationRef.current++;
     };
-  }, [key, kind, timezone, username]);
+  }, [load, locale]);
+
+  const loadMore = async () => {
+    if (!kind || loading || loadingMore || !hasMore) return;
+    const nextStage = stage + 1;
+    const spec = LOAD_STAGES[nextStage];
+    if (!spec) return;
+    const run = generationRef.current;
+    setLoadingMore(true);
+    setLoadMoreError(false);
+    try {
+      const data = await getSelfAuditList(kind, {
+        f: auditProfileFields[kind],
+        from: anchorRef.current.from,
+        to: anchorRef.current.to,
+        p: spec.p,
+        s: spec.s,
+        sort: 'newest',
+        time_zone: timezone
+      });
+      if (run !== generationRef.current) return;
+      const { added, merged } = mergeRows(rows, data.items);
+      const nextTotal = Math.max(data.t ?? merged.length, merged.length);
+      setRows(merged);
+      setTotal(nextTotal);
+      setStage(nextStage);
+      if (
+        added === 0 ||
+        merged.length >= Math.min(nextTotal, MAX_ITEMS) ||
+        nextStage >= LOAD_STAGES.length - 1
+      ) {
+        setExhausted(true);
+      }
+    } catch {
+      if (run === generationRef.current) setLoadMoreError(true);
+    } finally {
+      if (run === generationRef.current) setLoadingMore(false);
+    }
+  };
+
+  const collapse = () => {
+    if (loading || loadingMore || !canCollapse) return;
+    const sliced = rows.slice(0, INITIAL_LIMIT);
+    setRows(sliced);
+    setStage(0);
+    setLoadMoreError(false);
+    setExhausted(sliced.length >= Math.min(total, MAX_ITEMS));
+  };
 
   return (
-    <section className={cn(panelClass, 'p-0')} data-testid='profile-activity' aria-busy={loading}>
+    <section
+      className={cn(panelClass, 'p-0')}
+      data-testid='profile-activity'
+      aria-busy={loading || loadingMore}
+    >
       <header className='flex min-h-16 flex-wrap items-center justify-between gap-2 px-[18px] min-[761px]:px-6'>
         <h2 className='text-base font-semibold'>{text('profile-center.recentActivity')}</h2>
         {kind &&
@@ -105,61 +228,124 @@ export default function ProfileActivity() {
           ))}
       </header>
       <div className='min-h-[220px] px-[18px] pt-1.5 pb-1 min-[761px]:px-6'>
-        {loading ? (
-          <ol aria-hidden='true'>
-            {[0, 1, 2].map((index) => (
-              <li key={index} className='flex gap-3.5 pb-5'>
-                <Skeleton className='size-7 shrink-0 rounded-full' />
-                <div className='min-w-0 flex-1 pt-0.5'>
-                  <div className='flex justify-between gap-2'>
-                    <Skeleton className='h-5 w-34' />
-                    <Skeleton className='h-4 w-28' />
-                  </div>
-                  <div className={cn(detailsClass, 'mt-2.5')}>
-                    {[0, 1, 2, 3].map((field) => (
-                      <div key={field} className='grid gap-1'>
-                        <Skeleton className='h-3 w-12' />
-                        <Skeleton className='h-4 max-w-24' />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ol>
-        ) : events === null ? (
-          <div role='alert' className='flex flex-wrap items-center justify-between gap-3'>
-            <p>{text('audit.loadError')}</p>
-            <Button size='sm' variant='outline' onClick={() => setRetry((value) => value + 1)}>
+        {!kinds.length ? (
+          <Empty className='min-h-48'>
+            <EmptyMedia variant='icon'>
+              <Icons.inbox aria-hidden='true' />
+            </EmptyMedia>
+            <EmptyDescription>{text('profile-center.noActivityAccess')}</EmptyDescription>
+          </Empty>
+        ) : error ? (
+          <div role='alert' className='flex flex-wrap items-center justify-between gap-3 py-4'>
+            <p className='text-sm text-destructive'>{text('audit.loadError')}</p>
+            <Button size='sm' variant='outline' onClick={() => void load()}>
               {text('audit.retry')}
             </Button>
           </div>
-        ) : kind && events?.length ? (
-          <ol>
-            {events.map((event) => (
-              <ActivityEvent key={event.id} event={event} kind={kind} timezone={timezone} />
-            ))}
-          </ol>
+        ) : loading || rows.length > 0 ? (
+          <>
+            <ol data-testid={loading ? 'profile-activity-skeleton' : undefined}>
+              {rows.map((event, index) => (
+                <ActivityEvent
+                  key={event.id}
+                  event={event}
+                  kind={kind!}
+                  timezone={timezone}
+                  hasContinuation={index === rows.length - 1 && (hasMore || loadingMore)}
+                />
+              ))}
+              {(loading || loadingMore) &&
+                Array.from({ length: skeletonCount }, (_, idx) => (
+                  <li
+                    key={`skeleton-${idx}`}
+                    data-testid='profile-activity-skeleton-row'
+                    aria-hidden='true'
+                    className='relative flex gap-3.5 pb-5 not-last:before:absolute not-last:before:start-[13px] not-last:before:top-8 not-last:before:bottom-1 not-last:before:w-px not-last:before:bg-border'
+                  >
+                    <Skeleton className='size-7 shrink-0 rounded-full' />
+                    <div className='min-w-0 flex-1 pt-0.5'>
+                      <div className='flex items-center justify-between gap-4'>
+                        <Skeleton
+                          className={cn(
+                            'h-4',
+                            SKELETON_TITLE_WIDTHS[idx % SKELETON_TITLE_WIDTHS.length]
+                          )}
+                        />
+                        <Skeleton className='h-3 w-28' />
+                      </div>
+                      <div className={cn(detailsClass, 'mt-2.5')}>
+                        {[0, 1, 2, 3].map((field) => (
+                          <Skeleton key={field} className='h-6 w-full' />
+                        ))}
+                      </div>
+                      {kind === 'operation' && <Skeleton className='mt-2.5 h-7 w-full' />}
+                    </div>
+                  </li>
+                ))}
+            </ol>
+
+            {loadMoreError && (
+              <div
+                role='alert'
+                data-testid='profile-activity-load-more-error'
+                className='mb-3 flex items-center justify-between gap-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive'
+              >
+                <span>{text('profile-center.loadMoreFailed')}</span>
+                <button
+                  type='button'
+                  className='shrink-0 cursor-pointer font-medium underline underline-offset-2'
+                  onClick={() => void loadMore()}
+                >
+                  {text('audit.retry')}
+                </button>
+              </div>
+            )}
+
+            {hasMore && !loadingMore && (
+              <button
+                type='button'
+                data-testid='profile-activity-load-more'
+                onClick={() => void loadMore()}
+                className='group -mx-1.5 mb-2.5 flex w-[calc(100%+12px)] cursor-pointer items-center gap-3.5 rounded-lg px-1.5 py-1.5 text-left text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground'
+              >
+                <span
+                  aria-hidden='true'
+                  className='grid size-7 shrink-0 place-items-center rounded-full border border-dashed border-foreground/25 bg-card text-muted-foreground transition-colors group-hover:border-primary group-hover:bg-primary/10 group-hover:text-primary'
+                >
+                  <Icons.chevronDown className='size-3.5' />
+                </span>
+                <span className='text-xs font-medium'>{text('profile-center.loadMore')}</span>
+              </button>
+            )}
+          </>
         ) : (
           <Empty className='min-h-48'>
             <EmptyMedia variant='icon'>
               <Icons.inbox aria-hidden='true' />
             </EmptyMedia>
-            <EmptyDescription>
-              {text(kind ? 'profile-center.noActivity' : 'profile-center.noActivityAccess')}
-            </EmptyDescription>
+            <EmptyDescription>{text('profile-center.noActivity')}</EmptyDescription>
           </Empty>
         )}
       </div>
-      {kind && username && (
-        <footer className='flex flex-wrap items-center justify-between gap-2 border-t px-6 py-3 text-xs text-muted-foreground'>
-          {!!events?.length && text('profile-center.activityRange', { count: events.length })}
-          <Link
-            className={cn(buttonVariants({ variant: 'link', size: 'sm' }), 'ms-auto')}
-            href={{ pathname: `/audit/${kind}`, query: { username, days: '30' } }}
-          >
-            {text('profile-center.viewAudit')}
-          </Link>
+      {kind && !loading && !error && rows.length > 0 && (
+        <footer className='flex flex-wrap items-center justify-between gap-2 border-t px-6 py-3 text-xs text-muted-foreground tabular-nums'>
+          <span>
+            {rows.length < total
+              ? text('profile-center.activityShownRange', { shown: rows.length, total })
+              : text('profile-center.activityTotalRange', { total })}
+          </span>
+          {canCollapse && (
+            <button
+              type='button'
+              data-testid='profile-activity-collapse'
+              disabled={loadingMore}
+              onClick={collapse}
+              className='inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
+            >
+              <span>{text('profile-center.collapse')}</span>
+              <Icons.chevronUp className='size-3.5' aria-hidden='true' />
+            </button>
+          )}
         </footer>
       )}
     </section>
@@ -169,11 +355,13 @@ export default function ProfileActivity() {
 function ActivityEvent({
   event,
   kind,
-  timezone
+  timezone,
+  hasContinuation
 }: {
   event: AuditEvent;
   kind: AuditKind;
   timezone: string;
+  hasContinuation?: boolean;
 }) {
   const text = useAdminText();
   const outcome =
@@ -212,7 +400,12 @@ function ActivityEvent({
   return (
     <li
       data-testid='profile-event'
-      className='relative flex gap-3.5 pb-5 not-last:before:absolute not-last:before:start-[13px] not-last:before:top-8 not-last:before:bottom-1 not-last:before:w-px not-last:before:bg-border'
+      className={cn(
+        'relative flex gap-3.5 pb-5',
+        hasContinuation
+          ? 'before:absolute before:start-[13px] before:top-8 before:bottom-1 before:w-px before:border-s before:border-dashed before:border-border'
+          : 'not-last:before:absolute not-last:before:start-[13px] not-last:before:top-8 not-last:before:bottom-1 not-last:before:w-px not-last:before:bg-border'
+      )}
     >
       <span
         className={cn(

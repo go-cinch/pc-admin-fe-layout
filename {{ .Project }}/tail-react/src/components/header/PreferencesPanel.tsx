@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import {
@@ -12,11 +12,14 @@ import LanguageControl from "@/components/common/LanguageControl";
 import TimezoneControl from "@/components/common/TimezoneControl";
 import type { PreferencePatch } from "@/api/preferences";
 import { useAuth } from "@/context/AuthContext";
+import { useTheme } from "@/context/ThemeContext";
+import { TAIL_THEME_PRESETS } from "@/utils/themeColors";
 import Button from "@/components/ui/button/Button";
 import Input from "@/components/form/input/InputField";
 import Switch from "@/components/form/switch/Switch";
 import { AdminDrawer } from "@/pages/System/admin-ui";
-import { ArrowDownIcon, ArrowUpIcon, CopyIcon, InfoIcon, MoonStarIcon, PinIcon, PinOffIcon, RotateCwIcon, SunIcon, SunMoonIcon } from "@/icons";
+import SimpleSelect from "@/pages/System/SimpleSelect";
+import { ArrowDownIcon, ArrowUpIcon, CopyIcon, InfoIcon, MoonStarIcon, PaletteIcon, PinIcon, PinOffIcon, RotateCwIcon, SunIcon, SunMoonIcon } from "@/icons";
 import { layoutModes } from "@/layout/layoutModes";
 import LayoutPreview from "./LayoutPreview";
 
@@ -112,9 +115,13 @@ export default function PreferencesPanel({
   close: () => void;
 }) {
   const auth = useAuth(),
+    { colorPreset, colorPrimary, setThemeColor } = useTheme(),
     navigate = useNavigate(),
     { t } = useTranslation();
   const pref = auth.user?.ui_preferences?.tail_pc;
+  const customColorRef = useRef<HTMLInputElement>(null);
+  const colorSaveTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(colorSaveTimer.current), []);
   const [tab, setTab] = useState<Tab>("appearance");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -242,22 +249,30 @@ export default function PreferencesPanel({
       }
     >
       <div
-        role="tablist"
-        aria-label={t("tailPreferences.title")}
-        className={`flex gap-1 overflow-x-auto rounded-lg bg-gray-100 p-1 dark:bg-gray-800 ${stickyTabs ? "sticky top-0 z-10" : ""}`}
+        className={
+          stickyTabs
+            ? "sticky top-0 z-20 -mx-5 -mt-5 mb-2 bg-white px-5 pt-5 pb-3 dark:bg-gray-900"
+            : "mb-2"
+        }
       >
-        {tabs.map((k) => (
-          <button
-            key={k}
-            type="button"
-            role="tab"
-            aria-selected={k === tab}
-            onClick={() => setTab(k)}
-            className="shrink-0 rounded-md px-2 py-1.5 text-xs whitespace-nowrap aria-selected:bg-brand-50 aria-selected:text-brand-600 dark:aria-selected:bg-brand-500/15"
-          >
-            {t("tailPreferences." + k)}
-          </button>
-        ))}
+        <div
+          role="tablist"
+          aria-label={t("tailPreferences.title")}
+          className="no-scrollbar flex gap-1 overflow-x-auto rounded-lg bg-gray-100 p-1 dark:bg-gray-800"
+        >
+          {tabs.map((k) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={k === tab}
+              onClick={() => setTab(k)}
+              className="shrink-0 rounded-md px-2 py-1.5 text-xs whitespace-nowrap aria-selected:bg-brand-50 aria-selected:text-brand-600 dark:aria-selected:bg-brand-500/15 dark:aria-selected:text-brand-300"
+            >
+              {t("tailPreferences." + k)}
+            </button>
+          ))}
+        </div>
       </div>
       {error && (
         <p role="alert" className="my-3 text-sm text-error-600">
@@ -283,6 +298,102 @@ export default function PreferencesPanel({
                   ))}
                 </div>
               </Section>
+              <Section title={t("tailPreferences.themeColor")}>
+                <div className="grid grid-cols-3 gap-2">
+                  {TAIL_THEME_PRESETS.map((preset) => {
+                    const active = colorPreset === preset.type;
+                    return (
+                      <button
+                        key={preset.type}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setThemeColor(preset.type, preset.color);
+                          void save({
+                            theme: {
+                              builtin_type: preset.type,
+                              color_primary: preset.color,
+                            },
+                          });
+                        }}
+                        className={`flex flex-col items-center gap-1.5 rounded-lg border px-2 py-2.5 text-xs transition-colors ${
+                          active
+                            ? "border-brand-500 bg-brand-50 font-medium text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
+                            : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                        }`}
+                      >
+                        <span
+                          style={{ backgroundColor: preset.color }}
+                          className="flex size-5 items-center justify-center rounded-md shadow-xs"
+                        >
+                          {active && (
+                            <svg
+                              aria-hidden="true"
+                              className="size-3.5 text-white"
+                              viewBox="0 0 15 15"
+                            >
+                              <path
+                                clipRule="evenodd"
+                                d="M11.467 3.727c.289.189.37.576.181.865l-4.25 6.5a.625.625 0 0 1-.944.12l-2.75-2.5a.625.625 0 0 1 .841-.925l2.208 2.007l3.849-5.886a.625.625 0 0 1 .865-.181"
+                                fill="currentColor"
+                                fillRule="evenodd"
+                              />
+                            </svg>
+                          )}
+                        </span>
+                        <span className="truncate">
+                          {t(`tailPreferences.colors.${preset.type}`)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    aria-pressed={colorPreset === "custom"}
+                    onClick={() => customColorRef.current?.click()}
+                    className={`relative flex flex-col items-center gap-1.5 rounded-lg border px-2 py-2.5 text-xs transition-colors ${
+                      colorPreset === "custom"
+                        ? "border-brand-500 bg-brand-50 font-medium text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
+                        : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                    }`}
+                  >
+                    <span className="relative flex size-5 items-center justify-center rounded-md">
+                      {colorPreset === "custom" ? (
+                        <span
+                          style={{ backgroundColor: colorPrimary }}
+                          className="size-5 rounded-md shadow-xs"
+                        />
+                      ) : (
+                        <PaletteIcon aria-hidden="true" className="size-5 opacity-75" />
+                      )}
+                      <input
+                        ref={customColorRef}
+                        type="color"
+                        aria-label={t("tailPreferences.colors.custom")}
+                        value={colorPrimary}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          const nextHex = e.target.value;
+                          setThemeColor("custom", nextHex);
+                          window.clearTimeout(colorSaveTimer.current);
+                          colorSaveTimer.current = window.setTimeout(() => {
+                            void save({
+                              theme: {
+                                builtin_type: "custom",
+                                color_primary: nextHex,
+                              },
+                            });
+                          }, 300);
+                        }}
+                        className="sr-only"
+                      />
+                    </span>
+                    <span className="truncate">
+                      {t("tailPreferences.colors.custom")}
+                    </span>
+                  </button>
+                </div>
+              </Section>
               <Section title={t("tailPreferences.radius")}>
                 <div className="flex flex-wrap gap-2">
                   {["0", "0.25", "0.5", "0.75", "1"].map((r) => (
@@ -302,6 +413,18 @@ export default function PreferencesPanel({
                   value={pref.theme.font_size}
                   commit={(s) => put("theme", "font_size", Number(s))}
                 />
+              </Section>
+              <Section title={t("tailPreferences.colorMode")}>
+                {toggle(
+                  t("tailPreferences.colorWeakMode"),
+                  Boolean(pref.app.color_weak_mode),
+                  (v) => put("app", "color_weak_mode", v),
+                )}
+                {toggle(
+                  t("tailPreferences.colorGrayMode"),
+                  Boolean(pref.app.color_gray_mode),
+                  (v) => put("app", "color_gray_mode", v),
+                )}
               </Section>
             </>
           )}
@@ -346,14 +469,20 @@ export default function PreferencesPanel({
               <Section title={t("tailPreferences.header")}>
                 {toggle(t("tailPreferences.showHeader"), pref.header.enable, (v) => put("header", "enable", v), fullContent)}
                 {horizontalNavigation && (
-                  <label className="grid grid-cols-2 items-center gap-3 text-sm">
+                  <div className="grid grid-cols-2 items-center gap-3 text-sm">
                     <span>{t("tailPreferences.menuAlignment")}</span>
-                    <select className="rounded-md border border-gray-300 bg-white p-2 dark:border-gray-700 dark:bg-gray-900" value={pref.header.menu_align ?? "start"} onChange={(event) => put("header", "menu_align", event.target.value)}>
-                      <option value="start">{t("authControls.alignStart")}</option>
-                      <option value="center">{t("authControls.alignCenter")}</option>
-                      <option value="end">{t("authControls.alignEnd")}</option>
-                    </select>
-                  </label>
+                    <SimpleSelect
+                      compact
+                      ariaLabel={t("tailPreferences.menuAlignment")}
+                      value={pref.header.menu_align ?? "start"}
+                      onChange={(value) => put("header", "menu_align", String(value))}
+                      options={[
+                        { value: "start", label: t("authControls.alignStart") },
+                        { value: "center", label: t("authControls.alignCenter") },
+                        { value: "end", label: t("authControls.alignEnd") },
+                      ]}
+                    />
+                  </div>
                 )}
                 {pref.app.layout === "mixed-nav" && toggle(t("tailPreferences.splitNavigation"), pref.navigation?.split !== false, (v) => put("navigation", "split", v))}
               </Section>
@@ -421,17 +550,13 @@ export default function PreferencesPanel({
           {tab === "general" && (
             <>
               <Section title={t("tailPreferences.general")}>
-                <div className="flex flex-wrap gap-3">
+                <div className="grid gap-2.5">
                   <LanguageControl
                     authenticated
                     caption
-                    className="flex items-center gap-2 rounded-lg border border-gray-300 px-3 py-2 dark:border-gray-700"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-gray-200 px-3 py-2.5 text-sm font-medium text-gray-800 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800/70"
                   />
-                  <TimezoneControl
-                    authenticated
-                    caption
-                    className="flex items-center gap-2 rounded-lg border border-gray-300 px-3 py-2 dark:border-gray-700"
-                  />
+                  <TimezoneControl authenticated settingsEntry />
                 </div>
               </Section>
               <Section title={t("tailPreferences.widgets")}>
@@ -455,27 +580,26 @@ export default function PreferencesPanel({
                       data-widget-setting={id}
                       className="flex flex-wrap items-center gap-2 text-sm"
                     >
-                      <label className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                        {name}
-                        <select
-                          aria-label={name}
-                          className="rounded-lg border border-gray-300 bg-white px-2 py-1.5 dark:border-gray-700 dark:bg-gray-900"
+                      <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                        <span className="truncate">{name}</span>
+                        <SimpleSelect
+                          compact
+                          className="w-36 shrink-0"
+                          ariaLabel={name}
                           value={position}
-                          onChange={(e) =>
+                          onChange={(value) =>
                             put(
                               id === "preferences" ? "app" : "widget",
                               widgetFields[id],
-                              e.target.value,
+                              String(value),
                             )
                           }
-                        >
-                          {positions.map((value) => (
-                            <option key={value} value={value}>
-                              {t("tailPreferences." + value)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          options={positions.map((value) => ({
+                            value,
+                            label: t("tailPreferences." + value),
+                          }))}
+                        />
+                      </div>
                       <button
                         type="button"
                         className="px-2 py-1 disabled:opacity-40"
@@ -518,7 +642,7 @@ export default function PreferencesPanel({
         </div>
       )}
       {manualCopy && copyEnabled && (
-        <textarea aria-label={t("tailPreferences.copy")} readOnly rows={5} className="mt-3 w-full rounded-md border border-gray-200 p-2 text-xs dark:border-gray-800" value={JSON.stringify(overrides, null, 2)} />
+        <textarea aria-label={t("tailPreferences.copy")} readOnly rows={5} className="mt-3 w-full rounded-lg border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-300 focus:ring-3 focus:ring-brand-500/10 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-white/90" value={JSON.stringify(overrides, null, 2)} />
       )}
     </AdminDrawer>
   );

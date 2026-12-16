@@ -64,8 +64,8 @@ export default function Workspace() {
   const greeting = t("dashboard.workspacePage.header.greeting", { name: user?.username ?? "" });
   return (
     <>
-      <PageMeta title={`${t("dashboard.workspace")} | ${t("app.name")}`} description={greeting} />
-      <div className="grid p-1">
+      <PageMeta title={`${t("dashboard.workspace")} | ${t("app.shortName")}`} description={greeting} />
+      <div className="grid gap-5 p-1">
         <section className={`${surface} flex flex-wrap items-center gap-6 px-4 py-6`}>
           <img src="/images/dashboard/avatar-1.svg" alt="" className="size-20 rounded-full object-cover" />
           <div>
@@ -149,11 +149,11 @@ export default function Workspace() {
                 {todos.map((todo) => {
                   const title = text(`todos.${todo}.title`);
                   return (
-                    <li className={`flex items-center gap-4 py-6 ${completed[todo] ? "line-through opacity-60" : ""}`} key={todo}>
+                    <li className={`flex items-center gap-4 py-6 ${completed[todo] ? "line-through text-gray-500 dark:text-gray-400" : ""}`} key={todo}>
                       <Checkbox className="size-4 rounded-sm" id={`workspace-${todo}`} checked={!!completed[todo]} onChange={(checked) => setCompleted((current) => ({ ...current, [todo]: checked }))} />
                       <label htmlFor={`workspace-${todo}`} className="min-w-0 flex-1 cursor-pointer">
                         <span className="block text-sm font-semibold">{title}</span>
-                        <span className="mt-1 block truncate text-xs text-gray-600 dark:text-gray-400">{text(`todos.${todo}.content`)}</span>
+                        <span className={`mt-1 block truncate text-xs ${completed[todo] ? "text-gray-500 dark:text-gray-400" : "text-gray-600 dark:text-gray-400"}`}>{text(`todos.${todo}.content`)}</span>
                       </label>
                       <time className="mt-5 hidden shrink-0 text-xs text-gray-500 sm:block dark:text-gray-400" dateTime="2024-07-30T11:00:00">2024-07-30 11:00:00</time>
                     </li>

@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   Dialog,
   DialogContent,
@@ -129,7 +130,7 @@ function LegacyMessagePage({
               ariaLabel={tr('type')}
               value={m.type}
               onChange={m.setType}
-              className='min-w-0 flex-1 sm:w-56'
+              className='min-w-0 flex-1 sm:w-56 sm:flex-none'
               options={['', 'system', 'notice'].map((value) => ({
                 value,
                 label: tr(value || 'allTypes')
@@ -146,7 +147,7 @@ function LegacyMessagePage({
                 ariaLabel={text('msg.scope')}
                 value={m.scope}
                 onChange={m.setScope}
-                className='min-w-0 flex-1 sm:w-48'
+                className='min-w-0 flex-1 sm:w-48 sm:flex-none'
                 options={['', 'all', 'targeted'].map((value) => ({
                   value,
                   label: text(`msg.${value || 'allScopes'}`)
@@ -320,8 +321,14 @@ function LegacyMessagePage({
             selectionVisible={selectionVisible}
           />
         ) : (
-          <Table aria-busy={m.loading} className={cn(bordered && '[&_td]:border [&_th]:border')}>
-            <TableHeader className={cn(sticky && 'sticky top-0 bg-muted')}>
+          <Table
+            aria-busy={m.loading}
+            containerClassName={
+              sticky ? 'max-h-[calc(clamp(360px,52vh,620px)+2.5rem)] overflow-auto' : undefined
+            }
+            className={cn(bordered && '[&_td]:border [&_th]:border')}
+          >
+            <TableHeader className={cn(sticky && 'sticky top-0 z-10 bg-muted')}>
               <TableRow>
                 {selectionVisible && (
                   <TableHead>
@@ -378,7 +385,10 @@ function LegacyMessagePage({
                     )}
                   </TableCell>
                   {visible.map((key) => (
-                    <TableCell key={key}>
+                    <TableCell
+                      key={key}
+                      className={cn(key === 'published_at' && 'whitespace-nowrap tabular-nums')}
+                    >
                       {key === 'published_at' ? (
                         formatDateTime(row.published_at, zone)
                       ) : (
@@ -403,7 +413,7 @@ function LegacyMessagePage({
                     </TableCell>
                   )}
                   <TableCell>
-                    <div className='flex flex-wrap gap-2'>
+                    <div className='flex items-center gap-2 whitespace-nowrap'>
                       <Button
                         size='sm'
                         variant='link'
@@ -436,16 +446,46 @@ function LegacyMessagePage({
                   </TableCell>
                 </TableRow>
               ))}
-              {!m.rows.length && (
-                <TableRow>
-                  <TableCell
-                    colSpan={visible.length + 2 + Number(!sent) + Number(selectionVisible)}
-                    className='py-10 text-center'
-                  >
-                    {m.loading ? pick('Loading…', '加载中…') : tr('empty')}
-                  </TableCell>
-                </TableRow>
-              )}
+              {!m.rows.length &&
+                (m.loading ? (
+                  Array.from({ length: 6 }, (_, rowIndex) => (
+                    <TableRow key={`skeleton-${rowIndex}`} aria-hidden='true'>
+                      {selectionVisible && (
+                        <TableCell>
+                          <Skeleton className='size-4 rounded-[4px]' />
+                        </TableCell>
+                      )}
+                      <TableCell>
+                        <Skeleton className='h-4 w-48 max-w-full' />
+                      </TableCell>
+                      {visible.map((key) => (
+                        <TableCell key={key}>
+                          <Skeleton className={key === 'published_at' ? 'h-4 w-32' : 'h-5 w-16'} />
+                        </TableCell>
+                      ))}
+                      {!sent && (
+                        <TableCell>
+                          <Skeleton className='h-5 w-14' />
+                        </TableCell>
+                      )}
+                      <TableCell>
+                        <div className='flex items-center gap-2'>
+                          <Skeleton className='h-4 w-10' />
+                          <Skeleton className='h-4 w-10' />
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow>
+                    <TableCell
+                      colSpan={visible.length + 2 + Number(!sent) + Number(selectionVisible)}
+                      className='py-10 text-center'
+                    >
+                      {tr('empty')}
+                    </TableCell>
+                  </TableRow>
+                ))}
             </TableBody>
           </Table>
         )}
@@ -501,17 +541,31 @@ function LegacyMessagePage({
         }
       >
         {m.detailLoading ? (
-          <p>{pick('Loading…', '加载中…')}</p>
+          <div aria-busy='true' className='space-y-4'>
+            <div className='space-y-2'>
+              <Skeleton className='h-7 w-2/3' />
+              <Skeleton className='h-3.5 w-20' />
+            </div>
+            <Skeleton className='h-4 w-40' />
+            <div className='space-y-2'>
+              <Skeleton className='h-4 w-full' />
+              <Skeleton className='h-4 w-full' />
+              <Skeleton className='h-4 w-4/5' />
+            </div>
+            <Skeleton className='h-4 w-48' />
+          </div>
         ) : (
           m.selected && (
-            <>
-              <h2 className='break-words text-xl'>{m.selected.title}</h2>
-              <span className='text-xs text-muted-foreground'>#{m.selected.id}</span>
-              <p>{formatDateTime(m.selected.published_at, zone)}</p>
+            <div className='space-y-3'>
+              <h2 className='break-words text-xl font-semibold'>{m.selected.title}</h2>
+              <span className='block text-xs text-muted-foreground'>#{m.selected.id}</span>
+              <p className='text-sm text-muted-foreground tabular-nums'>
+                {formatDateTime(m.selected.published_at, zone)}
+              </p>
               <p className='max-h-96 overflow-auto whitespace-pre-wrap break-words'>
                 {m.selected.content}
               </p>
-              <p>
+              <p className='text-sm text-muted-foreground'>
                 {tr('expiry')}:{' '}
                 {m.selected.expired_at
                   ? formatDateTime(m.selected.expired_at, zone)
@@ -530,7 +584,7 @@ function LegacyMessagePage({
                   </div>
                 </section>
               )}
-            </>
+            </div>
           )
         )}
       </AdminDrawer>

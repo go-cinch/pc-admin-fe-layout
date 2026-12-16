@@ -29,7 +29,7 @@ function handleClick() {
 <template>
   <div
     :class="{
-      'pointer-events-none opacity-50': disabled,
+      'pointer-events-none text-muted-foreground': disabled,
     }"
     class="my-1 flex w-full items-center justify-between rounded-md px-2 py-2.5 hover:bg-accent"
     @click="handleClick"
@@ -50,7 +50,10 @@ function handleClick() {
         </slot>
       </VbenTooltip>
     </span>
-    <span v-if="$slots.shortcut" class="mr-2 ml-auto text-xs opacity-60">
+    <span
+      v-if="$slots.shortcut"
+      class="mr-2 ml-auto text-xs text-muted-foreground"
+    >
       <slot name="shortcut"></slot>
     </span>
     <Switch v-model="checked" :disabled="disabled" @click.stop />

@@ -355,7 +355,7 @@ function clearPreferencesAndLogout() {
         </template>
         <template v-else-if="slot.name === 'lock-screen-btn'">
           <VbenIconButton
-            class="mr-1"
+            class="mr-1 text-foreground"
             :tooltip="$t('ui.widgets.lockScreen.title')"
             @click="handleOpenLock"
           >
@@ -364,7 +364,7 @@ function clearPreferencesAndLogout() {
         </template>
         <template v-else-if="slot.name === 'logout-btn'">
           <VbenIconButton
-            class="mr-1"
+            class="mr-1 text-foreground"
             :tooltip="$t('common.logout')"
             @click="handleLogout"
           >
@@ -381,7 +381,7 @@ function clearPreferencesAndLogout() {
         </template>
         <template v-else-if="slot.name === 'refresh'">
           <VbenIconButton
-            class="my-0 mr-1 rounded-md"
+            class="my-0 mr-1 rounded-md text-foreground"
             :tooltip="$t('preferences.widget.refresh')"
             @click="refresh"
           >

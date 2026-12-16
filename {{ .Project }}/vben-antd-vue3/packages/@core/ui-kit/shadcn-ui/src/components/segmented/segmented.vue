@@ -48,11 +48,15 @@ const tabsIndicatorStyle = computed(() => {
       <template v-for="tab in tabs" :key="tab.value">
         <TabsTrigger
           :value="tab.value"
-          class="hover:text-primary data-[state=active]:text-primary z-20 size-full inline-flex items-center justify-center rounded-md text-sm font-medium whitespace-nowrap disabled:pointer-events-none disabled:opacity-50"
+          :class="tabs.length >= 5 ? 'text-xs' : 'text-sm'"
+          class="hover:text-primary-text data-[state=active]:text-primary-text z-20 size-full inline-flex items-center justify-center rounded-md font-medium whitespace-nowrap disabled:pointer-events-none disabled:opacity-50"
         >
           <VbenTooltip :delay-duration="300" side="bottom">
             <template #trigger>
-              <div class="whitespace-nowrap overflow-hidden text-ellipsis px-1">
+              <div
+                :class="tabs.length >= 5 ? 'px-0.5' : 'px-1'"
+                class="whitespace-nowrap overflow-hidden text-ellipsis"
+              >
                 {{ tab.label }}
               </div>
             </template>

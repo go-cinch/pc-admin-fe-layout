@@ -5,6 +5,7 @@
     address: string
     busy: boolean
     verifying?: boolean
+    verified?: boolean
     remaining: number
     valid: boolean
     failures: number
@@ -33,7 +34,8 @@
       name="verification_code"
       :label="$t('gate.code')"
       :failures="failures"
-      :disabled="busy || verifying || !valid"
+      :verified="verified"
+      :disabled="busy || verifying || verified || !valid"
     />
     <div v-if="!verifying" class="mail-code-resend"
       ><ElButton link type="primary" :disabled="busy || remaining > 0" @click="emit('send')">{{

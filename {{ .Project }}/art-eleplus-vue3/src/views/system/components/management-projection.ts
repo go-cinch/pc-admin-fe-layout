@@ -1,6 +1,6 @@
 import type { ResourceKind } from '@/api/system-service'
 
-export const actionListFields = ['id', 'name', 'word', 'config']
+export const actionListFields = ['id', 'name', 'word', 'config', 'manageable']
 
 interface ProjectionOptions {
   resource: ResourceKind
@@ -16,10 +16,10 @@ interface ProjectionOptions {
 export function managementListFields(options: ProjectionOptions) {
   const { resource, view } = options
   const base: Record<ResourceKind, string[]> = {
-    user: ['id', 'username', 'code', 'status', 'metadata'],
+    user: ['id', 'username', 'code', 'status', 'metadata', 'manageable'],
     action: actionListFields,
-    role: ['id', 'name', 'word'],
-    'user-group': ['id', 'name', 'word'],
+    role: ['id', 'name', 'word', 'manageable'],
+    'user-group': ['id', 'name', 'word', 'manageable'],
     dictionary: ['id', 'name', 'key'],
     whitelist: ['id', 'category']
   }

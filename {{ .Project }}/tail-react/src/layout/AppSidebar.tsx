@@ -145,7 +145,7 @@ export default function AppSidebar({ nodes, underHeader = false, onExpandGroup }
     <aside
       data-layout-region="sidebar"
       className={cn(
-        "fixed start-0 top-[var(--tail-header-height)] z-9999 flex h-[calc(100dvh-var(--tail-header-height))] flex-col border-e border-gray-200 bg-white px-2 text-gray-900 transition-all duration-300 ease-in-out xl:translate-x-0 dark:border-gray-800 dark:bg-gray-900",
+        "fixed start-0 top-[var(--tail-header-height)] z-9999 xl:z-50 flex h-[calc(100dvh-var(--tail-header-height))] flex-col border-e border-gray-200 bg-white px-2 text-gray-900 transition-all duration-300 ease-in-out xl:translate-x-0 dark:border-gray-800 dark:bg-gray-900",
         !underHeader && "xl:top-0 xl:h-dvh",
         showText ? "w-[var(--tail-sidebar-width)]" : "w-[var(--tail-sidebar-collapse-width)]",
         isMobileOpen ? "translate-x-0" : "-translate-x-full rtl:translate-x-full",
@@ -156,7 +156,7 @@ export default function AppSidebar({ nodes, underHeader = false, onExpandGroup }
       {!underHeader && <div
         className={`flex h-[var(--tail-header-height)] shrink-0 items-center ${showText ? "justify-start px-2" : "justify-center"}`}
       >
-        <BrandLink iconOnly={!showText} short={(sidebar?.width ?? 224) < 260} />
+        <BrandLink iconOnly={!showText} />
       </div>}
       <nav className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto pt-2" aria-label={t("nav.main")}>
         <ul className="flex flex-col gap-1">

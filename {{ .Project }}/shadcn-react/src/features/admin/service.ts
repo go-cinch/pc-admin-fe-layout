@@ -19,10 +19,12 @@ export function getAdminSummary(resource: AdminResource, params: AdminQuery = {}
 }
 export function getAdminRecord(resource: AdminResource, id: number, mode: 'detail' | 'edit' = 'detail') {
   const fields: Record<string, string> = {
-    action: mode === 'edit' ? 'id,name,names,group,word,scope,config'
-      : 'id,created_at,updated_at,code,name,group,word,config,resource,menu,button',
-    role: 'id,created_at,updated_at,name,word,action_codes,actions',
-    user: 'id,created_at,updated_at,username,code,role_id,role_summary,last_logged_in_at,login_count,status,metadata,wrong,action_codes,actions,permission_sources',
+    action:
+      mode === 'edit'
+        ? 'id,name,names,group,word,scope,config,manageable'
+        : 'id,created_at,updated_at,code,name,group,word,config,manageable',
+    role: 'id,created_at,updated_at,name,word,action_codes,actions,manageable',
+    user: 'id,created_at,updated_at,username,code,role_id,role_summary,last_logged_in_at,login_count,status,metadata,wrong,action_codes,actions,permission_sources,manageable',
     'user-group': memberFields,
     dictionary: 'id,created_at,updated_at,name,key,value,description,enabled'
   };
@@ -36,14 +38,17 @@ export function getGroupMembers(id: number, params: AdminQuery) {
 export function associationOptions(resource: 'user' | 'action' | 'role', params: AdminQuery) {
   const f =
     resource === 'user'
-      ? 'id,username,code'
+      ? 'id,username,code,manageable'
       : resource === 'role'
-        ? 'id,name,word'
-        : 'id,name,word,code,group,resource,menu,button';
+        ? 'id,name,word,manageable'
+        : 'id,name,word,code,group,manageable';
   return request<AdminPage>(`/${resource}?${queryText({ p: 1, s: 20, ...params, f })}`);
 }
 export function getAuditList(kind: 'login' | 'operation', params: AdminQuery) {
   return request<AdminPage<AuditEvent>>(`/audit/${kind}?${queryText(params)}`);
+}
+export function getSelfAuditList(kind: 'login' | 'operation', params: AdminQuery) {
+  return request<AdminPage<AuditEvent>>(`/audit/self/${kind}?${queryText(params)}`);
 }
 export function getAuditSummary(kind: 'login' | 'operation', params: AdminQuery & { f: string }) {
   return request<AuditSummary>(`/audit/${kind}/summary?${queryText(params)}`);

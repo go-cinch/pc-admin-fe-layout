@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Icons } from '@/components/icons';
 import { useAuth } from '@/features/auth/auth-context';
 import { useLocale } from '@/features/i18n/locale-context';
@@ -11,6 +12,7 @@ import { useCatalogLabels } from './catalog-context';
 import { groupWords } from './action-group-model';
 import { GroupDialog } from './group-controls';
 import { getPermissionCatalog } from './service';
+import { filterGrantablePermissionCatalog } from './grantable-catalog';
 import ResourceEditor from './resource-editor';
 import {
   actionResourceBindings,
@@ -60,6 +62,15 @@ export default function ActionEditor({
         if (active) {
           setCatalog(data);
           setFailed(false);
+          if (!recordId && !values.scope) {
+            const filtered = filterGrantablePermissionCatalog(data, {
+              mode: 'definition',
+              keepBindings: []
+            });
+            const firstEnabled = filtered.enabled_scopes?.[0] ?? filtered.scopes[0] ?? 'admin';
+            setScope(firstEnabled);
+            onChange({ scope: firstEnabled });
+          }
         }
       })
       .catch(() => {
@@ -77,6 +88,14 @@ export default function ActionEditor({
       return actionResourceBindings(config);
     }
   }, [catalog, config, scope]);
+  const editorCatalog = useMemo(() => {
+    if (!catalog) return undefined;
+    if (config?.builtin === 'default') return catalog;
+    return filterGrantablePermissionCatalog(catalog, {
+      mode: 'definition',
+      keepBindings: selection
+    });
+  }, [catalog, config?.builtin, selection]);
   const existing = catalog?.defined_actions?.find(
     (entry) => entry.word === word && entry.id !== recordId
   );
@@ -106,9 +125,9 @@ export default function ActionEditor({
         onCreated={(group) => onChange({ group })}
       />
       {failed && (
-        <div role='alert'>
-          {problem}
-          <Button type='button' onClick={() => setRetry((value) => value + 1)}>
+        <div role='alert' className='flex items-center gap-3 rounded-lg border border-destructive/40 p-3'>
+          <span>{problem}</span>
+          <Button type='button' variant='outline' onClick={() => setRetry((value) => value + 1)}>
             {pick('Retry', '重试')}
           </Button>
         </div>
@@ -199,44 +218,70 @@ export default function ActionEditor({
           </div>
         ))}
       </div>
-      {catalog && (
-        <ResourceEditor
-          key={scope}
-          catalog={catalog}
-          scope={scope}
-          onScopeChange={(value) => {
-            if (value === scope) return;
-            setScope(value);
-            onChange({
-              scope: value,
-              group: '',
-              ...(automatic ? { word: '' } : {}),
-              config: { bindings: [], ui: [], endpoints: [] }
-            });
-          }}
-          selection={selection}
-          defaultMode={config?.builtin === 'default'}
-          onChange={(bindings) => {
-            const first = bindings[0];
-            const generated =
-              config?.builtin === 'default'
-                ? resolveResourceSelectionConfig(
-                    catalog.resource_catalog,
-                    scope,
-                    bindings.map((binding) => binding.resource_key),
-                    bindings.flatMap((binding) => binding.feature_keys ?? [])
-                  )
-                : resolveResourceBindings(catalog.resource_catalog, scope, bindings);
-            onChange({
-              config: generated,
-              ...(automatic && first
-                ? {
-                    word: `${scope}:${first.operation === '*' ? 'all' : first.operation}:${first.resource_key.split(':').slice(1).join(':')}`
-                  }
-                : {})
-            });
-          }}
-        />
+      {!catalog && !failed ? (
+        <div className='space-y-3 rounded-lg border p-4' aria-busy='true' aria-hidden='true'>
+          <div className='flex items-center justify-between gap-2'>
+            <Skeleton className='h-8 w-36' />
+            <Skeleton className='h-8 w-24' />
+          </div>
+          <div className='grid gap-4 md:grid-cols-[14rem_1fr]'>
+            <div className='space-y-2 border-e pe-3'>
+              {Array.from({ length: 5 }, (_, index) => (
+                <Skeleton key={index} className='h-8 w-full' />
+              ))}
+            </div>
+            <div className='space-y-3'>
+              <Skeleton className='h-5 w-40' />
+              <div className='flex flex-wrap gap-2'>
+                {Array.from({ length: 4 }, (_, index) => (
+                  <Skeleton key={index} className='h-8 w-24' />
+                ))}
+              </div>
+              <Skeleton className='h-24 w-full' />
+            </div>
+          </div>
+        </div>
+      ) : (
+        catalog &&
+        editorCatalog && (
+          <ResourceEditor
+            key={scope}
+            catalog={editorCatalog}
+            scope={scope}
+            onScopeChange={(value) => {
+              if (value === scope) return;
+              setScope(value);
+              onChange({
+                scope: value,
+                group: '',
+                ...(automatic ? { word: '' } : {}),
+                config: { bindings: [], ui: [], endpoints: [] }
+              });
+            }}
+            selection={selection}
+            defaultMode={config?.builtin === 'default'}
+            onChange={(bindings) => {
+              const first = bindings[0];
+              const generated =
+                config?.builtin === 'default'
+                  ? resolveResourceSelectionConfig(
+                      catalog.resource_catalog,
+                      scope,
+                      bindings.map((binding) => binding.resource_key),
+                      bindings.flatMap((binding) => binding.feature_keys ?? [])
+                    )
+                  : resolveResourceBindings(catalog.resource_catalog, scope, bindings);
+              onChange({
+                config: generated,
+                ...(automatic && first
+                  ? {
+                      word: `${scope}:${first.operation === '*' ? 'all' : first.operation}:${first.resource_key.split(':').slice(1).join(':')}`
+                    }
+                  : {})
+              });
+            }}
+          />
+        )
       )}
     </div>
   );

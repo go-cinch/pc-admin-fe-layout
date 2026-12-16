@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import PageMeta from "@/components/common/PageMeta";
 import Button from "@/components/ui/button/Button";
@@ -11,6 +11,7 @@ import {
   UndoIcon,
 } from "@/icons";
 import { ApiError } from "@/api/client";
+import { useAuth } from "@/context/AuthContext";
 import {
   getTemplate,
   discardTemplate,
@@ -24,11 +25,25 @@ import {
 } from "@/api/mailTemplates";
 import {
   allParameters,
-  mailLocales,
+  cleanContent,
+  cleanNames,
+  emptyTranslation,
+  mailLanguageLabel,
+  normalizeContent,
+  normalizeNames,
+  resolveTemplateName,
   validParameters,
   matchesPublication,
 } from "./content";
+import {
+  clearMailTemplateEditorLocalePreference,
+  normalizeSystemMailLocale,
+  readMailTemplateEditorViewPreferences,
+  writeMailTemplateEditorViewPreferences,
+  type PreviewViewport,
+} from "./editor-view-preferences";
 import { panelClass } from "../admin-ui";
+import SimpleSelect from "../SimpleSelect";
 import Comparison from "./Comparison";
 import Preview, { Languages } from "./Preview";
 import { ConfirmAction, MailDialog } from "./Dialog";
@@ -64,11 +79,65 @@ export default function Editor({
   retryNavigation,
 }: Props) {
   const { t, i18n } = useTranslation();
-  const state = useDraft(id, editable);
-  const { draft, record, dirty, saving, update, accept, setError } = state;
-  const [locale, setLocale] = useState<MailLocale>(
-    i18n.language.startsWith("zh") ? "zh-CN" : "en-US",
+  const { user } = useAuth();
+  const owner = user?.id;
+  const systemLocale = normalizeSystemMailLocale(i18n.language);
+  const state = useDraft(id, editable, publishable);
+  const {
+    languages,
+    locales,
+    defaultLocale,
+    draft,
+    record,
+    dirty,
+    canEditTemplateID,
+    publishedTemplateIDChanged,
+    saving,
+    update,
+    accept,
+    setError,
+  } = state;
+  const initialView = readMailTemplateEditorViewPreferences(
+    locales,
+    systemLocale,
+    owner,
+    defaultLocale,
   );
+  const [locale, setLocale] = useState<MailLocale>(initialView.locale);
+  const [viewport, setViewport] = useState<PreviewViewport>(
+    initialView.viewport,
+  );
+  const [nameError, setNameError] = useState("");
+  const prevSystemLocale = useRef(systemLocale);
+  useEffect(() => {
+    if (!locales.includes(locale)) {
+      const nextLocale = locales.includes(systemLocale)
+        ? systemLocale
+        : (locales[0] ?? "zh-CN");
+      setLocale(nextLocale);
+    }
+  }, [locales, locale, systemLocale]);
+  useEffect(() => {
+    if (prevSystemLocale.current === systemLocale) return;
+    prevSystemLocale.current = systemLocale;
+    clearMailTemplateEditorLocalePreference(owner);
+    if (locales.includes(systemLocale) && locale !== systemLocale) {
+      setLocale(systemLocale);
+      setNameError("");
+    }
+  }, [systemLocale, owner, locales, locale]);
+  function changeLocale(nextLocale: MailLocale) {
+    setLocale(nextLocale);
+    setNameError("");
+    writeMailTemplateEditorViewPreferences(
+      { locale: nextLocale, systemLocale },
+      owner,
+    );
+  }
+  function changeViewport(nextViewport: PreviewViewport) {
+    setViewport(nextViewport);
+    writeMailTemplateEditorViewPreferences({ viewport: nextViewport }, owner);
+  }
   const [sourceMode, setSourceMode] = useState<"html" | "text">("html");
   const [versions, setVersions] = useState<Omit<MailVersion, "content">[]>();
   const [version, setVersion] = useState<MailVersion>(),
@@ -94,7 +163,7 @@ export default function Editor({
     if (
       latestVersion &&
       latestVersion.version === submitted.published_version + 1 &&
-      matchesPublication(submitted, latestVersion)
+      matchesPublication(submitted, latestVersion, locales)
     ) {
       setNotice(
         t("mail.publicationActive", { version: latestVersion.version }),
@@ -107,23 +176,30 @@ export default function Editor({
       );
     }
   }
-  const title = draft?.name || t("mail.title");
+  const title = draft
+    ? draft.names[locale]?.trim() ||
+      resolveTemplateName(draft, defaultLocale, defaultLocale, locales) ||
+      t("mail.untitled")
+    : t("mail.title");
   function edit(next: MailTemplate) {
     if (editable) {
       setError("");
+      setNameError("");
       update(next);
       setNotice("");
     }
   }
   function textChange(field: Slot["field"], value: string) {
-    if (draft)
+    if (draft) {
+      const currentItem = draft.content[locale] ?? emptyTranslation();
       edit({
         ...draft,
         content: {
           ...draft.content,
-          [locale]: { ...draft.content[locale], [field]: value },
+          [locale]: { ...currentItem, [field]: value },
         },
       });
+    }
   }
   async function run(task: () => Promise<void>) {
     if (busy) return;
@@ -146,8 +222,17 @@ export default function Editor({
   }
   async function publish() {
     if (!draft || !publishable) return;
-    for (const l of mailLocales) {
-      const item = draft.content[l];
+    for (const l of locales) {
+      if (!draft.names[l]?.trim()) {
+        setVersions(undefined);
+        setLocale(l);
+        setNameError(t("mail.nameRequired"));
+        setError(t("mail.nameRequiredAllLocales"));
+        return;
+      }
+    }
+    for (const l of locales) {
+      const item = draft.content[l] ?? emptyTranslation();
       const problem = !item.subject.trim()
         ? "subjectRequired"
         : !item.html.trim()
@@ -208,10 +293,15 @@ export default function Editor({
         const snapshot = await getVersion(id, restore);
         accept(
           await saveTemplate(id, record.revision, {
-            name: snapshot.name,
+            names: cleanNames(
+              normalizeNames(snapshot.names, locales, snapshot.name, defaultLocale),
+              locales,
+            ),
             category: snapshot.category,
-            content: snapshot.content,
-            template_id: record.template_id,
+            content: cleanContent(
+              normalizeContent(snapshot.content, locales),
+              locales,
+            ),
           }),
         );
         setNotice(t("mail.restored"));
@@ -219,7 +309,7 @@ export default function Editor({
       setVersions(undefined);
     });
   }
-  const item = draft?.content[locale];
+  const item = draft ? (draft.content[locale] ?? emptyTranslation()) : undefined;
   const blocked = busy || saving || !!uncertain;
   return (
     <>
@@ -314,7 +404,7 @@ export default function Editor({
                   {title}
                 </h1>
                 <span
-                  className={`rounded-full px-2 py-0.5 text-xs font-medium ${dirty || record.has_draft ? "bg-warning-50 text-warning-700 dark:bg-warning-500/10 dark:text-warning-400" : "bg-success-50 text-success-700 dark:bg-success-500/10 dark:text-success-400"}`}
+                  className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${dirty || record.has_draft ? "bg-warning-50 text-warning-700 dark:bg-warning-500/15 dark:text-warning-400" : "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-400"}`}
                 >
                   {t(
                     dirty
@@ -427,7 +517,9 @@ export default function Editor({
                   className="flex flex-wrap items-center gap-3 border-b border-gray-200 py-3 dark:border-gray-700"
                 >
                   <strong>v{v.version}</strong>
-                  <span className="flex-1">{v.name}</span>
+                  <span className="flex-1">
+                    {resolveTemplateName(v, systemLocale, defaultLocale, locales)}
+                  </span>
                   <Button
                     variant="outline"
                     size="sm"
@@ -460,60 +552,81 @@ export default function Editor({
               <section className={panelClass + " grid gap-4"}>
                 <div className="flex items-center justify-between gap-3">
                   <h2 className="font-semibold">{t("mail.content")}</h2>
-                  <Languages locale={locale} onChange={setLocale} />
+                  <Languages locale={locale} onChange={changeLocale} />
                 </div>
                 <div className="grid grid-cols-[minmax(0,1fr)_minmax(8rem,35%)] gap-4">
-                  <label>
-                    {t("mail.name")}
+                  <div className="grid gap-1">
+                    <label htmlFor="mail-template-name" className="text-sm">
+                      {t("mail.name")}
+                    </label>
                     <Input
-                      value={draft.name}
+                      id="mail-template-name"
+                      value={draft.names[locale] ?? ""}
+                      error={!!nameError}
+                      hint={nameError}
                       disabled={!editable || busy || !!uncertain}
-                      onChange={(event) =>
-                        edit({ ...draft, name: event.target.value })
-                      }
-                    />
-                  </label>
-                  <label className="grid gap-1">
-                    {t("mail.category")}
-                    <select
-                      aria-label={t("mail.category")}
-                      disabled={!editable || busy || !!uncertain}
-                      className="rounded-lg border border-gray-300 p-2 dark:border-gray-700 dark:bg-gray-900"
-                      value={draft.category}
                       onChange={(event) =>
                         edit({
                           ...draft,
-                          category: event.target
-                            .value as MailTemplate["category"],
+                          names: {
+                            ...draft.names,
+                            [locale]: event.target.value,
+                          },
                         })
                       }
-                    >
-                      {[
+                    />
+                  </div>
+                  <div className="grid gap-1">
+                    <span className="text-sm">{t("mail.category")}</span>
+                    <SimpleSelect
+                      ariaLabel={t("mail.category")}
+                      disabled={!editable || busy || !!uncertain}
+                      value={draft.category}
+                      onChange={(nextValue) =>
+                        edit({
+                          ...draft,
+                          category: String(nextValue) as MailTemplate["category"],
+                        })
+                      }
+                      options={[
                         "verification",
                         "confirmation",
                         "security",
+                        "recovery",
                         "notification",
-                      ].map((category) => (
-                        <option key={category} value={category}>
-                          {t("mail." + category)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      ].map((category) => ({
+                        value: category,
+                        label: t("mail." + category),
+                      }))}
+                    />
+                  </div>
                 </div>
-                <label>
-                  {t("mail.templateID")}
+                <div className="grid gap-1">
+                  <label htmlFor="mail-template-id" className="text-sm">
+                    {t("mail.templateID")}
+                  </label>
                   <Input
+                    id="mail-template-id"
                     value={draft.template_id}
-                    disabled={!editable || busy || !!uncertain}
+                    disabled={!canEditTemplateID || busy || !!uncertain}
+                    hint={
+                      record.published_version && !publishable
+                        ? t("mail.templateIDPublishRequired")
+                        : publishedTemplateIDChanged
+                          ? t("mail.templateIDPublishedChangeHint")
+                          : undefined
+                    }
                     onChange={(event) =>
                       edit({ ...draft, template_id: event.target.value })
                     }
                   />
-                </label>
-                <label>
-                  {t("mail.subject")}
+                </div>
+                <div className="grid gap-1">
+                  <label htmlFor="mail-template-subject" className="text-sm">
+                    {t("mail.subject")}
+                  </label>
                   <Input
+                    id="mail-template-subject"
                     value={item.subject}
                     disabled={!editable || busy || !!uncertain}
                     onChange={(e) => textChange("subject", e.target.value)}
@@ -525,7 +638,7 @@ export default function Editor({
                       };
                     }}
                   />
-                </label>
+                </div>
                 <div className="flex items-center gap-2">
                   {(["html", "text"] as const).map((mode) => (
                     <Button
@@ -543,7 +656,7 @@ export default function Editor({
                     htmlFor={`mail-source-${sourceMode}`}
                     className="text-sm font-medium"
                   >
-                    {locale === "zh-CN" ? "中文" : "English"} ·{" "}
+                    {mailLanguageLabel(locale, languages)} ·{" "}
                     {t("mail." + sourceMode)}
                   </label>
                   {editable && sourceMode === "html" && (
@@ -597,7 +710,7 @@ export default function Editor({
                     aria-label={t("mail." + f)}
                     className={
                       sourceMode === f
-                        ? "font-mono w-full rounded-lg border border-gray-300 p-3 text-sm dark:border-gray-700 dark:bg-gray-900"
+                        ? "font-mono w-full rounded-lg border border-gray-300 bg-transparent p-3 text-sm text-gray-800 shadow-theme-xs focus:border-brand-300 focus:ring-3 focus:ring-brand-500/10 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
                         : "sr-only"
                     }
                     rows={18}
@@ -639,7 +752,13 @@ export default function Editor({
                 )}
               </section>
               <section className={panelClass + " flex min-w-0 flex-col gap-4"}>
-                <Preview item={item} locale={locale} showDevices />
+                <Preview
+                  item={item}
+                  locale={locale}
+                  showDevices
+                  viewport={viewport}
+                  onViewportChange={changeViewport}
+                />
               </section>
             </div>
           )}
@@ -670,7 +789,16 @@ export default function Editor({
           )}
           {version && (
             <MailDialog
-              title={version.name + " · v" + version.version}
+              title={
+                resolveTemplateName(
+                  version,
+                  versionLocale,
+                  defaultLocale,
+                  locales,
+                ) +
+                " · v" +
+                version.version
+              }
               close={() => setVersion(undefined)}
               footer={
                 <Button variant="outline" onClick={() => setVersion(undefined)}>
@@ -680,7 +808,7 @@ export default function Editor({
             >
               <Languages locale={versionLocale} onChange={setVersionLocale} />
               <Preview
-                item={version.content[versionLocale]}
+                item={version.content[versionLocale] ?? emptyTranslation()}
                 locale={versionLocale}
               />
             </MailDialog>

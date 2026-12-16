@@ -638,7 +638,7 @@ defineExpose({ confirmLeave });
 }
 
 .editor-tabs button.active {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   border-bottom-color: hsl(var(--primary));
 }
 
@@ -759,7 +759,7 @@ defineExpose({ confirmLeave });
   height: 650px;
   margin: auto;
   background: hsl(var(--card));
-  border: 0;
+  border: 1px solid hsl(var(--border));
   border-radius: var(--radius);
 }
 

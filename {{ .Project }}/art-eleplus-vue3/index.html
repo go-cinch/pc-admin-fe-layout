@@ -49,6 +49,10 @@
           if (themeType === 'dark') {
             document.documentElement.classList.add('dark')
           }
+          const savedColor = localStorage.getItem('art-theme-color')
+          if (savedColor && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(savedColor)) {
+            document.documentElement.style.setProperty('--el-color-primary', savedColor)
+          }
         } catch (e) {
           console.warn('Failed to apply initial theme:', e)
         }

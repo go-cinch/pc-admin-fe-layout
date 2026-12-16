@@ -1,7 +1,36 @@
 <script setup lang="ts">
-  import { Lock, Message } from '@element-plus/icons-vue'
-  defineProps<{ title: string; description?: string; icon?: 'shield' | 'mail' | 'lock' }>()
-  const symbols = { lock: Lock, mail: Message }
+  const props = defineProps<{
+    title: string
+    description?: string
+    icon?: 'shield' | 'shield-badge' | 'unlink' | 'rebind' | 'mail' | 'lock'
+    verified?: boolean
+    width?: string
+  }>()
+
+  const headerIcon = computed(() => {
+    switch (props.icon) {
+      case 'shield':
+        return ''
+      case 'shield-badge':
+        return 'lucide:shield-check'
+      case 'unlink':
+        return 'lucide:unlink-2'
+      case 'rebind':
+        return 'lucide:arrow-right-left'
+      case 'mail':
+        return 'lucide:mail'
+      default:
+        return 'lucide:lock-keyhole'
+    }
+  })
+
+  const dialogWidth = computed(
+    () =>
+      props.width ||
+      (props.icon === 'shield'
+        ? 'min(448px, calc(100vw - 32px))'
+        : 'min(492px, calc(100vw - 32px))')
+  )
 </script>
 
 <template>
@@ -10,24 +39,36 @@
     append-to-body
     align-center
     :title="title"
-    width="min(456px, calc(100vw - 32px))"
+    :width="dialogWidth"
   >
     <template #header="{ titleId, titleClass }">
       <div class="verification-heading">
-        <span v-if="icon !== 'shield'" class="verification-symbol" aria-hidden="true"
-          ><ElIcon><component :is="symbols[icon || 'lock']" /></ElIcon
-        ></span>
+        <span v-if="headerIcon" class="verification-symbol" aria-hidden="true">
+          <ArtSvgIcon :icon="headerIcon" aria-hidden="true" />
+        </span>
         <div>
           <h2 :id="titleId" :class="titleClass">{{ title }}</h2>
           <p v-if="description">{{ description }}</p>
         </div>
       </div>
     </template>
-    <div v-if="icon === 'shield'" class="verification-shield" aria-hidden="true">
-      <ArtSvgIcon icon="ri:shield-check-line" />
+    <div
+      v-if="icon === 'shield'"
+      class="verification-shield"
+      :class="{ 'is-success': verified }"
+      aria-hidden="true"
+    >
+      <ArtSvgIcon icon="lucide:shield-check" aria-hidden="true" />
     </div>
     <slot />
-    <template v-if="$slots.footer" #footer><slot name="footer" /></template>
+    <template v-if="$slots.footer || $slots['footer-left']" #footer>
+      <div v-if="$slots['footer-left']" class="verification-footer-left">
+        <slot name="footer-left" />
+      </div>
+      <div class="verification-footer-actions">
+        <slot name="footer" />
+      </div>
+    </template>
   </ElDialog>
 </template>
 
@@ -41,12 +82,12 @@
     max-height: calc(100dvh - 32px);
   }
   .art-verification-dialog .el-dialog__header {
-    padding: 24px 48px 20px 24px;
+    padding: 22px 48px 18px 24px;
     margin: 0;
   }
   .art-verification-dialog .el-dialog__headerbtn {
-    top: 10px;
-    right: 10px;
+    top: 12px;
+    right: 12px;
   }
   .art-verification-dialog .verification-heading {
     display: flex;
@@ -54,17 +95,21 @@
     gap: 12px;
   }
   .art-verification-dialog .verification-symbol {
-    flex: 0 0 40px;
-    height: 40px;
+    flex: 0 0 36px;
+    height: 36px;
     display: grid;
     place-items: center;
-    border-radius: calc(var(--el-border-radius-base) + 5px);
+    border-radius: calc(var(--el-border-radius-base) + 4px);
     color: var(--el-color-primary);
-    background: var(--el-color-primary-light-9);
-    font-size: 21px;
+    background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
+    font-size: 20px;
+  }
+  .art-verification-dialog .verification-symbol svg {
+    width: 20px;
+    height: 20px;
   }
   .art-verification-dialog .verification-heading h2 {
-    margin: 1px 0 0;
+    margin: 0;
     font-size: 18px;
     font-weight: 600;
     line-height: 1.45;
@@ -89,6 +134,13 @@
     border-radius: 50%;
     background: color-mix(in srgb, var(--el-color-primary) 12%, var(--el-bg-color));
     color: var(--el-color-primary);
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+  .art-verification-dialog .verification-shield.is-success {
+    background: color-mix(in srgb, var(--el-color-success) 14%, var(--el-bg-color));
+    color: var(--el-color-success);
   }
   .art-verification-dialog .verification-shield svg {
     width: 36px;
@@ -102,18 +154,44 @@
   }
   .art-verification-dialog .el-form-item__label {
     --el-component-custom-height: 22px;
+    display: flex;
+    width: 100%;
+    padding: 0;
     color: var(--el-text-color-regular);
     font-weight: 500;
   }
+  .verification-code-label-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+  }
+  .verification-code-email {
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--el-text-color-secondary);
+    overflow-wrap: anywhere;
+  }
   .art-verification-dialog .el-dialog__footer {
     display: flex;
-    justify-content: flex-end;
+    justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 12px;
     padding: 14px 24px;
     border-top: 1px solid var(--el-border-color-lighter);
-    background: var(--el-fill-color-lighter);
+  }
+  .art-verification-dialog .verification-footer-left {
+    display: flex;
+    align-items: center;
+  }
+  .art-verification-dialog .verification-footer-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-inline-start: auto;
   }
   .art-verification-dialog .el-dialog__footer .el-button {
     min-height: 36px;
@@ -122,54 +200,64 @@
   .verification-delivery {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 8px 12px;
+    justify-content: flex-end;
     width: 100%;
+    margin-top: 8px;
+    font-size: 13px;
   }
-  .verification-delivery > span {
-    flex: 1 1 12ch;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    line-height: 1.5;
-  }
-  .verification-mailbox {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 0 0 16px;
-    padding: 11px 14px;
-    background: var(--el-fill-color-light);
-    color: var(--el-text-color-primary);
-    border-radius: var(--el-border-radius-base);
-    overflow-wrap: anywhere;
-  }
-  .verification-mailbox .el-icon {
-    flex-shrink: 0;
+  .verification-intro,
+  .verification-note {
+    margin: 0;
+    font-size: 13px;
+    line-height: 21px;
     color: var(--el-text-color-secondary);
+  }
+  .verification-note {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin-top: 14px;
+  }
+  .verification-note svg {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    margin-top: 3px;
   }
   .verification-methods {
     display: grid;
-    gap: 8px;
+    gap: 10px;
     margin: 0;
   }
-  .verification-methods .el-button {
-    width: 100%;
-    height: auto;
-    padding: 12px 14px;
-    margin: 0;
-    text-align: start;
-    justify-content: flex-start;
-  }
-  .verification-methods .el-button > span {
-    display: flex;
+  .verification-help-toggle {
+    display: inline-flex;
+    gap: 4px;
     align-items: center;
-    width: 100%;
-    gap: 12px;
-    white-space: normal;
-  }
-  .verification-methods .method-arrow {
-    margin-inline-start: auto;
+    height: 32px;
+    padding: 4px 0;
+    font: inherit;
+    font-size: 13px;
+    line-height: 20px;
     color: var(--el-text-color-secondary);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+  }
+  .verification-help-toggle:enabled:hover,
+  .verification-help-toggle:enabled:active {
+    color: var(--el-color-primary);
+  }
+  .verification-help-toggle:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+  .verification-help-toggle svg {
+    width: 14px;
+    height: 14px;
+    transition: transform 150ms ease;
+  }
+  .verification-help-toggle svg.is-open {
+    transform: rotate(180deg);
   }
   .verification-recovery-input input {
     font-family: ui-monospace, Menlo, monospace;

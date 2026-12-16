@@ -15,8 +15,6 @@
 
 .source-input {
   min-height: 420px;
-  max-height: 620px;
-  overflow: auto;
   font:
     12px/1.75 ui-monospace,
     SFMono-Regular,
@@ -24,7 +22,6 @@
     monospace;
   tab-size: 2;
   white-space: pre;
-  resize: vertical;
 }
 
 .parameter-tags {
@@ -44,4 +41,7 @@
   font-family: ui-monospace, monospace;
   line-height: 1.6;
   min-height: 420px;
+  max-height: 620px;
+  overflow: auto;
+  resize: vertical;
 }

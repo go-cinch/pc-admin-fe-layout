@@ -1107,7 +1107,7 @@ function backFromStep1Detail() {
   place-items: center;
   width: 38px;
   height: 38px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 8%);
   border-radius: var(--radius);
 }
@@ -1157,11 +1157,11 @@ function backFromStep1Detail() {
 }
 
 .rebind-step.is-done {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .rebind-step.is-done .rebind-step-num {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   border-color: hsl(var(--primary));
 }
 
@@ -1310,7 +1310,7 @@ function backFromStep1Detail() {
 }
 
 .swap-value.is-new {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .swap-arrow {

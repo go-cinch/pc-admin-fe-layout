@@ -1,8 +1,9 @@
 export class ActionGroupCatalogError extends Error {
-  constructor(
-    public readonly reason: 'groupExists' | 'groupCatalogUnavailable' | 'groupLanguagesChanged'
-  ) {
+  readonly reason: 'groupExists' | 'groupCatalogUnavailable' | 'groupLanguagesChanged';
+
+  constructor(reason: 'groupExists' | 'groupCatalogUnavailable' | 'groupLanguagesChanged') {
     super(reason);
+    this.reason = reason;
   }
 }
 

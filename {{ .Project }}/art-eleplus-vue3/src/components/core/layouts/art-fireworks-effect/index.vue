@@ -1,6 +1,7 @@
 <!-- 烟花效果 | 礼花效果 -->
 <template>
   <canvas
+    v-show="isCanvasVisible"
     ref="canvasRef"
     class="fixed top-0 left-0 z-[9999] w-full h-full pointer-events-none"
   ></canvas>
@@ -172,6 +173,8 @@
   const canvasRef = ref<HTMLCanvasElement>()
   /** Canvas 2D 绘制上下文 */
   const ctx = ref<CanvasRenderingContext2D | null>(null)
+  /** 仅在存在活动烟花粒子时展示画布并驱动动画循环，避免空闲时持续清空全屏画布占用 GPU/CPU */
+  const isCanvasVisible = ref(false)
 
   /**
    * 烟花系统核心类
@@ -327,6 +330,9 @@
 
       // 批量添加到活动粒子数组，减少多次数组操作
       this.activeParticles.push(...particles)
+      if (this.activeParticles.length > 0) {
+        this.start()
+      }
     }
 
     /**
@@ -513,7 +519,12 @@
     private animate = (): void => {
       this.updateParticles() // 更新粒子状态
       this.render() // 渲染粒子
-      this.animationId = requestAnimationFrame(this.animate) // 请求下一帧
+      if (this.activeParticles.length > 0) {
+        this.animationId = requestAnimationFrame(this.animate) // 请求下一帧
+      } else {
+        this.animationId = 0
+        isCanvasVisible.value = false
+      }
     }
 
     /**
@@ -528,10 +539,12 @@
     }
 
     /**
-     * 启动动画循环
+     * 启动动画循环（幂等，仅在未运行时启动）
      */
     start(): void {
-      this.animate()
+      if (this.animationId || this.activeParticles.length === 0) return
+      isCanvasVisible.value = true
+      this.animationId = requestAnimationFrame(this.animate)
     }
 
     /**
@@ -543,6 +556,7 @@
         cancelAnimationFrame(this.animationId)
         this.animationId = 0
       }
+      isCanvasVisible.value = false
     }
 
     /**
@@ -592,15 +606,18 @@
    * 通过 mittBus 事件总线接收触发指令
    * @param event 事件数据，可能包含图片URL
    */
-  const handleFireworkTrigger: Handler<unknown> = (event: unknown) => {
+  const handleFireworkTrigger: Handler<unknown> = async (event: unknown) => {
     const imageUrl = event as string | undefined
+    if (imageUrl) {
+      await fireworkSystem.preloadImage(imageUrl).catch(() => undefined)
+    }
     fireworkSystem.createFirework(imageUrl)
   }
 
   /**
    * 组件挂载时的初始化逻辑
    */
-  onMounted(async () => {
+  onMounted(() => {
     if (!canvasRef.value) return
 
     // 获取Canvas 2D绘制上下文
@@ -610,13 +627,7 @@
     // 设置初始画布大小
     resizeCanvas()
 
-    // 预加载所有图片资源
-    await fireworkSystem.preloadAllImages()
-
-    // 启动动画循环
-    fireworkSystem.start()
-
-    // 注册事件监听器
+    // 注册事件监听器（按需在触发烟花时再启动 rAF 动画循环与预加载图片）
     useEventListener(window, 'keydown', handleKeyPress) // 键盘快捷键
     useEventListener(window, 'resize', resizeCanvas) // 窗口大小变化
     mittBus.on('triggerFireworks', handleFireworkTrigger) // 外部触发事件

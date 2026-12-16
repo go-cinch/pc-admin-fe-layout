@@ -18,12 +18,17 @@ import {
   type EmailTicket,
 } from "@/api/onboarding";
 import Label from "@/components/form/Label";
+import GlobalLoading from "@/components/common/GlobalLoading";
 import Button from "@/components/ui/button/Button";
 import { useAuth } from "@/context/AuthContext";
 import { consumeRegistrationLogin } from "@/utils/registrationLogin";
 import AuthCodeLabel from "./AuthCodeLabel";
 import AuthPasswordInput from "./AuthPasswordInput";
 import AuthVerificationCodeInput from "./AuthVerificationCodeInput";
+import {
+  isVerificationCodeError,
+  waitVerificationSuccessCue,
+} from "./verificationCodeFeedback";
 import LoginAccountInput from "./LoginAccountInput";
 import SliderCaptcha from "./SliderCaptcha";
 import PointCaptcha from "./PointCaptcha";
@@ -49,8 +54,11 @@ export default function SignInForm() {
   const [mfa, setMfa] = useState("");
   const [error, setError] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [codeFailures, setCodeFailures] = useState(0);
+  const [codeVerified, setCodeVerified] = useState(false);
   const [passwordRejected, setPasswordRejected] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [entering, setEntering] = useState(false);
   const [retryUntil, setRetryUntil] = useState(0);
   const [expiresAt, setExpiresAt] = useState(0);
   const now = useEmailClock(retryUntil, expiresAt);
@@ -59,6 +67,8 @@ export default function SignInForm() {
   const turn = useRef(0);
   const working = useRef(false);
   const initialized = useRef(false);
+  const cueAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => cueAbort.current?.abort(), []);
 
   useEffect(() => {
     if (initialized.current) return;
@@ -116,6 +126,8 @@ export default function SignInForm() {
     setBusy(false);
     setError("");
     setErrors({});
+    setCodeFailures(0);
+    setCodeVerified(false);
     setPasswordRejected(false);
     setCaptcha(undefined);
     setCode("");
@@ -151,13 +163,11 @@ export default function SignInForm() {
       setShowPassword(false);
       setPasswordRejected(true);
     }
-    if (
-      email &&
-      stage === "code" &&
-      err instanceof ApiError &&
-      err.data.error_code === "AUTH_EMAIL_CODE_INVALID"
-    ) {
-      setErrors({ code: err.message });
+    if (email && stage === "code" && isVerificationCodeError(err)) {
+      setErrors({
+        code: err instanceof Error ? err.message : t("errors.network"),
+      });
+      setCodeFailures((n) => n + 1);
       setError("");
     }
   }
@@ -215,16 +225,22 @@ export default function SignInForm() {
             remember(issued);
           }
         } else {
-          const home = await auth.login(
-            {
-              method: "password",
-              username: username.trim(),
-              password,
-              ...proof,
-            },
-            redirect,
-          );
-          if (current()) navigate(home, { replace: true });
+          setEntering(true);
+          try {
+            const home = await auth.login(
+              {
+                method: "password",
+                username: username.trim(),
+                password,
+                ...proof,
+              },
+              redirect,
+            );
+            if (current()) navigate(home, { replace: true });
+          } catch (err) {
+            if (current()) setEntering(false);
+            throw err;
+          }
         }
       } finally {
         if (current())
@@ -251,6 +267,7 @@ export default function SignInForm() {
       return;
     if (!/^\d{6}$/.test(pin)) {
       setErrors({ code: t("security.codeRequired") });
+      setCodeFailures((n) => n + 1);
       return;
     }
     void action(async (current) => {
@@ -264,12 +281,20 @@ export default function SignInForm() {
         },
         redirect,
       );
-      if (current()) navigate(home, { replace: true });
+      if (!current()) return;
+      setCodeVerified(true);
+      const controller = new AbortController();
+      cueAbort.current = controller;
+      await waitVerificationSuccessCue(controller.signal);
+      if (current() && !controller.signal.aborted)
+        navigate(home, { replace: true });
     });
   }
   if (mfa)
     return (
-      <MfaLogin
+      <>
+        {entering && <GlobalLoading />}
+        <MfaLogin
         ticket={mfa}
         username={username.trim()}
         password={email ? undefined : password}
@@ -278,14 +303,23 @@ export default function SignInForm() {
           setPassword("");
         }}
         onSuccess={async (session) => {
-          acceptSession(session);
-          navigate(await auth.continueLogin(redirect), { replace: true });
+          setEntering(true);
+          try {
+            acceptSession(session);
+            navigate(await auth.continueLogin(redirect), { replace: true });
+          } catch (err) {
+            setEntering(false);
+            throw err;
+          }
         }}
       />
+      </>
     );
   return (
-    <section
-      className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center lg:pt-6"
+    <>
+      {entering && <GlobalLoading />}
+      <section
+        className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center lg:pt-6"
       aria-labelledby="sign-in-heading"
     >
       <h1
@@ -404,14 +438,18 @@ export default function SignInForm() {
             <AuthVerificationCodeInput
               id="email-code"
               autoFocus
-              disabled={expired || busy || stage === "challenge"}
+              disabled={expired || busy || codeVerified || stage === "challenge"}
               value={code}
               error={!!errors.code}
+              success={codeVerified}
+              animationAttempt={codeFailures}
               hiddenHint
               hint={errors.code}
               onChange={(next) => {
                 setCode(next);
                 setErrors({});
+                setCodeFailures(0);
+                setCodeVerified(false);
                 setError("");
                 if (next.length === 6) submit(next);
               }}
@@ -480,6 +518,7 @@ export default function SignInForm() {
         )}
         {stage !== "challenge" && (
           <Button
+            size="sm"
             className="h-11 rounded-sm!"
             disabled={
               busy || (email && (showCode ? expired : retryUntil > now))
@@ -489,7 +528,7 @@ export default function SignInForm() {
               busy ? (
                 <span
                   aria-hidden="true"
-                  className="size-4 animate-spin rounded-full border-2 border-current border-e-transparent motion-reduce:animate-none"
+                  className="size-4 rounded-full border-2 border-current border-e-transparent motion-safe:animate-spin"
                 />
               ) : undefined
             }
@@ -542,6 +581,7 @@ export default function SignInForm() {
           </Link>
         </div>
       )}
-    </section>
+      </section>
+    </>
   );
 }

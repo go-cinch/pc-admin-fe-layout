@@ -1,17 +1,25 @@
 <script setup lang="ts">
+  import SecurityMethodCard from '@/components/business/auth/SecurityMethodCard.vue'
   import VerificationMailAddress from '@/components/business/auth/VerificationMailAddress.vue'
   import VerificationMailDelivery from '@/components/business/auth/VerificationMailDelivery.vue'
-  import { useCodeFeedback } from '@/components/business/auth/use-verification-code'
+  import {
+    useCodeFeedback,
+    waitVerificationSuccessCue
+  } from '@/components/business/auth/use-verification-code'
   import { useMailCode } from '@/components/business/auth/use-mail-code'
   import VerificationDialog from '@/components/business/auth/VerificationDialog.vue'
   import VerificationCodeInput from '@/components/business/auth/VerificationCodeInput.vue'
 
-  import { ArrowRight, Key, Message } from '@element-plus/icons-vue'
   import { authPublicClient, encryptCredential, type SessionResult } from '@/api/auth-service'
   import { browserId, type EmailTicket } from '@/api/onboarding'
   import { $t } from '@/locales'
 
-  const props = defineProps<{ ticket: string; username: string; password: string }>()
+  const props = defineProps<{
+    ticket: string
+    username: string
+    password: string
+    completing?: boolean
+  }>()
   const emit = defineEmits<{ success: [SessionResult]; cancel: [] }>()
   const proofInput = ref<InstanceType<typeof VerificationCodeInput>>()
   const recoveryFormId = useId()
@@ -23,7 +31,9 @@
     extraPassword = ref('')
   const busy = ref(false),
     error = ref(''),
-    address = ref('')
+    address = ref(''),
+    factorVerified = ref(false),
+    recoveryCodeVerified = ref(false)
   const { ticket: emailTicket, remaining, valid, accept: acceptTicket } = useMailCode()
   const confirmResend = ref(false)
   const awaitingSend = computed(
@@ -31,9 +41,11 @@
   )
   const { failures, clearFailure, failCode, captureInvalidCode } = useCodeFeedback(code)
   let alive = true
+  let cueAbort: AbortController | undefined
   const headers = () => ({ 'X-MFA-Ticket': props.ticket })
   onBeforeUnmount(() => {
     alive = false
+    cueAbort?.abort()
   })
   async function act(task: () => Promise<void>) {
     if (busy.value) return
@@ -52,20 +64,25 @@
     if (alive) emit('success', data)
   }
   watch(code, (value) => {
+    factorVerified.value = false
+    recoveryCodeVerified.value = false
     if (!open.value && !busy.value && /^\d{6}$/.test(value)) void confirmFactor()
   })
   function confirmFactor() {
     return act(async () => {
       if (!/^\d{6}$/.test(code.value)) return failCode()
-      result(
-        (
-          await authPublicClient.post(
-            '/pub/login',
-            {},
-            { headers: { ...headers(), 'X-TOTP-Code': code.value } }
-          )
-        ).data
-      )
+      const data = (
+        await authPublicClient.post<SessionResult>(
+          '/pub/login',
+          {},
+          { headers: { ...headers(), 'X-TOTP-Code': code.value } }
+        )
+      ).data
+      factorVerified.value = true
+      cueAbort = new AbortController()
+      await waitVerificationSuccessCue(cueAbort.signal)
+      if (!alive || cueAbort.signal.aborted) return
+      result(data)
     })
   }
   function showRecovery() {
@@ -133,6 +150,9 @@
       if (alive) {
         acceptTicket(data)
         confirmResend.value = false
+        code.value = ''
+        clearFailure()
+        recoveryCodeVerified.value = false
       }
     })
   }
@@ -140,7 +160,7 @@
     return act(async () => {
       if (!code.value.trim()) return failCode()
       if (choice.value === 'email') {
-        if (!emailTicket.value?.verification_id) return failCode()
+        if (!emailTicket.value?.verification_id || !/^\d{6}$/.test(code.value)) return failCode()
         const body = await encryptCredential('login', {
           method: 'email_code',
           username: props.username,
@@ -148,10 +168,16 @@
           verification_id: emailTicket.value.verification_id,
           verification_code: code.value
         })
-        result(
-          (await authPublicClient.post('/pub/totp/reset/confirm', body, { headers: headers() }))
-            .data
-        )
+        const data = (
+          await authPublicClient.post<SessionResult>('/pub/totp/reset/confirm', body, {
+            headers: headers()
+          })
+        ).data
+        recoveryCodeVerified.value = true
+        cueAbort = new AbortController()
+        await waitVerificationSuccessCue(cueAbort.signal)
+        if (!alive || cueAbort.signal.aborted) return
+        result(data)
       } else {
         const password = props.password || extraPassword.value
         if (!password.trim()) throw Error($t('auth.passwordRequired'))
@@ -171,9 +197,13 @@
     })
   }
   function requestResend() {
-    confirmResend.value = true
-    code.value = ''
-    clearFailure()
+    if (!props.password) {
+      confirmResend.value = true
+      code.value = ''
+      clearFailure()
+      return
+    }
+    void send()
   }
 </script>
 <template>
@@ -196,6 +226,8 @@
           name="verification_code"
           :label="$t('gate.code')"
           :failures="open ? 0 : failures"
+          :verified="!open && factorVerified"
+          :disabled="busy || factorVerified"
         />
       </ElFormItem>
       <ElAlert v-if="error && !open" type="error" :title="error" :closable="false" />
@@ -204,7 +236,7 @@
         size="large"
         type="primary"
         native-type="submit"
-        :loading="busy"
+        :loading="busy || completing"
         >{{ $t('gate.verify') }}</ElButton
       >
     </ElForm>
@@ -215,9 +247,14 @@
     </div>
     <VerificationDialog
       :model-value="open"
-      icon="shield"
-      :title="$t('securityMethods.recover')"
-      :description="$t('verificationDesign.recoveryConsequence')"
+      icon="shield-badge"
+      :title="
+        choosing
+          ? $t('securityMethods.authenticatorUnavailable')
+          : choice === 'code'
+            ? $t('gate.useRecovery')
+            : $t('verificationDesign.resetAuthenticator')
+      "
       :close-on-click-modal="!busy"
       :close-on-press-escape="!busy"
       :show-close="!busy"
@@ -225,14 +262,24 @@
       @close="closeRecovery"
     >
       <div v-if="choosing" class="verification-methods">
-        <ElButton @click="selectMethod('code')" :disabled="busy"
-          ><ElIcon><Key /></ElIcon><span>{{ $t('verificationDesign.recoveryMethod') }}</span
-          ><ElIcon class="method-arrow"><ArrowRight /></ElIcon
-        ></ElButton>
-        <ElButton v-if="address" @click="selectMethod('email')" :disabled="busy"
-          ><ElIcon><Message /></ElIcon><span>{{ $t('verificationDesign.emailMethod') }}</span
-          ><ElIcon class="method-arrow"><ArrowRight /></ElIcon
-        ></ElButton>
+        <p class="verification-intro">{{ $t('verificationDesign.resetMethod') }}</p>
+        <SecurityMethodCard
+          action
+          icon="lucide:shield-check"
+          :title="$t('gate.useRecovery')"
+          :description="$t('verificationDesign.savedRecoveryHint')"
+          :disabled="busy"
+          @click="selectMethod('code')"
+        />
+        <SecurityMethodCard
+          v-if="address"
+          action
+          icon="lucide:mail"
+          :title="$t('verificationDesign.resetAuthenticator')"
+          :description="$t('verificationDesign.sendToEmail', { email: address })"
+          :disabled="busy"
+          @click="selectMethod('email')"
+        />
       </div>
       <ElForm
         v-else
@@ -251,13 +298,24 @@
             size="large"
         /></ElFormItem>
         <VerificationMailAddress v-if="awaitingSend" :address="address" />
-        <ElFormItem v-else :label="$t(choice === 'email' ? 'gate.code' : 'gate.recoveryCode')">
+        <ElFormItem
+          v-else
+          :label="$t(choice === 'email' ? 'gate.code' : 'gate.recoveryCode')"
+        >
+          <template v-if="choice === 'email'" #label>
+            <span class="verification-code-label-row">
+              <span>{{ $t('gate.code') }}</span>
+              <span v-if="address" class="verification-code-email">{{ address }}</span>
+            </span>
+          </template>
           <VerificationCodeInput
             v-if="choice === 'email'"
             v-model="code"
             name="recovery_proof"
             :label="$t('gate.code')"
             :failures="failures"
+            :verified="recoveryCodeVerified"
+            :disabled="busy || recoveryCodeVerified"
           />
           <VerificationCodeInput
             v-else
@@ -276,7 +334,10 @@
           :busy="busy"
           @resend="requestResend"
         />
-        <ElAlert v-if="error" type="error" :title="error" :closable="false" />
+        <p v-if="choice === 'email' && !awaitingSend" class="verification-intro mt-2.5">
+          {{ $t('verificationDesign.resetWarning') }}
+        </p>
+        <ElAlert v-if="error" class="mt-3" type="error" :title="error" :closable="false" />
       </ElForm>
       <template #footer>
         <ElButton v-if="choosing" @click="closeRecovery">{{ $t('common.cancel') }}</ElButton>

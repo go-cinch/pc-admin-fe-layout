@@ -35,7 +35,8 @@ export const summaryFields: Record<AdminResource, string> = {
   dictionary: 'total,counts',
   whitelist: 'total,counts'
 };
-export const memberFields = 'actions,member_count,member_preview';
+export const memberFields =
+  'id,created_at,updated_at,name,word,action_codes,actions,member_count,member_preview,manageable';
 export type AdminQuery = Record<string, string | number | boolean | undefined>;
 export function queryText(params: AdminQuery) {
   const query = new URLSearchParams();

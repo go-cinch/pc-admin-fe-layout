@@ -82,7 +82,13 @@ export default function ManagementOverview({
         <div className="min-w-0 px-4 first:ps-0" key={label}>
           <span className={mutedClass}>{label}</span>
           <strong className="mt-2 block text-2xl tabular-nums">
-            {loading || error ? "—" : value.toLocaleString()}
+            {loading ? (
+              <span className="inline-block h-7 w-14 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            ) : error ? (
+              "—"
+            ) : (
+              value.toLocaleString()
+            )}
           </strong>
         </div>
       );
@@ -101,7 +107,13 @@ export default function ManagementOverview({
       >
         <span className={mutedClass}>{label}</span>
         <strong className="mt-2 block text-2xl tabular-nums">
-          {loading || error ? "—" : value.toLocaleString()}
+          {loading ? (
+            <span className="inline-block h-7 w-14 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+          ) : error ? (
+            "—"
+          ) : (
+            value.toLocaleString()
+          )}
         </strong>
       </button>
     );
@@ -123,10 +135,6 @@ export default function ManagementOverview({
       day.count,
       day.recent_logged_in_users,
     ]) ?? []),
-  );
-  const maxGroup = Math.max(
-    1,
-    ...(summary?.groups.map((group) => group.count) ?? []),
   );
   const statisticsWarning = showWarning && (
     <div
@@ -156,8 +164,8 @@ export default function ManagementOverview({
     });
     const trend = summary?.trend ?? [];
     const series = [
-      { key: "new", name: "newUsers", aria: "newUserDay", className: "bg-brand-500" },
-      { key: "login", name: "recentLoginUsers", aria: "recentLoginDay", className: "bg-emerald-500" },
+      { key: "new", name: "newUsers", aria: "newUserDay", className: "bg-[var(--color-brand-chart,var(--color-brand-500))]" },
+      { key: "login", name: "recentLoginUsers", aria: "recentLoginDay", className: "bg-[var(--color-brand-chart-secondary,#10b981)]" },
     ] as const;
 
     return (
@@ -172,12 +180,18 @@ export default function ManagementOverview({
           <h2 className="font-semibold">{text("system-insights.accountStatus")}</h2>
           <div className="flex flex-1 flex-wrap items-center gap-6 sm:flex-nowrap">
             <div
-              className="grid size-28 shrink-0 place-items-center rounded-full bg-gray-100 dark:bg-white/10"
-              style={segments.length ? { backgroundImage: `conic-gradient(${segments.join(", ")})` } : undefined}
+              className={`grid size-28 shrink-0 place-items-center rounded-full bg-gray-100 dark:bg-white/10 ${loading ? "motion-safe:animate-pulse" : ""}`}
+              style={!loading && segments.length ? { backgroundImage: `conic-gradient(${segments.join(", ")})` } : undefined}
             >
               <div className="grid size-22 place-content-center rounded-full bg-white text-center dark:bg-gray-900">
                 <strong className="text-2xl tabular-nums" data-testid="management-stat-total">
-                  {loading || error ? "—" : total.toLocaleString()}
+                  {loading ? (
+                    <span className="inline-block h-6 w-12 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  ) : error ? (
+                    "—"
+                  ) : (
+                    total.toLocaleString()
+                  )}
                 </strong>
                 <span className="text-xs text-gray-500 dark:text-gray-400">
                   {text("system-insights.userTotal")}
@@ -202,10 +216,22 @@ export default function ManagementOverview({
                     <span aria-hidden="true" className="size-2 rounded-full" style={{ backgroundColor: color }} />
                     <span>{label}</span>
                     <strong className="tabular-nums" data-testid={`management-stat-${key}`}>
-                      {loading || error ? "—" : count(key).toLocaleString()}
+                      {loading ? (
+                        <span className="inline-block h-4 w-8 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                      ) : error ? (
+                        "—"
+                      ) : (
+                        count(key).toLocaleString()
+                      )}
                     </strong>
                     <span className="text-end text-xs tabular-nums text-gray-500 dark:text-gray-400">
-                      {loading || error ? "—" : `${(total ? (count(key) / total) * 100 : 0).toFixed(1)}%`}
+                      {loading ? (
+                        <span className="inline-block h-3.5 w-10 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                      ) : error ? (
+                        "—"
+                      ) : (
+                        `${(total ? (count(key) / total) * 100 : 0).toFixed(1)}%`
+                      )}
                     </span>
                   </button>
                 );
@@ -236,7 +262,11 @@ export default function ManagementOverview({
                   className="block text-2xl tabular-nums"
                   data-testid={key === "login" ? "management-stat-recent-logged-in-users" : "management-stat-new-users"}
                 >
-                  {loading || error ? "—" : (key === "login"
+                  {loading ? (
+                    <span className="inline-block h-7 w-16 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  ) : error ? (
+                    "—"
+                  ) : (key === "login"
                     ? count("recent_logged_in_users")
                     : trend.reduce((sum, day) => sum + day.count, 0)).toLocaleString()}
                 </strong>
@@ -257,48 +287,93 @@ export default function ManagementOverview({
             ))}
           </div>
           <div className="flex gap-2">
-            <div aria-hidden="true" className="flex h-28 flex-col justify-between text-xs text-gray-500 dark:text-gray-400">
-              <span>{maxDay}</span>
+            <div aria-hidden="true" className="flex h-28 flex-col justify-between text-xs tabular-nums text-gray-500 dark:text-gray-400">
+              <span>{loading ? "" : maxDay}</span>
               <span>0</span>
             </div>
-            <div className="min-w-0 flex-1 overflow-x-auto">
-              <div className="flex min-h-36" data-testid="management-user-trend">
-                {trend.map((day, index) => (
-                  <div className="flex min-w-7 flex-1 flex-col text-center" key={day.date}>
-                    <div className="flex h-28 justify-center gap-1 border-y border-gray-200 px-1 dark:border-gray-800">
-                      {series.map(({ key, aria, className }) => {
-                        const login = key === "login";
-                        const value = login ? day.recent_logged_in_users : day.count;
-                        const label = text(`system-insights.${aria}`, { date: day.date, count: value });
-                        const rangeKey = login ? "last_logged_in_from" : "created_from";
-                        return (
-                          <button
-                            aria-label={label}
-                            aria-pressed={Number(filters[rangeKey]) === day.from}
-                            className="flex max-w-4 flex-1 items-end rounded-t-sm hover:bg-gray-50 aria-pressed:bg-brand-50 dark:hover:bg-white/5 dark:aria-pressed:bg-brand-500/15"
-                            data-testid={`management-${login ? "login-" : ""}day-${day.date}`}
-                            disabled={loading || error}
-                            key={key}
-                            onClick={() => selectDay(day, login)}
-                            title={label}
-                            type="button"
-                          >
-                            <span
-                              aria-hidden="true"
-                              className={`w-full rounded-t-sm ${className}`}
-                              data-testid={`management-${key}-bar-${day.date}`}
-                              style={{ height: value > 0 ? `${(value * 100) / maxDay}%` : 1 }}
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <span className="mt-1 whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">
-                      {(index % (days === 30 ? 5 : 2) === 0 || index === trend.length - 1) && day.date.slice(5)}
-                    </span>
+            <div className="min-w-0 flex-1" data-testid="management-user-trend">
+              {loading ? (
+                <div className="min-h-36">
+                  <div className="flex h-28 items-end gap-1.5 border-y border-gray-200 px-1 py-2 dark:border-gray-800">
+                    {Array.from({ length: 14 }, (_, idx) => (
+                      <div className="flex h-full flex-1 items-end gap-0.5" key={idx}>
+                        <span
+                          className="flex-1 rounded-t-sm bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800"
+                          style={{ height: `${25 + ((idx * 19) % 60)}%` }}
+                        />
+                        <span
+                          className="flex-1 rounded-t-sm bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800"
+                          style={{ height: `${18 + ((idx * 29) % 55)}%` }}
+                        />
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                    {[1, 2, 3, 4, 5].map((item) => (
+                      <span
+                        key={item}
+                        className="h-3 w-8 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800"
+                      />
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="min-h-36">
+                  <div className="flex h-28 border-y border-gray-200 dark:border-gray-800">
+                    {trend.map((day) => (
+                      <div
+                        className={`flex min-w-0 flex-1 justify-center ${days === 30 ? "gap-px px-px" : "gap-1 px-0.5"}`}
+                        key={day.date}
+                      >
+                        {series.map(({ key, aria, className }) => {
+                          const login = key === "login";
+                          const value = login ? day.recent_logged_in_users : day.count;
+                          const label = text(`system-insights.${aria}`, { date: day.date, count: value });
+                          const rangeKey = login ? "last_logged_in_from" : "created_from";
+                          return (
+                            <button
+                              aria-label={label}
+                              aria-pressed={Number(filters[rangeKey]) === day.from}
+                              className="flex max-w-4 flex-1 items-end rounded-t-sm hover:bg-gray-50 aria-pressed:bg-brand-50 dark:hover:bg-white/5 dark:aria-pressed:bg-brand-500/15"
+                              data-testid={`management-${login ? "login-" : ""}day-${day.date}`}
+                              disabled={loading || error}
+                              key={key}
+                              onClick={() => selectDay(day, login)}
+                              title={label}
+                              type="button"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`w-full rounded-t-sm ${className}`}
+                                data-testid={`management-${key}-bar-${day.date}`}
+                                style={{ height: value > 0 ? `${(value * 100) / maxDay}%` : 1 }}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                  {trend.length > 0 && (
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                      {trend
+                        .filter((_, index) => {
+                          const step = days === 30 ? 6 : 3;
+                          return (
+                            index === 0 ||
+                            index === trend.length - 1 ||
+                            (index % step === 0 && trend.length - 1 - index >= Math.ceil(step / 2))
+                          );
+                        })
+                        .map((day) => (
+                          <span className="whitespace-nowrap" key={day.date}>
+                            {day.date.slice(5)}
+                          </span>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </section>
@@ -307,7 +382,42 @@ export default function ManagementOverview({
   }
   if (resource === "role" || resource === "user-group") {
     const groupView = resource === "user-group";
-    const groups = summary?.groups ?? [];
+    const rawGroups = summary?.groups ?? [];
+    const groups = groupView
+      ? rawGroups
+      : (() => {
+          const merged = new Map<string, typeof rawGroups[number]>();
+          for (const g of rawGroups) {
+            const label = g.name
+              ? String(t(`groups.${g.name}`, { defaultValue: g.name }))
+              : text("system-insights.ungrouped");
+            const existing = merged.get(g.name || label);
+            if (existing) {
+              existing.count += g.count;
+            } else {
+              merged.set(g.name || label, { ...g });
+            }
+          }
+          const list = [...merged.values()];
+          const labelCounts = new Map<string, number>();
+          for (const g of list) {
+            const label = g.name
+              ? String(t(`groups.${g.name}`, { defaultValue: g.name }))
+              : text("system-insights.ungrouped");
+            labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+          }
+          return list.map((g) => {
+            const baseLabel = g.name
+              ? String(t(`groups.${g.name}`, { defaultValue: g.name }))
+              : text("system-insights.ungrouped");
+            const displayLabel =
+              (labelCounts.get(baseLabel) ?? 0) > 1 && g.name
+                ? `${baseLabel} (${g.name})`
+                : baseLabel;
+            return { ...g, displayLabel };
+          });
+        })();
+    const maxMergedGroup = Math.max(1, ...groups.map((g) => g.count));
     const selectedGroups = selectedGroupFilter(filters.groups_all);
     const metrics = [
       { key: "total", label: groupView ? "groups" : "roles", value: summary?.total ?? 0, field: "has_permissions", filter: undefined },
@@ -327,12 +437,29 @@ export default function ManagementOverview({
           <h2 className="mb-4 font-semibold">
             {text(groupView ? "system-insights.membersByGroup" : "system-insights.roleDistribution")}
           </h2>
-          {groups.length > 0 ? (
-            <div className="grid h-45 gap-x-4 gap-y-1 overflow-auto [scrollbar-gutter:stable] lg:grid-cols-2" data-testid="management-group-distribution">
+          {loading ? (
+            <div className="grid max-h-48 auto-rows-max content-start gap-x-4 gap-y-2 lg:grid-cols-2" data-testid="management-group-distribution">
+              {[1, 2, 3, 4, 5, 6].map((item) => (
+                <div
+                  key={item}
+                  className="grid min-h-10 min-w-0 grid-cols-[minmax(6rem,1fr)_2fr_minmax(2rem,auto)] items-center gap-2 px-2"
+                >
+                  <span className="h-3.5 w-3/4 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  <span className="h-2 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  <span className="ms-auto h-3.5 w-6 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                </div>
+              ))}
+            </div>
+          ) : groups.length > 0 ? (
+            <div className="grid max-h-48 auto-rows-max content-start gap-x-4 gap-y-1.5 overflow-x-hidden overflow-y-auto lg:grid-cols-2" data-testid="management-group-distribution">
               {groups.map(group => {
-                const name = groupView ? group.name : group.name
-                  ? t(`groups.${group.name}`, { defaultValue: group.name })
-                  : text("system-insights.ungrouped");
+                const name = groupView
+                  ? group.name
+                  : "displayLabel" in group
+                    ? String(group.displayLabel)
+                    : group.name
+                      ? t(`groups.${group.name}`, { defaultValue: group.name })
+                      : text("system-insights.ungrouped");
                 const selected = selectedGroups.includes(group.name);
                 return (
                   <button
@@ -340,7 +467,7 @@ export default function ManagementOverview({
                       ? text("system-insights.groupMembers", { name, count: group.count })
                       : text("system-insights.selectGroup", { name })}
                     aria-pressed={groupView ? undefined : selected}
-                    className="grid min-h-10 min-w-0 grid-cols-[minmax(6rem,1fr)_2fr_2rem] items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-gray-50 aria-pressed:bg-brand-50 dark:hover:bg-white/5 dark:aria-pressed:bg-brand-500/15"
+                    className="grid min-h-10 min-w-0 grid-cols-[minmax(6rem,1fr)_2fr_minmax(2rem,auto)] items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-gray-50 aria-pressed:bg-brand-50 dark:hover:bg-white/5 dark:aria-pressed:bg-brand-500/15"
                     data-testid={groupView ? undefined : "management-role-group"}
                     disabled={loading || error}
                     key={group.id ?? group.name}
@@ -356,9 +483,9 @@ export default function ManagementOverview({
                     }}
                     type="button"
                   >
-                    <span className="wrap-anywhere">{name}</span>
+                    <span className="truncate" title={name}>{name}</span>
                     <span aria-hidden="true" className="h-1.5 overflow-hidden rounded bg-gray-100 dark:bg-white/10">
-                      <span className="block h-full rounded bg-brand-500" style={{ width: `${(group.count * 100) / maxGroup}%` }} />
+                      <span className="block h-full rounded bg-[var(--color-brand-chart,var(--color-brand-500))]" style={{ width: `${(group.count * 100) / maxMergedGroup}%` }} />
                     </span>
                     <strong className="text-end tabular-nums">{group.count.toLocaleString()}</strong>
                   </button>
@@ -367,12 +494,8 @@ export default function ManagementOverview({
             </div>
           ) : (
             <div className="grid flex-1 place-content-center justify-items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
-              {!loading && (
-                <>
-                  <BoxIcon aria-hidden="true" className="size-8" />
-                  {text("system-insights.noSummary")}
-                </>
-              )}
+              <BoxIcon aria-hidden="true" className="size-8" />
+              {text("system-insights.noSummary")}
             </div>
           )}
         </section>
@@ -386,7 +509,13 @@ export default function ManagementOverview({
               return (
                 <div className="min-w-0 px-3 first:ps-0" key={metric.key}>
                   <strong className="mb-1 block text-2xl tabular-nums" data-testid={`management-stat-${metric.key === "empty" ? "empty-groups" : metric.key}`}>
-                    {loading || error ? "—" : metric.value.toLocaleString()}
+                    {loading ? (
+                      <span className="inline-block h-7 w-12 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                    ) : error ? (
+                      "—"
+                    ) : (
+                      metric.value.toLocaleString()
+                    )}
                   </strong>
                   <button
                     aria-pressed={pressed}

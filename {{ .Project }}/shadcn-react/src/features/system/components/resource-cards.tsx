@@ -6,6 +6,7 @@ import { type ReactNode } from 'react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Icons } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { ACheck, useAdminText, useAdminTimezone, panelClass, mutedClass } from './admin-ui';
@@ -65,19 +66,22 @@ export default function ResourceCards({
   const cardSize = resource === 'dictionary' ? 'h-[430px]' : 'h-[340px]';
   if (loading && !records.length)
     return (
-      <div aria-busy='true' className='h-[clamp(360px,52vh,620px)] overflow-hidden'>
+      <div aria-busy='true'>
+        <div className='mb-3 flex flex-wrap items-center gap-3' aria-hidden='true'>
+          <Skeleton className='size-4 rounded-[4px]' />
+        </div>
         <div className={cardGridClass}>
           {Array.from({ length: 10 }, (_, index) => index).map((id) => (
             <div key={id} className={cn(panelClass, cardSize, 'flex flex-col overflow-hidden')}>
               <div className='flex items-start gap-3'>
-                <div className='size-10 shrink-0 animate-pulse rounded bg-muted' />
+                <Skeleton className='size-10 shrink-0 rounded-lg' />
                 <div className='flex-1 space-y-2'>
-                  <div className='h-5 w-3/4 animate-pulse rounded bg-muted' />
-                  <div className='h-3 w-1/2 animate-pulse rounded bg-muted' />
+                  <Skeleton className='h-5 w-3/4' />
+                  <Skeleton className='h-3 w-1/2' />
                 </div>
               </div>
-              <div className='mt-4 flex-1 animate-pulse rounded bg-muted' />
-              <div className='mt-4 h-12 animate-pulse rounded bg-muted' />
+              <Skeleton className='mt-4 flex-1' />
+              <Skeleton className='mt-4 h-12' />
             </div>
           ))}
         </div>
@@ -89,23 +93,26 @@ export default function ResourceCards({
   return (
     <div aria-busy={loading} data-testid='management-cards'>
       <div className='mb-3 flex flex-wrap items-center gap-3'>
-        <Checkbox
-          aria-label={text('system-insights.selectAllPage')}
-          checked={allSelected}
-          indeterminate={!allSelected && selected.length > 0}
-          disabled={loading || !selectable.length}
-          onCheckedChange={(checked) => {
-            for (const record of selectable)
-              if (selected.includes(record.id) !== checked) onSelect(record.id);
-          }}
-        />
+        <label className='inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none'>
+          <Checkbox
+            aria-label={text('system-insights.selectAllPage')}
+            checked={allSelected}
+            indeterminate={!allSelected && selected.length > 0}
+            disabled={loading || !selectable.length}
+            onCheckedChange={(checked) => {
+              for (const record of selectable)
+                if (selected.includes(record.id) !== checked) onSelect(record.id);
+            }}
+          />
+          <span>{text('system-insights.selectAllPage')}</span>
+        </label>
         {selected.length > 0 && (
           <span className={mutedClass}>
             {text('system-insights.selected', { count: selected.length })}
           </span>
         )}
       </div>
-      <div className='h-[clamp(360px,52vh,620px)] overflow-auto [scrollbar-gutter:stable]'>
+      <div>
         {!records.length && (
           <div className='py-20 text-center text-sm text-muted-foreground'>
             {text('system-insights.empty')}
@@ -123,7 +130,7 @@ export default function ResourceCards({
                 selected.includes(record.id) && 'ring-1 ring-ring'
               )}
             >
-              <div className='min-h-0 flex-1 overflow-auto p-5'>
+              <div className='min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-5'>
                 <div className='mb-4 flex items-start gap-3'>
                   <span
                     className='grid size-10 shrink-0 place-items-center rounded-lg bg-muted'
@@ -132,17 +139,21 @@ export default function ResourceCards({
                     <CardIcon className='size-5' />
                   </span>
                   <div className='min-w-0 flex-1'>
-                    <h3>
+                    <h3 className='min-w-0'>
                       <button
                         type='button'
-                        className='min-w-0 text-start font-semibold wrap-anywhere enabled:hover:underline'
+                        title={recordName(record)}
+                        className='block max-w-full truncate text-start font-semibold enabled:hover:underline'
                         disabled={!onDetail}
                         onClick={() => onDetail?.(record)}
                       >
                         {recordName(record)}
                       </button>
                     </h3>
-                    <p className='mt-1 text-xs wrap-anywhere text-muted-foreground'>
+                    <p
+                      title={String(record.word ?? record.code ?? record.key ?? `#${record.id}`)}
+                      className='mt-1 truncate text-xs text-muted-foreground'
+                    >
                       {String(record.word ?? record.code ?? record.key ?? `#${record.id}`)}
                     </p>
                   </div>
@@ -162,7 +173,7 @@ export default function ResourceCards({
                       <p className='min-h-10 text-xs text-muted-foreground'>
                         {String(record.description || text('system-cards.noDescription'))}
                       </p>
-                      <div className='flex gap-2 text-xs opacity-70'>
+                      <div className='flex items-center gap-2 text-xs opacity-70'>
                         <span className='rounded border px-2 py-1'>
                           {text(`system-cards.types.${adminJsonType(record.value)}`)}
                         </span>
@@ -172,18 +183,24 @@ export default function ResourceCards({
                           })}
                         </span>
                       </div>
-                      <div
-                        data-testid='json-scroll'
-                        role='textbox'
-                        aria-readonly='true'
-                        aria-multiline='true'
-                        aria-label={text('system.fields.dictionaryValue')}
-                        tabIndex={0}
-                        className='h-[130px] overflow-auto rounded border p-3 text-xs wrap-anywhere whitespace-pre-wrap'
-                      >
-                        <pre className='whitespace-pre-wrap break-words'>
-                          {JSON.stringify(record.value, null, 2)}
-                        </pre>
+                      <div className='relative overflow-hidden rounded border'>
+                        <div
+                          data-testid='json-scroll'
+                          role='textbox'
+                          aria-readonly='true'
+                          aria-multiline='true'
+                          aria-label={text('system.fields.dictionaryValue')}
+                          tabIndex={0}
+                          className='h-[132px] overflow-auto px-3 py-2.5 pb-5 text-xs leading-[18px] wrap-anywhere whitespace-pre-wrap'
+                        >
+                          <pre className='whitespace-pre-wrap break-words'>
+                            {JSON.stringify(record.value, null, 2)}
+                          </pre>
+                        </div>
+                        <div
+                          aria-hidden='true'
+                          className='pointer-events-none absolute right-0 bottom-0 left-0 h-5 bg-linear-to-t from-card to-transparent'
+                        />
                       </div>
                     </>
                   )}
@@ -205,18 +222,32 @@ export default function ResourceCards({
                                 '—'}
                           </p>
                           <div className='flex flex-wrap gap-1'>
-                            {result.operations.map((operation) => (
-                              <span className='rounded border px-2 py-1 text-xs' key={operation}>
-                                {label('operations', operation)}
-                              </span>
-                            ))}
+                            {result.operations.map((operation) => {
+                              const opLabel = label('operations', operation);
+                              return (
+                                <span
+                                  className='max-w-full truncate rounded border px-2 py-1 text-xs'
+                                  title={opLabel}
+                                  key={operation}
+                                >
+                                  {opLabel}
+                                </span>
+                              );
+                            })}
                           </div>
                           <div className='flex flex-wrap gap-1'>
-                            {result.features.map((feature) => (
-                              <span className='rounded border px-2 py-1 text-xs' key={feature}>
-                                {label('features', feature)}
-                              </span>
-                            ))}
+                            {result.features.map((feature) => {
+                              const featureLabel = label('features', feature);
+                              return (
+                                <span
+                                  className='max-w-full truncate rounded border px-2 py-1 text-xs'
+                                  title={featureLabel}
+                                  key={feature}
+                                >
+                                  {featureLabel}
+                                </span>
+                              );
+                            })}
                           </div>
                         </>
                       );
@@ -269,14 +300,18 @@ export default function ResourceCards({
                       <div className='flex flex-wrap gap-1'>
                         {permissionRecords(record)
                           .slice(0, 3)
-                          .map((action) => (
-                            <span
-                              key={String(action.code)}
-                              className='rounded border px-2 py-1 text-xs text-blue-600'
-                            >
-                              {String(action.name || action.code)}
-                            </span>
-                          ))}
+                          .map((action) => {
+                            const actionLabel = String(action.name || action.code);
+                            return (
+                              <span
+                                key={String(action.code)}
+                                title={actionLabel}
+                                className='max-w-full truncate rounded border border-primary/25 bg-primary/8 px-2 py-1 text-xs text-primary'
+                              >
+                                {actionLabel}
+                              </span>
+                            );
+                          })}
                         {permissionRecords(record).length === 0 && (
                           <span className='text-xs text-muted-foreground'>
                             {text('system-cards.noPermissions')}
@@ -290,11 +325,20 @@ export default function ResourceCards({
                           )
                         ]
                           .slice(0, 4)
-                          .map((group) => (
-                            <span className='rounded border px-2 py-1 text-xs' key={group}>
-                              {group ? label('groups', group) : text('system-insights.ungrouped')}
-                            </span>
-                          ))}
+                          .map((group) => {
+                            const groupLabel = group
+                              ? label('groups', group)
+                              : text('system-insights.ungrouped');
+                            return (
+                              <span
+                                className='max-w-full truncate rounded border px-2 py-1 text-xs'
+                                title={groupLabel}
+                                key={group}
+                              >
+                                {groupLabel}
+                              </span>
+                            );
+                          })}
                       </div>
                     </>
                   )}
@@ -311,14 +355,14 @@ export default function ResourceCards({
               <footer className='shrink-0 border-t px-4 pt-3 pb-2.5'>
                 <dl className='space-y-1 text-[11px] text-muted-foreground'>
                   <div className='flex flex-wrap justify-between gap-x-2'>
-                    <dt>{text('system.fields.createdAt')}</dt>
-                    <dd className='ms-auto tabular-nums'>
+                    <dt className='whitespace-nowrap'>{text('system.fields.createdAt')}</dt>
+                    <dd className='ms-auto whitespace-nowrap tabular-nums'>
                       {adminDate(record.created_at, timezone)}
                     </dd>
                   </div>
                   <div className='flex flex-wrap justify-between gap-x-2'>
-                    <dt>{text('system.fields.updatedAt')}</dt>
-                    <dd className='ms-auto tabular-nums'>
+                    <dt className='whitespace-nowrap'>{text('system.fields.updatedAt')}</dt>
+                    <dd className='ms-auto whitespace-nowrap tabular-nums'>
                       {adminDate(record.updated_at, timezone)}
                     </dd>
                   </div>

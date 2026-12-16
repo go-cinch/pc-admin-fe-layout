@@ -183,8 +183,22 @@
           ><ArtSvgIcon icon="lucide:mail-check" /></ElButton
       ></header>
       <ElAlert v-if="error" :title="error" type="error" />
-      <div v-loading="loading" class="notification-scroll"
-        ><ul
+      <div v-skeleton="loading && rows.length > 0" class="notification-scroll"
+        ><ul v-if="loading && !rows.length" class="notification-skeleton-list" aria-busy="true"
+          ><li v-for="item in 4" :key="item" class="notification-row">
+            <ElSkeleton animated style="display: contents">
+              <template #template>
+                <ElSkeletonItem variant="circle" style="width: 36px; height: 36px" />
+                <div class="notification-copy">
+                  <ElSkeletonItem variant="text" style="width: 68%; height: 14px" />
+                  <ElSkeletonItem variant="text" style="width: 92%; height: 12px" />
+                  <ElSkeletonItem variant="text" style="width: 44%; height: 11px" />
+                </div>
+                <ElSkeletonItem variant="circle" style="width: 24px; height: 24px" />
+              </template>
+            </ElSkeleton>
+          </li></ul
+        ><ul v-else-if="rows.length"
           ><li
             v-for="row in rows"
             :key="row.id"
@@ -219,9 +233,7 @@
               @click="row.read_at ? remove(row) : mark(row)"
               ><ArtSvgIcon :icon="row.read_at ? 'lucide:circle-x' : 'lucide:circle-check'"
             /></ElButton> </li></ul
-        ><div v-if="!rows.length" class="notification-empty">{{
-          $t(loading ? 'msg.loading' : 'msg.empty')
-        }}</div></div
+        ><div v-else class="notification-empty">{{ $t('msg.empty') }}</div></div
       >
       <footer class="notification-footer"
         ><ElButton

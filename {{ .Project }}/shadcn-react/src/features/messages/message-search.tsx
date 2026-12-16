@@ -1,5 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { msgApi } from '@/features/messages/api/service';
 import { useAdminText } from '@/features/system/components/admin-ui';
 export default function MessageSearch({
@@ -48,18 +50,17 @@ export default function MessageSearch({
   }
   return (
     <div data-testid='message-search' className='flex w-full items-center gap-2 sm:w-auto'>
-      <label htmlFor='message-keyword' className='shrink-0 text-sm'>
+      <Label htmlFor='message-keyword' className='shrink-0'>
         {text('msg.keyword')}
-      </label>
+      </Label>
       <div className='relative min-w-0 flex-1 sm:w-[280px]'>
-        <input
+        <Input
           id='message-keyword'
           role='combobox'
           aria-autocomplete='list'
           aria-expanded={open && (history.length > 0 || suggestions.length > 0)}
           aria-label={text('msg.searchMessages')}
           placeholder={text('msg.searchMessages')}
-          className='h-9 w-full rounded-lg border bg-transparent px-3 text-sm'
           value={draft}
           onChange={(event) => {
             setDraft(event.target.value);

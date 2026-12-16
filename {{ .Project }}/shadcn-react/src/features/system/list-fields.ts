@@ -1,11 +1,11 @@
 import type { ResourceKind } from './types';
 
-export const actionListFields = ['id', 'name', 'word', 'config'];
+export const actionListFields = ['id', 'name', 'word', 'config', 'manageable'];
 const baseFields: Record<ResourceKind, string[]> = {
-  user: ['id', 'username', 'code', 'status', 'metadata'],
+  user: ['id', 'username', 'code', 'status', 'metadata', 'manageable'],
   action: actionListFields,
-  role: ['id', 'name', 'word'],
-  'user-group': ['id', 'name', 'word'],
+  role: ['id', 'name', 'word', 'manageable'],
+  'user-group': ['id', 'name', 'word', 'manageable'],
   dictionary: ['id', 'name', 'key'],
   whitelist: ['id', 'category', 'resource']
 };

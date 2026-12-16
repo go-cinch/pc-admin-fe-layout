@@ -3,12 +3,16 @@
   import { $t } from '@/locales'
   import { getGroupMembers } from '@/utils/admin/service'
   import type { AdminRecord } from '@/utils/admin/model'
+  import { scrollPaginationToTop } from '@/utils/ui/scroll-to-top'
   const props = withDefaults(
     defineProps<{ id: number; removed?: number[]; editable?: boolean; hideHeading?: boolean }>(),
     { removed: () => [], editable: false }
   )
   const emit = defineEmits<{ remove: [AdminRecord] }>()
+  const sectionRef = ref<HTMLElement>()
+  const rowsRef = ref<HTMLElement>()
   const page = ref(1),
+    pageSize = ref(20),
     query = ref(''),
     rows = ref<AdminRecord[]>([]),
     total = ref(0),
@@ -17,8 +21,11 @@
     retry = ref(0)
   let generation = 0,
     timer: ReturnType<typeof setTimeout>
+  function handlePaginationChange() {
+    scrollPaginationToTop(sectionRef.value, rowsRef.value)
+  }
   watch(
-    () => [props.id, page.value, query.value, retry.value],
+    () => [props.id, page.value, pageSize.value, query.value, retry.value],
     () => {
       const run = ++generation
       clearTimeout(timer)
@@ -28,7 +35,7 @@
         try {
           const result = await getGroupMembers(props.id, {
             p: page.value,
-            s: 20,
+            s: pageSize.value,
             q: query.value.trim()
           })
           if (run === generation) {
@@ -50,7 +57,7 @@
   })
 </script>
 <template>
-  <section class="member-list" data-testid="group-members">
+  <section ref="sectionRef" class="member-list" data-testid="group-members">
     <header>
       <strong v-if="!hideHeading">{{ $t('system.fields.members') }}</strong>
       <span>{{ $t('pc.system-members.count', { count: total }) }}</span>
@@ -66,42 +73,69 @@
     </ElInput>
     <ElAlert v-if="error" :title="$t('pc.system-cards.loadError')" type="error" :closable="false"
       ><ElButton @click="retry++">{{ $t('pc.system-cards.retry') }}</ElButton></ElAlert
-    ><div v-loading="loading" class="member-rows" :aria-busy="loading">
-      <article v-for="member in rows" :key="member.id" class="member-row">
-        <ElAvatar :size="32" aria-hidden="true">
-          {{ [...String(member.username ?? '')][0]?.toUpperCase() || '?' }}
-        </ElAvatar>
-        <div class="member-identity" :class="{ removed: removed.includes(member.id) }">
-          <strong>{{ member.username }}</strong>
-          <small v-if="member.code">{{ member.code }}</small>
+    ><div
+      ref="rowsRef"
+      v-skeleton="loading && rows.length > 0"
+      class="member-rows"
+      :aria-busy="loading"
+    >
+      <template v-if="loading && !rows.length">
+        <div v-for="idx in 5" :key="idx" class="member-row" aria-hidden="true">
+          <ElSkeleton animated style="display: contents">
+            <template #template>
+              <ElSkeletonItem variant="circle" style="width: 32px; height: 32px; flex: none" />
+              <div class="member-identity">
+                <ElSkeletonItem variant="text" style="width: 46%; height: 14px" />
+                <ElSkeletonItem variant="text" style="width: 30%; height: 11px" />
+              </div>
+              <ElSkeletonItem
+                v-if="editable"
+                variant="rect"
+                style="width: 56px; height: 24px; border-radius: 4px; flex: none"
+              />
+            </template>
+          </ElSkeleton>
         </div>
-        <ElButton
-          v-if="editable"
-          size="small"
-          :disabled="loading"
-          :aria-label="
-            $t(
-              removed.includes(member.id) ? 'pc.system-editor.undo' : 'pc.system-editor.removeItem',
-              { name: String(member.username) }
-            )
-          "
-          @click="emit('remove', member)"
-        >
-          {{
-            $t(removed.includes(member.id) ? 'pc.system-editor.undo' : 'pc.system-members.remove')
-          }}
-        </ElButton>
-      </article>
-      <p v-if="!loading && !error && !rows.length" class="member-empty">
-        {{ $t(query ? 'pc.system-editor.noMatches' : 'pc.system-cards.noMembers') }}
-      </p></div
+      </template>
+      <template v-else>
+        <article v-for="member in rows" :key="member.id" class="member-row">
+          <ElAvatar :size="32" aria-hidden="true">
+            {{ [...String(member.username ?? '')][0]?.toUpperCase() || '?' }}
+          </ElAvatar>
+          <div class="member-identity" :class="{ removed: removed.includes(member.id) }">
+            <strong>{{ member.username }}</strong>
+            <small v-if="member.code">{{ member.code }}</small>
+          </div>
+          <ElButton
+            v-if="editable"
+            size="small"
+            :disabled="loading"
+            :aria-label="
+              $t(
+                removed.includes(member.id) ? 'pc.system-editor.undo' : 'pc.system-editor.removeItem',
+                { name: String(member.username) }
+              )
+            "
+            @click="emit('remove', member)"
+          >
+            {{
+              $t(removed.includes(member.id) ? 'pc.system-editor.undo' : 'pc.system-members.remove')
+            }}
+          </ElButton>
+        </article>
+        <p v-if="!loading && !error && !rows.length" class="member-empty">
+          {{ $t(query ? 'pc.system-editor.noMatches' : 'pc.system-cards.noMembers') }}
+        </p>
+      </template></div
     ><ElPagination
-      v-if="total > 20"
+      v-if="total > 0"
       v-model:current-page="page"
+      v-model:page-size="pageSize"
       :total="total"
-      :page-size="20"
-      layout="prev,pager,next"
+      :page-sizes="[10, 20, 50, 100]"
+      layout="total, sizes, prev, pager, next"
       size="small"
+      @change="handlePaginationChange"
   /></section>
 </template>
 <style scoped>
@@ -123,7 +157,6 @@
     max-height: 360px;
     min-height: 54px;
     overflow: auto;
-    scrollbar-gutter: stable;
   }
   .member-row {
     display: flex;

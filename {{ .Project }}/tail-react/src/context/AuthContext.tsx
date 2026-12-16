@@ -1,4 +1,5 @@
 import {
+  clearUserInfoCache,
   getUserInfo,
   login,
   logout as logoutApi,
@@ -14,6 +15,7 @@ import {
 import {
   publicOptions,
   readRequirements,
+  resolveMsgBroadcastExpiryDays,
   skipStep,
   type PublicOptions,
 } from "@/api/onboarding";
@@ -37,8 +39,17 @@ import {
   authLayoutToPosition,
   claimAnonymousAuthLayout,
   claimAnonymousTheme,
+  claimAnonymousThemeColor,
   clearAnonymousAuthLayout,
   clearAnonymousTheme,
+  clearAnonymousThemeColor,
+  clearTailLoginPageUIPreferences,
+  readTailLoginPagePreferences,
+  resolveTailBrowserLocaleTag,
+  resolveTailGlobalPreference,
+  resolveTailIncrementalUIPatch,
+  writeTailLoginPagePreferences,
+  type AuthPageLayout,
 } from "@/utils/pendingTheme";
 import i18n from "@/i18n";
 import { setAdminTimezone } from "@/utils/admin/timezone";
@@ -61,6 +72,8 @@ interface AuthContextValue {
   retryRestore: () => void;
   user: UserInfo | null;
   options: PublicOptions | null;
+  msgBroadcastExpiryDays: number;
+  refreshOptions: () => Promise<PublicOptions>;
   step?: Step;
   requirements?: Requirements;
   canButton: (code: string) => boolean;
@@ -70,7 +83,7 @@ interface AuthContextValue {
     values: Parameters<typeof login>[0],
     redirect?: string | null,
   ) => Promise<string>;
-  logout: () => Promise<void>;
+  logout: (preserveReturn?: boolean) => Promise<void>;
   reloadUser: () => Promise<UserInfo>;
   savePreferences: (patch: PreferencePatch) => Promise<void>;
 }
@@ -88,7 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [options, setOptions] = useState<PublicOptions | null>(null);
   const epoch = useRef(0);
   const writeQueue = useRef<Promise<void>>(Promise.resolve());
-  const { setTheme } = useTheme();
+  const { setTheme, setThemeColor } = useTheme();
   const refreshOptions = useCallback(async () => {
     const properties = await publicOptions();
     setOptions(properties);
@@ -100,6 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const info = await getUserInfo(
       options?.email_enabled,
       !!options?.ui_preferences?.tail_pc,
+      { fresh: true },
     );
     if (owner === epoch.current) setUser(info);
     return info;
@@ -126,6 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () =>
       onBrowserSessionChange(() => {
         ++epoch.current;
+        clearUserInfoCache();
         setUser(null);
         setStep(undefined);
         setRequirements(undefined);
@@ -134,8 +149,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }),
     [],
   );
-  const continueLogin = useCallback(
-    async (redirect?: string | null) => {
+  const resolveSession = useCallback(
+    async (
+      redirect?: string | null,
+      options?: { fresh?: boolean; promptForEmail?: boolean },
+    ) => {
       const owner = epoch.current;
       const current = () => {
         if (owner !== epoch.current) throw new Error("Session changed");
@@ -157,52 +175,149 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         let info = await getUserInfo(
           properties.email_enabled,
           !!properties.ui_preferences?.tail_pc,
+          options,
         );
         current();
-        if (!info.metadata?.language || !info.metadata?.timezone) {
-          if (!info.metadata?.language)
+        const enabledTags = (
+          properties.locales?.filter((item) => item.enabled && item.tag) ?? [
+            { tag: "zh-CN" },
+            { tag: "en-US" },
+          ]
+        ).map((item) => item.tag);
+        const defaultLocale = properties.default_locale || "zh-CN";
+        const systemLocaleTag = resolveTailBrowserLocaleTag(
+          enabledTags,
+          defaultLocale,
+        );
+        const systemTimezone =
+          Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+        const isValidTimezone = (value: string) => {
+          if (!value || value === "Local") return false;
+          try {
+            new Intl.DateTimeFormat("en-US", { timeZone: value }).format();
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        const cached = readTailLoginPagePreferences();
+        const legacyAnonLang = localStorage.getItem(
+          "tail-react:anonymous-language",
+        );
+        const cachedLangTag =
+          cached.language ??
+          (legacyAnonLang === "zh"
+            ? "zh-CN"
+            : legacyAnonLang === "en"
+              ? "en-US"
+              : undefined);
+        const cachedTz =
+          cached.timezone ??
+          localStorage.getItem("tail-react:anonymous-timezone") ??
+          undefined;
+
+        const langResult = resolveTailGlobalPreference({
+          backend: info.metadata?.language,
+          cached: cachedLangTag,
+          system: systemLocaleTag,
+          validate: (value) => enabledTags.includes(value),
+        });
+        const tzResult = resolveTailGlobalPreference({
+          backend: info.metadata?.timezone,
+          cached: cachedTz,
+          system: systemTimezone,
+          validate: isValidTimezone,
+        });
+        if (langResult.shouldSave || tzResult.shouldSave) {
+          if (langResult.shouldSave)
             await jsonRequest("/info", "PATCH", {
-              metadata: {
-                language: i18n.language.startsWith("zh") ? "zh-CN" : "en-US",
-              },
+              metadata: { language: langResult.value },
             });
           current();
-          if (!info.metadata?.timezone)
+          if (tzResult.shouldSave)
             await jsonRequest("/info", "PATCH", {
-              metadata: {
-                timezone:
-                  localStorage.getItem("tail-react:anonymous-timezone") ||
-                  Intl.DateTimeFormat().resolvedOptions().timeZone ||
-                  "UTC",
-              },
+              metadata: { timezone: tzResult.value },
             });
           current();
           info = await getUserInfo(
             properties.email_enabled,
             !!properties.ui_preferences?.tail_pc,
+            { fresh: true },
           );
         }
         if (info.ui_preferences?.tail_pc) {
           const mode = claimAnonymousTheme(sessionStorage, info.id);
+          const themeColor = claimAnonymousThemeColor(sessionStorage, info.id);
           const authLayout = claimAnonymousAuthLayout(sessionStorage, info.id);
-          if (mode || authLayout) {
-            const saved = await patchPreferences({
-              ...(mode ? { theme: { mode } } : {}),
-              ...(authLayout ? { app: { auth_page_layout: authLayout } } : {}),
-            });
+          const defaultsUI = properties.ui_preferences?.tail_pc;
+          const incrementalPatch = resolveTailIncrementalUIPatch(
+            info.ui_preferences.tail_pc,
+            defaultsUI,
+            { mode, themeColor, authLayout },
+            cached,
+          );
+          if (Object.keys(incrementalPatch).length > 0) {
+            const saved = await patchPreferences(incrementalPatch);
             current();
             info = { ...info, ui_preferences: saved.ui_preferences };
-            if (mode) clearAnonymousTheme(sessionStorage);
-            if (authLayout) clearAnonymousAuthLayout(sessionStorage);
           }
+          if (mode) clearAnonymousTheme(sessionStorage);
+          if (themeColor) clearAnonymousThemeColor(sessionStorage);
+          if (authLayout) clearAnonymousAuthLayout(sessionStorage);
+          const resolvedUI = info.ui_preferences?.tail_pc;
           const savedPosition = authLayoutToPosition(
-            info.ui_preferences?.tail_pc?.app?.auth_page_layout,
+            resolvedUI?.app?.auth_page_layout,
           );
           if (savedPosition)
             localStorage.setItem("auth-panel-position", savedPosition);
+          if (resolvedUI) {
+            const nextLayout =
+              resolvedUI.app?.auth_page_layout &&
+              (resolvedUI.app.auth_page_layout !==
+                defaultsUI?.app?.auth_page_layout ||
+                cached.app?.auth_page_layout)
+                ? (resolvedUI.app.auth_page_layout as AuthPageLayout)
+                : undefined;
+            const nextMode =
+              resolvedUI.theme?.mode &&
+              (resolvedUI.theme.mode !== defaultsUI?.theme?.mode ||
+                cached.theme?.mode)
+                ? resolvedUI.theme.mode
+                : undefined;
+            const colorDiffers =
+              resolvedUI.theme?.builtin_type !==
+                defaultsUI?.theme?.builtin_type ||
+              resolvedUI.theme?.color_primary !==
+                defaultsUI?.theme?.color_primary;
+            const nextBuiltin =
+              resolvedUI.theme?.builtin_type &&
+              (colorDiffers || cached.theme?.builtin_type)
+                ? resolvedUI.theme.builtin_type
+                : undefined;
+            const nextColor =
+              resolvedUI.theme?.color_primary &&
+              (colorDiffers || cached.theme?.color_primary)
+                ? resolvedUI.theme.color_primary
+                : undefined;
+            if (nextLayout || nextMode || nextBuiltin || nextColor) {
+              writeTailLoginPagePreferences({
+                ...(nextLayout ? { app: { auth_page_layout: nextLayout } } : {}),
+                ...(nextMode || nextBuiltin || nextColor
+                  ? {
+                      theme: {
+                        ...(nextMode ? { mode: nextMode } : {}),
+                        ...(nextBuiltin ? { builtin_type: nextBuiltin } : {}),
+                        ...(nextColor ? { color_primary: nextColor } : {}),
+                      },
+                    }
+                  : {}),
+              });
+            }
+          }
         }
         current();
         if (
+          options?.promptForEmail !== false &&
           properties.email_enabled &&
           !status.email_onboarding_hidden &&
           !info.email &&
@@ -211,18 +326,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ) {
           gate = "email";
         }
-        if (
-          info.metadata?.language === "zh-CN" ||
-          info.metadata?.language === "en-US"
-        ) {
-          await i18n.changeLanguage(info.metadata.language.split("-")[0]);
+        const effectiveLanguage = info.metadata?.language || langResult.value;
+        if (effectiveLanguage === "zh-CN" || effectiveLanguage === "en-US") {
+          await i18n.changeLanguage(effectiveLanguage.split("-")[0]);
           current();
+          writeTailLoginPagePreferences({ language: effectiveLanguage });
         }
-        setAdminTimezone(
-          info.metadata?.timezone ||
-            localStorage.getItem("tail-react:anonymous-timezone") ||
-            "local",
-        );
+        const effectiveTimezone = info.metadata?.timezone || tzResult.value;
+        setAdminTimezone(effectiveTimezone || "local");
+        if (isValidTimezone(effectiveTimezone)) {
+          writeTailLoginPagePreferences({ timezone: effectiveTimezone });
+        }
         setUser(info);
         home = destination(
           info.permission,
@@ -239,6 +353,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     [refreshOptions],
   );
+  const continueLogin = useCallback(
+    async (redirect?: string | null) =>
+      resolveSession(redirect, { fresh: true }),
+    [resolveSession],
+  );
 
   useEffect(() => {
     let active = true;
@@ -246,24 +365,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setRestoreFailed(false);
     clearLegacyLoginCredentials();
     const catalogReady = loadCatalogMessages().catch(() => {});
+    const applyAnonymousDefaults = async (properties: PublicOptions) => {
+      if (!active) return;
+      const cached = readTailLoginPagePreferences();
+      const enabledTags = (
+        properties.locales?.filter((item) => item.enabled && item.tag) ?? [
+          { tag: "zh-CN" },
+          { tag: "en-US" },
+        ]
+      ).map((item) => item.tag);
+      const fallbackTag = properties.default_locale || "zh-CN";
+      const legacyAnon = localStorage.getItem("tail-react:anonymous-language");
+      const cachedLang =
+        cached.language ??
+        (legacyAnon === "zh"
+          ? "zh-CN"
+          : legacyAnon === "en"
+            ? "en-US"
+            : undefined);
+      const selectedTag =
+        cachedLang && enabledTags.includes(cachedLang)
+          ? cachedLang
+          : resolveTailBrowserLocaleTag(enabledTags, fallbackTag);
+      const selectedKey = selectedTag.split("-")[0];
+      if (selectedKey === "en" || selectedKey === "zh") {
+        await i18n.changeLanguage(selectedKey);
+      }
+      setAdminTimezone(
+        cached.timezone ||
+          localStorage.getItem("tail-react:anonymous-timezone") ||
+          "local",
+      );
+    };
     (async () => {
-      if (getRefreshToken()) {
+      const publicEmailLink =
+        typeof window !== "undefined" &&
+        (window.location.pathname === "/auth/unbind-email" ||
+          window.location.pathname === "/auth/recover-email");
+      if (!publicEmailLink && getRefreshToken()) {
         await refreshSession();
-        if (active) await continueLogin();
+        if (active)
+          await resolveSession(undefined, {
+            promptForEmail:
+              typeof window !== "undefined" &&
+              window.location.pathname === stepPaths.email,
+          });
       } else {
         const properties = await refreshOptions();
-        if (active) {
-          const anonymous = localStorage.getItem(
-            "tail-react:anonymous-language",
-          );
-          const selected =
-            anonymous ?? properties.default_locale?.split("-")[0];
-          if (selected === "en" || selected === "zh")
-            await i18n.changeLanguage(selected);
-          setAdminTimezone(
-            localStorage.getItem("tail-react:anonymous-timezone") || "local",
-          );
-        }
+        await applyAnonymousDefaults(properties);
       }
     })()
       .catch((error) => {
@@ -276,7 +425,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
           }
           clearSession();
-          void refreshOptions().catch(() => {});
+          void refreshOptions()
+            .then((properties) => applyAnonymousDefaults(properties))
+            .catch(() => {});
         }
       })
       .finally(async () => {
@@ -286,22 +437,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [attempt, continueLogin, refreshOptions]);
+  }, [attempt, resolveSession, refreshOptions]);
 
   const signIn = useCallback(
     async (values: Parameters<typeof login>[0], redirect?: string | null) => {
       ++epoch.current;
+      clearUserInfoCache();
       setSignedOut(false);
       await login(values);
-      return continueLogin(redirect);
+      return resolveSession(redirect);
     },
-    [continueLogin],
+    [resolveSession],
   );
 
   const savePreferences = useCallback(
     (patch: PreferencePatch) => {
       if (!user?.ui_preferences?.tail_pc)
         return Promise.reject(new Error(i18n.t("tailPreferences.unavailable")));
+      if (patch === null) {
+        clearTailLoginPageUIPreferences();
+        localStorage.removeItem("tail-react:anonymous-theme");
+        localStorage.removeItem("auth-panel-position");
+      } else {
+        const nextLayout = patch.app?.auth_page_layout;
+        const nextMode = patch.theme?.mode;
+        const nextBuiltin = patch.theme?.builtin_type;
+        const nextColor = patch.theme?.color_primary;
+        if (
+          typeof nextLayout === "string" ||
+          typeof nextMode === "string" ||
+          typeof nextBuiltin === "string" ||
+          typeof nextColor === "string"
+        ) {
+          writeTailLoginPagePreferences({
+            ...(nextLayout === "panel-left" ||
+            nextLayout === "panel-center" ||
+            nextLayout === "panel-right"
+              ? { app: { auth_page_layout: nextLayout } }
+              : {}),
+            ...(nextMode === "auto" ||
+            nextMode === "dark" ||
+            nextMode === "light" ||
+            typeof nextBuiltin === "string" ||
+            typeof nextColor === "string"
+              ? {
+                  theme: {
+                    ...(nextMode === "auto" ||
+                    nextMode === "dark" ||
+                    nextMode === "light"
+                      ? { mode: nextMode }
+                      : {}),
+                    ...(typeof nextBuiltin === "string"
+                      ? { builtin_type: nextBuiltin }
+                      : {}),
+                    ...(typeof nextColor === "string"
+                      ? { color_primary: nextColor }
+                      : {}),
+                  },
+                }
+              : {}),
+          });
+        }
+      }
       const owner = epoch.current;
       const job = writeQueue.current
         .catch(() => {})
@@ -323,18 +520,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
   const settings = user?.ui_preferences?.tail_pc;
   useEffect(() => {
-    const anon = localStorage.getItem("tail-react:anonymous-theme");
+    const cached = readTailLoginPagePreferences();
+    const anon =
+      cached.theme?.mode ?? localStorage.getItem("tail-react:anonymous-theme");
     const mode =
       settings?.theme.mode ??
-      (anon === "light" || anon === "dark"
+      (anon === "light" || anon === "dark" || anon === "auto"
         ? anon
         : options?.ui_preferences?.tail_pc?.theme.mode);
-    if (!mode) return;
     const system = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () =>
+    const apply = () => {
+      if (!mode) return;
       setTheme(mode === "auto" ? (system.matches ? "dark" : "light") : mode);
+    };
     apply();
     if (settings) {
+      setThemeColor(settings.theme.builtin_type, settings.theme.color_primary);
       const savedPosition = authLayoutToPosition(
         settings.app?.auth_page_layout,
       );
@@ -345,6 +546,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       root.style.setProperty("--tail-radius", settings.theme.radius + "rem");
       root.dataset.tailPreferences = "true";
       root.style.fontSize = settings.theme.font_size + "px";
+      root.classList.toggle("grayscale-mode", Boolean(settings.app?.color_gray_mode));
+      root.classList.toggle("invert-mode", Boolean(settings.app?.color_weak_mode));
+    } else if (cached.theme?.builtin_type || cached.theme?.color_primary) {
+      setThemeColor(
+        cached.theme.builtin_type ??
+          options?.ui_preferences?.tail_pc?.theme.builtin_type ??
+          "default",
+        cached.theme.color_primary ??
+          options?.ui_preferences?.tail_pc?.theme.color_primary,
+      );
+    } else if (options?.ui_preferences?.tail_pc?.theme) {
+      setThemeColor(
+        options.ui_preferences.tail_pc.theme.builtin_type,
+        options.ui_preferences.tail_pc.theme.color_primary,
+      );
     }
     if (mode === "auto") system.addEventListener("change", apply);
     return () => {
@@ -354,13 +570,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         delete root.dataset.tailPreferences;
         root.style.removeProperty("--tail-radius");
         root.style.removeProperty("font-size");
+        root.classList.remove("grayscale-mode", "invert-mode");
       }
     };
-  }, [settings, options?.ui_preferences?.tail_pc?.theme.mode, setTheme]);
-  const signOut = useCallback(async () => {
+  }, [
+    settings,
+    options?.ui_preferences?.tail_pc?.theme,
+    setTheme,
+    setThemeColor,
+  ]);
+  const signOut = useCallback(async (preserveReturn = true) => {
     ++epoch.current;
+    clearUserInfoCache();
     setSignedOut(true);
-    if (user)
+    if (preserveReturn && user)
       rememberReturn(
         sessionStorage,
         user.id,
@@ -386,6 +609,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       step,
       requirements,
       options,
+      msgBroadcastExpiryDays: resolveMsgBroadcastExpiryDays(options),
+      refreshOptions,
       continueLogin,
       login: signIn,
       logout: signOut,
@@ -416,6 +641,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       step,
       requirements,
       options,
+      refreshOptions,
       continueLogin,
       signIn,
       signOut,

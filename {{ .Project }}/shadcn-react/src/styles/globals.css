@@ -12,13 +12,13 @@
 @import './theme.css';
 
 @utility auth-surface {
-  & :is(input, [role='slider']):focus-visible {
+  & :is(input:not(.verification-code-input), [role='slider']):focus-visible {
     outline: none;
     border-color: var(--primary);
     box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 14%, transparent);
   }
 
-  & input[aria-invalid='true']:focus-visible {
+  & input:not(.verification-code-input)[aria-invalid='true']:focus-visible {
     border-color: var(--destructive);
     box-shadow: 0 0 0 2px color-mix(in oklab, var(--destructive) 14%, transparent);
   }
@@ -41,35 +41,86 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
   }
   body {
     @apply bg-background text-foreground;
   }
 
-  /* Global scrollbar styling to match ScrollArea */
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
   }
 
-  ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
-
-  ::-webkit-scrollbar-track {
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
     background: transparent;
   }
 
-  ::-webkit-scrollbar-thumb {
-    background-color: var(--border);
+  *::-webkit-scrollbar-thumb {
     border-radius: 9999px;
-    border: 2px solid transparent;
-    background-clip: content-box;
+    background-color: transparent;
   }
 
-  ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--muted-foreground);
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  :root[data-scrolling='true'],
+  *[data-scrolling='true'] {
+    scrollbar-color: rgba(148, 163, 184, 0.48) transparent;
+  }
+
+  :root[data-scrolling='true']::-webkit-scrollbar-thumb,
+  *[data-scrolling='true']::-webkit-scrollbar-thumb,
+  *::-webkit-scrollbar-thumb:hover,
+  *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(148, 163, 184, 0.48);
+  }
+
+  :root[data-scrolling='true']::-webkit-scrollbar-thumb:hover,
+  *[data-scrolling='true']::-webkit-scrollbar-thumb:hover,
+  *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(100, 116, 139, 0.72);
+  }
+
+  .dark:root[data-scrolling='true'],
+  .dark *[data-scrolling='true'] {
+    scrollbar-color: rgba(148, 163, 184, 0.36) transparent;
+  }
+
+  .dark:root[data-scrolling='true']::-webkit-scrollbar-thumb,
+  .dark *[data-scrolling='true']::-webkit-scrollbar-thumb,
+  .dark *::-webkit-scrollbar-thumb:hover,
+  .dark *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(148, 163, 184, 0.36);
+  }
+
+  .dark:root[data-scrolling='true']::-webkit-scrollbar-thumb:hover,
+  .dark *[data-scrolling='true']::-webkit-scrollbar-thumb:hover,
+  .dark *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(148, 163, 184, 0.6);
+  }
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+
+  &::-webkit-scrollbar {
+    display: none;
   }
 }
 
@@ -697,4 +748,146 @@
 
 [data-sidebar-hover='true'] [data-slot='sidebar-container'] {
   z-index: 25;
+}
+
+.verification-code-control {
+  background: var(--background);
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  transition:
+    border-color 150ms,
+    box-shadow 150ms,
+    background-color 150ms;
+}
+
+.dark .verification-code-control {
+  background: color-mix(in oklab, var(--input) 30%, transparent);
+}
+
+.verification-code-control .verification-code-input {
+  width: 100%;
+  height: 47px;
+  padding: 9px 8px 9px 20px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 23px;
+  font-variant-numeric: tabular-nums;
+  line-height: 29px;
+  color: var(--foreground);
+  text-align: center;
+  letter-spacing: 12px;
+  background: transparent;
+  border: 0;
+  border-radius: max(0px, calc(var(--radius) - 1px));
+  box-shadow: none;
+  outline: none;
+}
+
+.verification-code-control .verification-code-input::placeholder {
+  color: color-mix(in oklab, var(--muted-foreground) 65%, transparent);
+}
+
+.verification-code-control .verification-code-input:disabled {
+  cursor: not-allowed;
+}
+
+.verification-code-control:has(.verification-code-input:disabled) {
+  opacity: 0.5;
+}
+
+.verification-code-control.is-compact {
+  width: min(100%, 12.5rem);
+  container-type: inline-size;
+}
+
+.verification-code-control.is-compact .verification-code-input {
+  /* Center the six digits, including the trailing letter spacing, on narrow forms. */
+  --digit-gap: clamp(0px, calc((100cqi - 6ch - 12px) / 7), 12px);
+
+  height: calc(2.5rem - 2px);
+  padding: 0 6px 0 calc(6px + var(--digit-gap));
+  letter-spacing: var(--digit-gap);
+}
+
+.verification-code-control[data-feedback='idle']:focus-within {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 22%, transparent);
+}
+
+.verification-code-control[data-feedback='success'] {
+  background: color-mix(in oklab, var(--color-emerald-500) 10%, transparent);
+  border-color: var(--color-emerald-500);
+}
+
+.dark .verification-code-control[data-feedback='success'] {
+  background: color-mix(in oklab, var(--color-emerald-500) 14%, transparent);
+}
+
+.verification-code-control[data-feedback='success'] .verification-code-input {
+  color: var(--color-emerald-600);
+}
+
+.dark .verification-code-control[data-feedback='success'] .verification-code-input {
+  color: var(--color-emerald-400);
+}
+
+.verification-code-control[data-feedback='failure'] {
+  background: color-mix(in oklab, var(--destructive) 8%, transparent);
+  border-color: var(--destructive);
+  box-shadow: 0 0 0 1px var(--destructive);
+}
+
+.dark .verification-code-control[data-feedback='failure'] {
+  background: color-mix(in oklab, var(--destructive) 14%, transparent);
+}
+
+.verification-code-control[data-feedback='failure'] .verification-code-input {
+  color: var(--destructive);
+}
+
+.verification-code-control.is-pulsing {
+  animation: verification-code-success 720ms ease-out both;
+}
+
+.verification-code-control.is-shaking,
+.recovery-code-control.is-shaking {
+  animation: verification-code-failure 400ms ease-in-out both;
+}
+
+@keyframes verification-code-success {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+
+  35% {
+    transform: scale(1.008);
+  }
+}
+
+@keyframes verification-code-failure {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  25%,
+  75% {
+    transform: translateX(-3px);
+  }
+
+  50% {
+    transform: translateX(3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .verification-code-control {
+    transition: none;
+  }
+
+  .verification-code-control.is-shaking,
+  .verification-code-control.is-pulsing,
+  .recovery-code-control.is-shaking {
+    animation: none;
+  }
 }

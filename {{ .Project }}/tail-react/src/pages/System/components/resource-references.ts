@@ -1,6 +1,6 @@
 import type { ResourceCatalog, ResourceNode } from '@/api/system';
-import { permissionOperations, resourceBreadcrumb, resourceTree } from './resource-catalog';
-import { childOrderKey, resourceChildren } from './resource-order';
+import { permissionOperations, resourceBreadcrumb, resourceTree } from './resource-catalog.ts';
+import { childOrderKey, resourceChildren } from './resource-order.ts';
 
 // Resolve directory references through explicit operation intersections. Reference
 // selections describe the linked path; canonical resources retain their own operations.

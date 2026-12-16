@@ -10,43 +10,18 @@ export const resourceConfigs: Record<ResourceKind, ResourceConfig> = {
       ['group', 'Group / 分组'],
       ['word', 'Word / 标识'],
       ['code', 'Code / 编码'],
-      ['resource', 'Resource Rules / 资源规则'],
-      ['menu', 'Menu Paths / 菜单路径'],
-      ['button', 'Button Permission / 按钮权限'],
       ['created_at', 'Created At / 创建时间'],
       ['updated_at', 'Updated At / 更新时间']
     ].map(([key, label]) => ({ key, label })),
     fields: [
-      { key: 'name', label: 'Name / 名称', type: 'text', required: true },
       { key: 'group', label: 'Group / 分组', type: 'action-group', required: true },
-      { key: 'word', label: 'Word / 标识', type: 'text', required: true },
-      {
-        key: 'resource',
-        label: 'Resource Rules / 资源规则',
-        type: 'textarea',
-        placeholder: 'GET|/resource|/package.Service/Method'
-      },
-      {
-        key: 'menu',
-        label: 'Menu Paths / 菜单路径',
-        type: 'textarea',
-        placeholder: '/system/user'
-      },
-      {
-        key: 'button',
-        label: 'Button Permission / 按钮权限',
-        type: 'textarea',
-        placeholder: 'system.user.read'
-      }
+      { key: 'word', label: 'Word / 标识', type: 'text', required: true }
     ],
     filters: [
       { key: 'name', label: 'Name / 名称', type: 'text' },
       { key: 'group', label: 'Group / 分组', type: 'multi-text' },
       { key: 'word', label: 'Word / 标识', type: 'multi-text' },
-      { key: 'code', label: 'Code / 编码', type: 'multi-text' },
-      { key: 'resource', label: 'Resource / 资源', type: 'multi-text' },
-      { key: 'menu', label: 'Menu Path / 菜单路径', type: 'multi-text' },
-      { key: 'button', label: 'Button Permission / 按钮权限', type: 'multi-text' }
+      { key: 'code', label: 'Code / 编码', type: 'multi-text' }
     ]
   },
   role: {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { BuiltinThemePreset } from '@vben/preferences';
 import type { BuiltinThemeType } from '@vben/types';
 
 import { Palette } from '@vben/icons';
@@ -6,13 +7,26 @@ import {
   COLOR_PRESETS,
   preferences,
   updateUserPreferences as updatePreferences,
+  usePreferences,
 } from '@vben/preferences';
+import { pickReadableForeground } from '@vben/utils';
 
 import { VbenIconButton } from '@vben-core/shadcn-ui';
 
 defineOptions({
   name: 'AuthenticationColorToggle',
 });
+
+const { isDark } = usePreferences();
+
+function swatchStyle(preset: BuiltinThemePreset) {
+  if (isDark.value && preset.darkPrimaryColor) {
+    return {
+      background: `linear-gradient(135deg, ${preset.color} 48%, ${preset.darkPrimaryColor} 52%)`,
+    };
+  }
+  return { backgroundColor: preset.color };
+}
 
 function handleUpdate(colorPrimary: string, type: BuiltinThemeType) {
   updatePreferences({
@@ -35,12 +49,19 @@ function handleUpdate(colorPrimary: string, type: BuiltinThemeType) {
           @click="handleUpdate(preset.color, preset.type)"
         >
           <div
-            :style="{ backgroundColor: preset.color }"
-            class="relative flex-center size-5 rounded-full hover:scale-110"
+            :style="swatchStyle(preset)"
+            class="relative flex-center size-5 rounded-full ring-1 ring-inset ring-foreground/25 hover:scale-110"
           >
             <svg
               v-if="preferences.theme.builtinType === preset.type"
-              class="size-3.5 text-white"
+              :style="{
+                color: pickReadableForeground(
+                  isDark && preset.darkPrimaryColor
+                    ? preset.darkPrimaryColor
+                    : preset.color,
+                ),
+              }"
+              class="size-3.5"
               height="1em"
               viewBox="0 0 15 15"
               width="1em"
@@ -58,7 +79,7 @@ function handleUpdate(colorPrimary: string, type: BuiltinThemeType) {
     </div>
 
     <VbenIconButton>
-      <Palette class="size-4 text-primary" />
+      <Palette class="size-4 text-primary-text" />
     </VbenIconButton>
   </div>
 </template>

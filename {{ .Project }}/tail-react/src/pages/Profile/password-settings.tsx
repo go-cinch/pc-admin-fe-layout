@@ -16,6 +16,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { isValidUserPassword } from "@/utils/userValidation";
+import { notifyRequestSuccess } from "@/utils/admin/request-error";
 
 export default function PasswordSettings({
   onCancel,
@@ -46,7 +47,9 @@ export default function PasswordSettings({
       next.oldPassword = t("validation.password");
     if (!isValidUserPassword(newPassword))
       next.newPassword = t("validation.password");
-    if (newPassword !== confirmation)
+    if (!confirmation.trim())
+      next.confirmation = t("auth.confirmPassword");
+    else if (newPassword !== confirmation)
       next.confirmation = t("validation.passwordMismatch");
     if (captcha && points.length !== captcha.target_count)
       next.captcha = t("auth.pointRequired");
@@ -61,7 +64,8 @@ export default function PasswordSettings({
         newPassword,
         captcha ? { id: captcha.captcha_id, points } : undefined,
       );
-      await auth.logout();
+      notifyRequestSuccess(t("security.passwordChanged"));
+      await auth.logout(false);
       navigate("/auth/login", { replace: true });
     } catch (caught) {
       if (caught instanceof ApiError) {
@@ -174,7 +178,7 @@ export default function PasswordSettings({
         </p>
       )}
       <div className="flex items-center gap-3">
-        <Button className="h-8 rounded-md!" disabled={loading} type="submit">
+        <Button size="compact" disabled={loading} type="submit">
           {loading ? t("common.loading") : t("security.updatePassword")}
         </Button>
         <button

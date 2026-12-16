@@ -35,13 +35,29 @@
   justify-content: center;
 }
 
+/* Keep loading primary buttons readable (>= 4.5:1) instead of washing out via 0.65 opacity. */
+.ant-btn-primary.ant-btn-loading {
+  opacity: 1;
+  cursor: progress;
+}
+
 .ant-btn > .ant-btn-loading-icon {
+  display: inline-flex;
   flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
   order: 1;
+  width: auto !important;
+  padding-inline-end: 0 !important;
+}
+
+.ant-btn.ant-btn:not(.ant-btn-icon-only) > .ant-btn-loading-icon {
+  margin-inline-start: 6px;
 }
 
 .ant-btn.ant-btn:not(.ant-btn-icon-only) > .ant-btn-loading-icon > .anticon {
-  margin-inline: 8px 0;
+  margin-inline: 0 !important;
+  padding-inline-end: 0 !important;
 }
 
 .ant-tag {
@@ -57,6 +73,181 @@
 /* Keep label widths stable before, during and after the selection animation. */
 .ant-segmented .ant-segmented-item {
   font-weight: 500;
+}
+
+/* Ant Design Vue 4 uses low-contrast alpha gray for unselected segmented items on gray tracks,
+   and dark mode's default selected pill blends into the track (1.0–1.17:1). */
+html:not(.dark)
+  .ant-segmented
+  .ant-segmented-item:not(.ant-segmented-item-selected):not(
+    .ant-segmented-item-disabled
+  ) {
+  color: #4b5563;
+}
+
+.dark .ant-segmented {
+  background-color: #14161a;
+  border: 1px solid rgb(255 255 255 / 10%);
+}
+
+.dark
+  .ant-segmented
+  .ant-segmented-item:not(.ant-segmented-item-selected):not(
+    .ant-segmented-item-disabled
+  ) {
+  color: #cbd5e1;
+}
+
+.dark .ant-segmented .ant-segmented-item-selected,
+.dark .ant-segmented .ant-segmented-thumb {
+  background-color: #2e333d;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 45%),
+    inset 0 0 0 1px rgb(255 255 255 / 16%);
+}
+
+/* Ant Design Vue reuses Button.colorPrimaryHover for both solid primary fill hover and
+   default/dashed button text+border hover. Keep default/dashed buttons on WCAG-safe accent text. */
+.ant-btn-default:not(.ant-btn-dangerous):not(:disabled):hover,
+.ant-btn-default:not(.ant-btn-dangerous):not(:disabled):focus-visible,
+.ant-btn-dashed:not(.ant-btn-dangerous):not(:disabled):hover,
+.ant-btn-dashed:not(.ant-btn-dangerous):not(:disabled):focus-visible {
+  color: var(--antd-accent-hover, hsl(var(--primary-text-hover)));
+  border-color: var(--antd-accent-hover, hsl(var(--primary-text-hover)));
+}
+
+.ant-btn-default:not(.ant-btn-dangerous):not(:disabled):active,
+.ant-btn-dashed:not(.ant-btn-dangerous):not(:disabled):active {
+  color: var(--antd-accent-active, hsl(var(--primary-text-active)));
+  border-color: var(--antd-accent-active, hsl(var(--primary-text-active)));
+}
+
+/* Keep password visibility toggle icons >= 3:1 across light and dark inputs. */
+html:not(.dark) .ant-input-password-icon.anticon {
+  color: #52525b;
+}
+
+html:not(.dark) .ant-input-password-icon.anticon:hover {
+  color: #18181b;
+}
+
+.dark .ant-input-password-icon.anticon {
+  color: #a1a7b3;
+}
+
+.dark .ant-input-password-icon.anticon:hover {
+  color: #f8fafc;
+}
+
+/* Keep solid primary controls readable when primary is light (e.g. yellow, green, dark neutral). */
+.ant-btn-primary.ant-btn-dangerous:not(:disabled) {
+  color: hsl(var(--destructive-foreground));
+}
+
+.ant-checkbox-checked:not(.ant-checkbox-disabled)
+  .ant-checkbox-inner::after {
+  border-color: var(--antd-primary-foreground, hsl(var(--primary-foreground)));
+}
+
+.ant-radio-checked:not(.ant-radio-disabled) .ant-radio-inner::after {
+  background-color: var(
+    --antd-primary-foreground,
+    hsl(var(--primary-foreground))
+  );
+}
+
+/* Match VbenSwitch semantics so AntD switches remain unambiguous across light and dark monochrome themes. */
+html:not(.dark) .ant-switch:not(.ant-switch-checked):not(.ant-switch-disabled) {
+  background-color: #d4d4d8;
+  box-shadow: inset 0 0 0 1px #a1a1aa;
+}
+
+.dark .ant-switch:not(.ant-switch-checked):not(.ant-switch-disabled) {
+  background-color: #27272a;
+  box-shadow: inset 0 0 0 1px #71717a;
+}
+
+.dark
+  .ant-switch:not(.ant-switch-checked):not(.ant-switch-disabled)
+  .ant-switch-handle::before {
+  background-color: #a1a1aa;
+}
+
+.ant-switch.ant-switch-checked .ant-switch-handle::before {
+  background-color: var(
+    --antd-primary-foreground,
+    hsl(var(--primary-foreground))
+  );
+}
+
+.ant-tag-checkable-checked,
+.ant-tag-checkable-checked:hover {
+  color: var(--antd-primary-foreground, hsl(var(--primary-foreground)));
+}
+
+/* Keep unchecked checkbox and radio boundaries >= 3:1 across light and dark tables/cards. */
+.ant-checkbox:not(.ant-checkbox-checked):not(.ant-checkbox-indeterminate):not(
+    .ant-checkbox-disabled
+  )
+  .ant-checkbox-inner,
+.ant-radio:not(.ant-radio-checked):not(.ant-radio-disabled) .ant-radio-inner {
+  border-color: #808896;
+}
+
+.dark
+  .ant-checkbox:not(.ant-checkbox-checked):not(.ant-checkbox-indeterminate):not(
+    .ant-checkbox-disabled
+  )
+  .ant-checkbox-inner,
+.dark
+  .ant-radio:not(.ant-radio-checked):not(.ant-radio-disabled)
+  .ant-radio-inner {
+  border-color: #71717a;
+}
+
+/* Light-mode Ant Design named semantic tags (green/orange/warning/gold/cyan) fall below
+   WCAG AA 4.5:1 by default; deepen foregrounds while preserving tinted tag semantics. */
+html:not(.dark) .ant-tag-green:not(.ant-tag-has-color) {
+  color: #166534;
+  background: #f0fdf4;
+  border-color: #86efac;
+}
+
+html:not(.dark) .ant-tag-orange:not(.ant-tag-has-color) {
+  color: #9a3412;
+  background: #fff7ed;
+  border-color: #fdba74;
+}
+
+html:not(.dark) .ant-tag-warning:not(.ant-tag-has-color) {
+  color: #92400e;
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
+html:not(.dark) .ant-tag-gold:not(.ant-tag-has-color) {
+  color: #854d0e;
+  background: #fefce8;
+  border-color: #fde047;
+}
+
+html:not(.dark) .ant-tag-cyan:not(.ant-tag-has-color) {
+  color: #155e75;
+  background: #ecfeff;
+  border-color: #67e8f9;
+}
+
+/* Dark-mode Ant Design purple/magenta tags fall below WCAG AA 4.5:1 by default (3.39:1). */
+.dark .ant-tag-purple:not(.ant-tag-has-color) {
+  color: #d8b4fe;
+  background: #26163b;
+  border-color: #7e22ce;
+}
+
+.dark .ant-tag-magenta:not(.ant-tag-has-color) {
+  color: #f9a8d4;
+  background: #331325;
+  border-color: #be185d;
 }
 
 /* Ant Design's dark algorithm darkens red error tokens below AA contrast on dark cards. */

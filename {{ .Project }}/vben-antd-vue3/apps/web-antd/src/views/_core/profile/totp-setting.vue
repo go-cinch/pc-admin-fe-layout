@@ -259,7 +259,7 @@ onMounted(load);
 <style scoped>
 .totp-recovery-cue {
   position: relative;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   border-color: hsl(var(--primary));
   animation: totp-recovery-cue 450ms ease-out 2;
 }

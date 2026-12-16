@@ -258,12 +258,22 @@ export default function ActionGroupNavigation({
         className="max-h-60 overflow-auto py-1 md:max-h-[clamp(22rem,52vh,39rem)]"
         aria-busy={loading || saving}
       >
-        {keys.map((key, index) => (
+        {loading && !keys.length
+          ? [1, 2, 3, 4, 5].map((item) => (
+              <div
+                key={item}
+                className="flex min-h-11 items-center justify-between gap-2 px-2 py-1.5"
+              >
+                <div className="h-3.5 w-2/3 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                <div className="h-4 w-6 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              </div>
+            ))
+          : keys.map((key, index) => (
           <div
             key={key}
             data-testid="permission-group-row"
             data-group={key}
-            className={`${groupRowClass} pe-1 ${selected.includes(key) ? activeRowClass : "hover:bg-gray-50 dark:hover:bg-white/5"} ${drag === key ? "opacity-40" : ""} ${loading ? "animate-pulse" : ""}`}
+            className={`${groupRowClass} pe-1 ${selected.includes(key) ? activeRowClass : "hover:bg-gray-50 dark:hover:bg-white/5"} ${drag === key ? "opacity-40" : ""} ${loading ? "motion-safe:animate-pulse" : ""}`}
             draggable={canReorder && !loading && !saving}
             onDragStart={(event) => {
               setDrag(key);

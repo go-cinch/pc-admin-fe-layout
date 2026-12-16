@@ -580,7 +580,7 @@ function setViewport(element: unknown) {
 }
 
 .inbox-filters button[aria-pressed='true'] {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   border-bottom-color: hsl(var(--primary));
 }
 
@@ -677,7 +677,7 @@ function setViewport(element: unknown) {
 }
 
 .inbox-status[data-read='false'] {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .inbox-dot {

@@ -308,7 +308,7 @@ const effectResources = computed(() => {
 }
 
 .scope-options .selected {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 8%);
   border-color: hsl(var(--primary));
 }
@@ -333,7 +333,7 @@ const effectResources = computed(() => {
 }
 
 .effect-heading :deep(svg) {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .effect-note {

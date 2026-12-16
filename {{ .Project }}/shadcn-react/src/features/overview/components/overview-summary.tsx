@@ -40,7 +40,7 @@ const businessMix = [
 
 const largestBusinessShare = Math.max(...businessMix.map(({ value }) => value));
 
-function renderBusinessLabel({ name, x, y, textAnchor }: PieLabelRenderProps) {
+function renderBusinessLabel({ name, payload, x, y, textAnchor }: PieLabelRenderProps) {
   return (
     <text
       x={x}
@@ -49,7 +49,7 @@ function renderBusinessLabel({ name, x, y, textAnchor }: PieLabelRenderProps) {
       dominantBaseline='central'
       className='fill-foreground text-[11px]'
     >
-      {name}
+      {payload?.label ?? name}
     </text>
   );
 }
@@ -182,26 +182,32 @@ export function BusinessMixCard() {
     value,
     label: config[category].label,
     fill: `var(--color-${category})`,
-    radius: `${(value / largestBusinessShare) * 80}%`
+    radius: `${(value / largestBusinessShare) * 58}%`
   }));
 
   return (
     <SummaryCard title={pick('Business Mix', '商业占比')}>
       <ChartContainer
         config={config}
-        className='h-[300px] w-full aspect-auto [&_.recharts-pie-labels]:hidden @[360px]/summary:[&_.recharts-pie-labels]:block'
+        className='h-[300px] w-full aspect-auto [&_.recharts-pie-labels]:hidden @[420px]/summary:[&_.recharts-pie-labels]:block'
       >
         <PieChart>
           <ChartTooltip content={<ChartTooltipContent nameKey='category' hideLabel />} />
           <Pie
             data={data}
             dataKey='value'
-            nameKey='label'
+            nameKey='category'
             startAngle={90}
             endAngle={-270}
             outerRadius={(entry: (typeof data)[number]) => entry.radius}
             stroke='none'
             label={renderBusinessLabel}
+          />
+          <ChartLegend
+            itemSorter={null}
+            content={
+              <ChartLegendContent nameKey='category' className='flex-wrap gap-x-3 gap-y-1' />
+            }
           />
         </PieChart>
       </ChartContainer>

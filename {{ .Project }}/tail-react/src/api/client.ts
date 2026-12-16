@@ -183,6 +183,14 @@ export async function apiRequest<T>(
       path === "/pub/login" ? response.headers.get("X-MFA-Ticket") : null,
     );
   };
+  const promptSensitive = (methods: VerificationMethods) =>
+    requestVerification(
+      methods,
+      execute,
+      (error) =>
+        error instanceof ApiError &&
+        isVerificationFailure(error.data.error_code),
+    );
   if (auth && accessToken && needsSensitivePreflight(init.method, path, true)) {
     const status = await apiRequest<{
       methods: VerificationMethods;
@@ -195,16 +203,32 @@ export async function apiRequest<T>(
       (status.methods.totp || status.methods.email) &&
       status.grant.expired_at <= status.server_time
     ) {
-      return requestVerification(
-        status.methods,
-        execute,
-        (error) =>
-          error instanceof ApiError &&
-          isVerificationFailure(error.data.error_code),
-      );
+      return promptSensitive(status.methods);
     }
   }
-  return execute();
+  try {
+    return await execute();
+  } catch (error) {
+    if (
+      auth &&
+      accessToken &&
+      error instanceof ApiError &&
+      error.status === 403 &&
+      error.data.error_code === "AUTH_STEP_UP_REQUIRED"
+    ) {
+      const status = await apiRequest<{
+        methods: VerificationMethods;
+        grant: { expired_at: number };
+        server_time: number;
+      }>("/status?purpose=sensitive&f=methods,grant");
+      if (owner !== sessionVersion)
+        throw new DOMException("Session changed", "AbortError");
+      if (status.methods.totp || status.methods.email) {
+        return promptSensitive(status.methods);
+      }
+    }
+    throw error;
+  }
 }
 
 export async function refreshSession() {

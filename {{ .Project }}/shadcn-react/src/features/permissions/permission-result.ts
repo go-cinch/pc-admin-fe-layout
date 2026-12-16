@@ -7,7 +7,7 @@ export function permissionResult(config?: ActionConfig) {
   const bindings = actionResourceBindings(config);
   const defaults = config?.builtin === 'default';
   return {
-    all: config?.builtin === 'all' || config?.permission_scope === '*',
+    all: config?.permission_scope === '*',
     menus: [...new Set((config?.ui ?? []).map((item) => item.menu_key))],
     resources: [
       ...new Set(
@@ -35,10 +35,7 @@ export function permissionResult(config?: ActionConfig) {
       : bindings.every((item) => item.feature_keys != null),
     available: Boolean(
       config &&
-      (config.bindings !== undefined ||
-        config.resource_key ||
-        config.builtin ||
-        config.permission_scope === '*')
+      (config.bindings !== undefined || config.builtin || config.permission_scope === '*')
     )
   };
 }

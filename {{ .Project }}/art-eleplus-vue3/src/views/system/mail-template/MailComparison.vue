@@ -8,6 +8,7 @@
   } from '@/api/mail-template'
   import { $t } from '@/locales'
   import { templateDifferences } from './comparison'
+  import { mailLanguageLabel } from './content'
   import DiffCode from './DiffCode.vue'
   import { compareCharacters } from './inline-comparison'
 
@@ -188,7 +189,25 @@
             </strong>
           </div>
         </div>
-        <ElSkeleton v-if="published === undefined" animated :rows="6" />
+        <div v-if="published === undefined" class="comparison-field" aria-hidden="true">
+          <div style="padding: 10px 12px; background: var(--el-fill-color-light)">
+            <ElSkeleton animated>
+              <template #template>
+                <ElSkeletonItem variant="text" style="width: 140px; height: 16px" />
+              </template>
+            </ElSkeleton>
+          </div>
+          <div v-for="idx in 6" :key="idx" class="comparison-row">
+            <div v-for="side in [0, 1]" :key="side" class="comparison-cell">
+              <ElSkeleton animated style="display: flex; align-items: center; gap: 8px; width: 100%">
+                <template #template>
+                  <ElSkeletonItem variant="text" style="width: 24px; height: 14px; flex: none" />
+                  <ElSkeletonItem variant="text" :style="{ width: `${55 + ((idx * 13 + side * 19) % 38)}%`, height: '14px' }" />
+                </template>
+              </ElSkeleton>
+            </div>
+          </div>
+        </div>
         <ElEmpty v-else-if="!comparison.fields.length" :description="t('noContentDifferences')" />
         <section
           v-for="field in comparison.fields"
@@ -197,8 +216,7 @@
           :aria-labelledby="id + '-' + field.key"
         >
           <h3 :id="id + '-' + field.key">
-            {{ field.locale ? (field.locale === 'zh-CN' ? '中文' : 'English') + ' · ' : ''
-            }}{{ t(field.label) }}
+            {{ field.locale ? mailLanguageLabel(field.locale) + ' · ' : '' }}{{ t(field.label) }}
           </h3>
           <div
             v-for="row in field.rows.filter((item) => showUnchanged || item.changed)"
@@ -239,7 +257,6 @@
             </div>
           </div>
         </section>
-        <p class="comparison-note">{{ t('diffIdExcluded') }}</p>
       </template>
     </div>
   </ElDialog>

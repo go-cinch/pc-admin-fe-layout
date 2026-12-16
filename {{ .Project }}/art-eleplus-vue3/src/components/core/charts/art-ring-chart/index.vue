@@ -77,7 +77,7 @@
               radius: props.radius,
               roseType: props.roseType,
               center: getCenterPosition(),
-              avoidLabelOverlap: false,
+              avoidLabelOverlap: true,
               itemStyle: {
                 borderRadius: props.borderRadius,
                 borderColor: isDark.value ? '#2c2c2c' : '#fff',

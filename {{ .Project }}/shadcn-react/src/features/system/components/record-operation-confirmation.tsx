@@ -14,14 +14,36 @@ export default function RecordOperationConfirmation({
 }: {
   label: string;
   title: string;
-  onConfirm: () => void;
+  onConfirm: () => unknown | Promise<unknown>;
   danger?: boolean;
 }) {
   const { pick } = useLocale();
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  async function handleConfirm() {
+    if (busy) return;
+    setBusy(true);
+    const onPrompt = () => setOpen(false);
+    window.addEventListener('go-cinch-sensitive-prompt', onPrompt);
+    try {
+      const result = await onConfirm();
+      if (result !== false) setOpen(false);
+    } catch {
+      // Keep the confirmation open on business errors until dismissed.
+    } finally {
+      window.removeEventListener('go-cinch-sensitive-prompt', onPrompt);
+      setBusy(false);
+    }
+  }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) setOpen(next);
+      }}
+    >
       <PopoverTrigger
         render={<Button size='sm' variant='link' className={danger ? 'text-destructive' : ''} />}
       >
@@ -33,16 +55,10 @@ export default function RecordOperationConfirmation({
           {title}
         </PopoverTitle>
         <div className='flex justify-end gap-2'>
-          <Button size='xs' variant='outline' onClick={() => setOpen(false)}>
+          <Button size='xs' variant='outline' disabled={busy} onClick={() => setOpen(false)}>
             {pick('Cancel', '取消')}
           </Button>
-          <Button
-            size='xs'
-            onClick={() => {
-              setOpen(false);
-              onConfirm();
-            }}
-          >
+          <Button size='xs' disabled={busy} onClick={() => void handleConfirm()}>
             {pick('OK', '确定')}
           </Button>
         </div>

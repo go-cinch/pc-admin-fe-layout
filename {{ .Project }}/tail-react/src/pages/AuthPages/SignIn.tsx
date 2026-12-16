@@ -3,6 +3,7 @@ import { destination, stepPaths } from "@/utils/authNavigation";
 import { Navigate, useSearchParams } from "react-router";
 import SignInForm from "@/components/auth/SignInForm";
 import PageMeta from "@/components/common/PageMeta";
+import GlobalLoading from "@/components/common/GlobalLoading";
 import AuthLayout from "./AuthPageLayout";
 import { useTranslation } from "react-i18next";
 
@@ -10,7 +11,7 @@ export default function SignIn() {
   const { t } = useTranslation();
   const auth = useAuth();
   const [params] = useSearchParams();
-  if (auth.loading) return null;
+  if (auth.loading) return <GlobalLoading />;
   if (auth.step)
     return (
       <Navigate
@@ -28,6 +29,7 @@ export default function SignIn() {
   return (
     <>
       <PageMeta
+        showSuffix
         title={`${t("auth.signIn")} | TailAdmin`}
         description={t("auth.signInDescription")}
       />

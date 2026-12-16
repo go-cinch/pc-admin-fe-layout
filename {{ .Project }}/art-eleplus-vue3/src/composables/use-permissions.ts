@@ -6,6 +6,9 @@ const AUTH_SCOPE = 'admin'
 export function usePermissions() {
   const user = useUserStore()
   const permission = () => (user.info.scope === AUTH_SCOPE ? user.info.permission : undefined)
+  const hasProfileAction = (action: string) =>
+    Array.isArray(permission()?.profile_actions) &&
+    permission()!.profile_actions!.includes(action)
   const hasWord = (word: string) =>
     Array.isArray(permission()?.words) && permission()!.words.includes(word)
   const hasPage = (path: string) =>
@@ -18,16 +21,6 @@ export function usePermissions() {
         (!path || menu.menu_path === path) && Array.isArray(menu.btns) && menu.btns.includes(key)
     )
   const hasAllPermissions = computed(() => permission()?.permission_scope === '*')
-  const canManagePermission = (resource: string, operation: string) =>
-    hasAllPermissions.value ||
-    (Array.isArray(permission()?.permission_scopes) &&
-      permission()!.permission_scopes!.includes(`${resource}:${operation}`))
-  const canAssignPermissions = computed(
-    () =>
-      hasAllPermissions.value ||
-      (Array.isArray(permission()?.permission_scopes) &&
-        permission()!.permission_scopes!.length > 0)
-  )
   const canReadDeveloper = computed(() => hasAllPermissions.value || hasPage('/system/developer'))
   const canManageDeveloper = computed(
     () =>
@@ -38,9 +31,8 @@ export function usePermissions() {
     hasAllPermissions,
     hasPage,
     hasButton,
+    hasProfileAction,
     hasWord,
-    canManagePermission,
-    canAssignPermissions,
     canReadDeveloper,
     canManageDeveloper
   }

@@ -43,16 +43,19 @@ export function associationOptions(
 ) {
   const f =
     resource === "user"
-      ? "id,username,code"
+      ? "id,username,code,manageable"
       : resource === "role"
-        ? "id,name,word"
-        : "id,name,word,code,group,resource,menu,button";
+        ? "id,name,word,manageable"
+        : "id,name,word,code,group,config,manageable";
   return request<AdminPage>(
     `/${resource}?${queryText({ p: 1, s: 20, ...params, f })}`,
   );
 }
 export function getAuditList(kind: "login" | "operation", params: AdminQuery, signal?: AbortSignal) {
   return request<AdminPage<AuditEvent>>(`/audit/${kind}?${queryText(params)}`, { signal });
+}
+export function getSelfAuditList(kind: "login" | "operation", params: AdminQuery, signal?: AbortSignal) {
+  return request<AdminPage<AuditEvent>>(`/audit/self/${kind}?${queryText(params)}`, { signal });
 }
 export function getAuditSummary(
   kind: "login" | "operation",

@@ -30,7 +30,7 @@ const items = [
     <template v-for="item in items" :key="item.value">
       <ToggleGroupItem
         :value="item.value"
-        class="h-7 w-16 rounded-sm data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+        class="h-7 w-16 rounded-sm data-[state=on]:bg-primary-solid data-[state=on]:text-primary-solid-foreground"
       >
         {{ item.label }}
       </ToggleGroupItem>

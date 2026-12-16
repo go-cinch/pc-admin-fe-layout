@@ -40,7 +40,13 @@ export const staticRoutes: AppRouteRecordRaw[] = [
     path: '/auth/unbind-email',
     name: 'UnbindEmail',
     component: () => import('@views/auth/unbind-email/index.vue'),
-    meta: { title: 'unlink.checking', isHideTab: true }
+    meta: { title: 'securityMethods.unlink', isHideTab: true }
+  },
+  {
+    path: '/auth/recover-email',
+    name: 'RecoverEmail',
+    component: () => import('@views/auth/recover-email/index.vue'),
+    meta: { title: 'securityMethods.recoverTitle', isHideTab: true }
   },
   {
     path: '/auth/bind-totp',

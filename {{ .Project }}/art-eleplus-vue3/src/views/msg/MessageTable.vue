@@ -13,6 +13,8 @@
   import { ElMessageBox, ElMessage } from 'element-plus'
   import { formatDateTime as formatInstant, parseDateTime } from '@/utils/msg-date-time'
   import { msgApi, msgChanged } from '@/api/msg'
+  import { loadOptions, publicOptions } from '@/api/onboarding'
+  import { scrollPaginationToTop } from '@/utils/ui/scroll-to-top'
   import { markMessageRead } from '@/utils/message-read-policy'
   import { usePermissions } from '@/composables/use-permissions'
   import { $t } from '@/locales'
@@ -73,6 +75,15 @@
   })
   const page = ref(1)
   const rows = ref<Msg[]>([])
+  const msgSkeletonRows = computed(() =>
+    Array.from({ length: Math.min(size.value || 10, 8) }, (_, index) => ({
+      __skeleton: true,
+      id: -(index + 1)
+    }))
+  )
+  function isSkeletonRow(row: any): boolean {
+    return Boolean(row?.__skeleton)
+  }
   const defaultPageSize = useDefaultPageSize()
   const size = ref(defaultPageSize.value)
   watch(defaultPageSize, (value) => {
@@ -148,9 +159,15 @@
     publishedPreviewId.value = undefined
     void selectPreview(row)
   }
+  const regionRef = ref<HTMLElement>()
   function changePage(value: number) {
     publishedPreviewId.value = undefined
     page.value = value
+    scrollPaginationToTop(
+      regionRef.value,
+      (table.value?.$el?.querySelector?.('.el-scrollbar__wrap') as HTMLElement | null) ??
+        regionRef.value?.querySelector<HTMLElement>('.sent-list')
+    )
   }
   const status = ref('')
   const type = ref('')
@@ -204,6 +221,105 @@
       !!rejectedRecipients.value &&
       form.value.recipient_ids?.join(',') === rejectedRecipients.value
   )
+  const DAY_MS = 24 * 60 * 60 * 1000
+  const broadcastExpiryDays = computed(() => {
+    const days = publicOptions.value?.msg_broadcast_expiry_days
+    return typeof days === 'number' && Number.isInteger(days) && days > 0 ? days : 90
+  })
+  const expiryPlaceholder = computed(() =>
+    form.value.scope === 'all'
+      ? $t('msg.broadcastExpiryPlaceholder', { days: broadcastExpiryDays.value })
+      : $t('msg.noExpiry')
+  )
+  function numberRange(start: number, end: number) {
+    const result: number[] = []
+    for (let i = start; i < end; i++) result.push(i)
+    return result
+  }
+  function sameDay(a: Date, b: Date) {
+    return (
+      a.getFullYear() === b.getFullYear() &&
+      a.getMonth() === b.getMonth() &&
+      a.getDate() === b.getDate()
+    )
+  }
+  function startOfDay(d: Date) {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  }
+  function disabledExpiryDate(date: Date) {
+    const now = Date.now()
+    const min = pickerValue(now)
+    if (startOfDay(date) < startOfDay(min)) return true
+    if (form.value.scope !== 'all') return false
+    const max = pickerValue(now + broadcastExpiryDays.value * DAY_MS)
+    return startOfDay(date) > startOfDay(max)
+  }
+  function selectedWallDate(now: number) {
+    return form.value.expired_at ? pickerValue(form.value.expired_at) : pickerValue(now)
+  }
+  function disabledExpiryHours() {
+    const now = Date.now()
+    const current = selectedWallDate(now)
+    const min = pickerValue(now)
+    const hours = new Set<number>()
+    if (sameDay(current, min)) {
+      for (const h of numberRange(0, min.getHours())) hours.add(h)
+    }
+    if (form.value.scope === 'all') {
+      const max = pickerValue(now + broadcastExpiryDays.value * DAY_MS)
+      if (sameDay(current, max)) {
+        for (const h of numberRange(max.getHours() + 1, 24)) hours.add(h)
+      }
+    }
+    return [...hours]
+  }
+  function disabledExpiryMinutes(hour: number) {
+    const now = Date.now()
+    const current = selectedWallDate(now)
+    const min = pickerValue(now)
+    const minutes = new Set<number>()
+    if (sameDay(current, min) && hour === min.getHours()) {
+      for (const m of numberRange(0, min.getMinutes())) minutes.add(m)
+    }
+    if (form.value.scope === 'all') {
+      const max = pickerValue(now + broadcastExpiryDays.value * DAY_MS)
+      if (sameDay(current, max) && hour === max.getHours()) {
+        for (const m of numberRange(max.getMinutes() + 1, 60)) minutes.add(m)
+      }
+    }
+    return [...minutes]
+  }
+  function disabledExpirySeconds(hour: number, minute: number) {
+    const now = Date.now()
+    const current = selectedWallDate(now)
+    const min = pickerValue(now)
+    const seconds = new Set<number>()
+    if (sameDay(current, min) && hour === min.getHours() && minute === min.getMinutes()) {
+      for (const s of numberRange(0, min.getSeconds() + 1)) seconds.add(s)
+    }
+    if (form.value.scope === 'all') {
+      const max = pickerValue(now + broadcastExpiryDays.value * DAY_MS)
+      if (sameDay(current, max) && hour === max.getHours() && minute === max.getMinutes()) {
+        for (const s of numberRange(max.getSeconds() + 1, 60)) seconds.add(s)
+      }
+    }
+    return [...seconds]
+  }
+  function expiryIssue() {
+    if (awaitingReceipt.value || form.value.expired_at === null) return ''
+    const now = Date.now()
+    const max = form.value.scope === 'all' ? now + broadcastExpiryDays.value * DAY_MS : undefined
+    if (
+      !Number.isFinite(form.value.expired_at) ||
+      form.value.expired_at <= now ||
+      (max !== undefined && form.value.expired_at > max)
+    ) {
+      return form.value.scope === 'all'
+        ? $t('msg.broadcastExpiryError', { days: broadcastExpiryDays.value })
+        : $t('msg.expiryError')
+    }
+    return ''
+  }
   const issues = computed(() => ({
     scope: form.value.scope ? '' : $t('msg.scopeError'),
     title:
@@ -219,12 +335,7 @@
       (!form.value.recipient_ids?.length || form.value.recipient_ids.length > 1000)
         ? $t('msg.recipientError')
         : '',
-    expiry:
-      !awaitingReceipt.value &&
-      form.value.expired_at !== null &&
-      (!Number.isFinite(form.value.expired_at) || form.value.expired_at <= Date.now())
-        ? $t('msg.expiryError')
-        : ''
+    expiry: expiryIssue()
   }))
   async function load() {
     if (!active.value && !props.embedded) return
@@ -413,6 +524,7 @@
     }, 250)
   }
   function newMessage() {
+    if (!publicOptions.value) void loadOptions().catch(() => {})
     form.value = {
       title: '',
       content: '',
@@ -571,6 +683,7 @@
 <template>
   <div class="message-page">
     <div
+      ref="regionRef"
       data-testid="message-management"
       class="msg-region"
       :class="{ 'msg-fullscreen': isFullscreen }"
@@ -739,73 +852,116 @@
           @view="openDetail"
           @remove="remove"
           @retry="preview && selectPreview(preview)" />
-        <ElTable
-          ref="table"
-          @selection-change="checkedRows = $event"
+        <div
           v-if="canRead && !error && (!sent || sentView === 'table')"
-          v-loading="loading"
-          :data="rows"
-          :size="density"
-          :border="bordered"
-          :stripe="striped"
-          :max-height="sticky ? 'calc(100vh - 360px)' : undefined"
-          row-key="id"
-          ><ElTableColumn
-            v-if="selectionVisible"
-            type="selection"
-            width="48"
-            :label="$t('msg.selectAll')"
-            :reserve-selection="true"
-            :selectable="() => !loading" /><ElTableColumn
-            prop="title"
-            :label="$t('msg.title')"
-            min-width="280"
-            ><template #default="{ row }"
-              ><ElButton link type="primary" class="msg-title" @click="openDetail(row)">{{
-                row.title
-              }}</ElButton
-              ><ElTag v-if="row.expired_at && row.expired_at <= Date.now()" type="info">{{
-                $t('msg.expired')
-              }}</ElTag></template
-            ></ElTableColumn
-          >
-          <ElTableColumn v-if="visible.includes('type')" :label="$t('msg.type')" width="140"
-            ><template #default="{ row }"
-              ><ElTag type="primary">{{ $t(`msg.${row.type}`) }}</ElTag></template
-            ></ElTableColumn
-          ><ElTableColumn v-if="visible.includes('scope')" :label="$t('msg.scope')" width="150"
-            ><template #default="{ row }"
-              ><ElTag class="msg-scope">{{ $t(`msg.${row.scope}`) }}</ElTag></template
-            ></ElTableColumn
-          ><ElTableColumn
-            v-if="visible.includes('published_at')"
-            :label="$t('msg.published')"
-            width="190"
-            ><template #default="{ row }">{{
-              formatDateTime(row.published_at)
-            }}</template></ElTableColumn
-          ><ElTableColumn v-if="!sent" :label="$t('msg.read')" width="110"
-            ><template #default="{ row }"
-              ><ElTag :type="row.read_at ? 'info' : 'primary'">{{
-                $t(row.read_at ? 'msg.read' : 'msg.unread')
-              }}</ElTag></template
-            ></ElTableColumn
-          ><ElTableColumn :label="$t('msg.actions')" width="250" fixed="right"
-            ><template #default="{ row }"
-              ><ElButton link type="primary" @click="openDetail(row)">{{ $t('msg.view') }}</ElButton
-              ><ElButton
-                v-if="!sent && !row.read_at && canControl('mark-read')"
-                link
-                type="primary"
-                :disabled="busy"
-                @click="mark(row)"
-                >{{ $t('msg.markRead') }}</ElButton
-              ><ElButton v-if="canDelete" link type="danger" @click="remove(row)">{{
-                $t(sent ? 'msg.deleteGlobal' : 'msg.delete')
-              }}</ElButton></template
-            ></ElTableColumn
-          ><template #empty><ElEmpty :description="$t('msg.empty')" /></template
-        ></ElTable>
+          v-skeleton="loading && rows.length > 0"
+          :aria-busy="loading"
+        >
+          <ElTable
+            ref="table"
+            @selection-change="(items: any[]) => (checkedRows = items.filter((item) => !isSkeletonRow(item)))"
+            :data="loading && !rows.length ? msgSkeletonRows : rows"
+            :size="density"
+            :border="bordered"
+            :stripe="striped"
+            :max-height="sticky ? 'calc(100vh - 360px)' : undefined"
+            row-key="id"
+            ><ElTableColumn
+              v-if="selectionVisible"
+              type="selection"
+              width="48"
+              :label="$t('msg.selectAll')"
+              :reserve-selection="true"
+              :selectable="(row: any) => !loading && !isSkeletonRow(row)" /><ElTableColumn
+              prop="title"
+              :label="$t('msg.title')"
+              min-width="280"
+              ><template #default="{ row }"
+                ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem variant="text" style="width: 72%; height: 15px" />
+                  </template>
+                </ElSkeleton
+                ><div v-else class="msg-title-cell"
+                  ><ElButton link type="primary" class="msg-title" @click="openDetail(row)">{{
+                    row.title
+                  }}</ElButton
+                  ><ElTag v-if="row.expired_at && row.expired_at <= Date.now()" type="info">{{
+                    $t('msg.expired')
+                  }}</ElTag></div
+                ></template
+              ></ElTableColumn
+            >
+            <ElTableColumn v-if="visible.includes('type')" :label="$t('msg.type')" width="140"
+              ><template #default="{ row }"
+                ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem variant="rect" style="width: 56px; height: 22px; border-radius: 4px" />
+                  </template>
+                </ElSkeleton
+                ><ElTag v-else type="primary" class="msg-cell-pill">{{ $t(`msg.${row.type}`) }}</ElTag></template
+              ></ElTableColumn
+            ><ElTableColumn v-if="visible.includes('scope')" :label="$t('msg.scope')" width="150"
+              ><template #default="{ row }"
+                ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem variant="rect" style="width: 64px; height: 22px; border-radius: 4px" />
+                  </template>
+                </ElSkeleton
+                ><ElTag v-else class="msg-scope msg-cell-pill">{{ $t(`msg.${row.scope}`) }}</ElTag></template
+              ></ElTableColumn
+            ><ElTableColumn
+              v-if="visible.includes('published_at')"
+              :label="$t('msg.published')"
+              width="190"
+              ><template #default="{ row }"
+                ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem variant="text" style="width: 136px; height: 14px" />
+                  </template>
+                </ElSkeleton
+                ><span v-else class="msg-cell-date">{{
+                  formatDateTime(row.published_at)
+                }}</span></template
+              ></ElTableColumn
+            ><ElTableColumn v-if="!sent" :label="$t('msg.read')" width="110"
+              ><template #default="{ row }"
+                ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                  <template #template>
+                    <ElSkeletonItem variant="rect" style="width: 48px; height: 22px; border-radius: 4px" />
+                  </template>
+                </ElSkeleton
+                ><ElTag v-else :type="row.read_at ? 'info' : 'primary'" class="msg-cell-pill">{{
+                  $t(row.read_at ? 'msg.read' : 'msg.unread')
+                }}</ElTag></template
+              ></ElTableColumn
+            ><ElTableColumn :label="$t('msg.actions')" width="250" fixed="right"
+              ><template #default="{ row }"
+                ><div v-if="isSkeletonRow(row)" class="msg-row-actions" aria-hidden="true">
+                  <ElSkeleton animated style="display: contents">
+                    <template #template>
+                      <ElSkeletonItem variant="text" style="width: 36px; height: 14px" />
+                      <ElSkeletonItem variant="text" style="width: 48px; height: 14px" />
+                    </template>
+                  </ElSkeleton>
+                </div>
+                <div v-else class="msg-row-actions"
+                  ><ElButton link type="primary" @click="openDetail(row)">{{ $t('msg.view') }}</ElButton
+                  ><ElButton
+                    v-if="!sent && !row.read_at && canControl('mark-read')"
+                    link
+                    type="primary"
+                    :disabled="busy"
+                    @click="mark(row)"
+                    >{{ $t('msg.markRead') }}</ElButton
+                  ><ElButton v-if="canDelete" link type="danger" @click="remove(row)">{{
+                    $t(sent ? 'msg.deleteGlobal' : 'msg.delete')
+                  }}</ElButton></div
+                ></template
+              ></ElTableColumn
+            ><template #empty><ElEmpty :description="$t('msg.empty')" /></template
+          ></ElTable>
+        </div>
         <ElPagination
           v-if="canRead && total > 0"
           class="mt-5 justify-end"
@@ -818,8 +974,18 @@
       /></ElCard>
     </div>
     <ElDrawer v-model="detailOpen" :title="$t('msg.detail')" size="min(640px,100vw)"
-      ><div v-loading="detailLoading"
-        ><template v-if="selected"
+      ><div :aria-busy="detailLoading"
+        ><ElSkeleton v-if="detailLoading" animated>
+          <template #template>
+            <ElSkeletonItem variant="text" style="width: 68%; height: 24px; margin-bottom: 10px" />
+            <ElSkeletonItem variant="text" style="width: 160px; height: 13px; margin-bottom: 24px" />
+            <ElSkeletonItem variant="text" style="width: 100%; height: 14px; margin-bottom: 10px" />
+            <ElSkeletonItem variant="text" style="width: 92%; height: 14px; margin-bottom: 10px" />
+            <ElSkeletonItem variant="text" style="width: 80%; height: 14px; margin-bottom: 24px" />
+            <ElSkeletonItem variant="text" style="width: 45%; height: 13px" />
+          </template>
+        </ElSkeleton
+        ><template v-else-if="selected"
           ><h2 class="text-xl font-semibold">{{ selected.title }}</h2
           ><p>{{ formatDateTime(selected.published_at) }}</p
           ><p class="msg-content my-5">{{ selected.content }}</p
@@ -887,7 +1053,11 @@
           ><ElDatePicker
             :model-value="form.expired_at ? pickerValue(form.expired_at) : null"
             type="datetime"
-            :placeholder="$t('msg.noExpiry')"
+            :disabled-date="disabledExpiryDate"
+            :disabled-hours="disabledExpiryHours"
+            :disabled-minutes="disabledExpiryMinutes"
+            :disabled-seconds="disabledExpirySeconds"
+            :placeholder="expiryPlaceholder"
             :aria-label="$t('msg.expiry')"
             @update:model-value="pickerChanged" /></ElFormItem
         ><ElAlert
@@ -940,12 +1110,34 @@
     overflow: auto;
     background: var(--el-bg-color-page);
   }
+  .msg-title-cell {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
   .msg-title {
     height: auto;
     white-space: normal;
     text-align: start;
     overflow-wrap: anywhere;
     max-width: 320px;
+  }
+  .msg-cell-pill {
+    white-space: nowrap;
+  }
+  .msg-cell-date {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .msg-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .msg-row-actions :deep(.el-button + .el-button) {
+    margin-left: 0;
   }
   .msg-content {
     max-height: 384px;

@@ -6,7 +6,10 @@ import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { request } from '@/features/auth/api';
+import { useLocale } from '@/features/i18n/locale-context';
+import { useCatalogLabels } from '@/features/permissions/catalog-context';
 import { useAdminText } from '@/features/system/components/admin-ui';
+import { enabledMailLocales, resolveTemplateName } from './content';
 import type { MailTemplatePage } from './types';
 
 export default function TemplateSearch({
@@ -27,6 +30,10 @@ export default function TemplateSearch({
   onRemoveHistory: (value: string) => void;
 }) {
   const text = useAdminText();
+  const { locale } = useLocale();
+  const { catalog } = useCatalogLabels();
+  const enabledLocales = enabledMailLocales(catalog?.locales);
+  const defaultLocale = catalog?.default_locale || 'zh-CN';
   const [open, setOpen] = useState(false);
   const [results, setResults] = useState<{ query: string; values: string[] }>();
   const blurTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -50,8 +57,11 @@ export default function TemplateSearch({
               values: [
                 ...new Set(
                   items
-                    .flatMap((item) => [item.name, item.template_id])
-                    .filter((name) => name.toLowerCase().includes(query.toLowerCase()))
+                    .flatMap((item) => [
+                      resolveTemplateName(item, locale, defaultLocale, enabledLocales),
+                      item.template_id
+                    ])
+                    .filter((name) => name && name.toLowerCase().includes(query.toLowerCase()))
                 )
               ]
             });

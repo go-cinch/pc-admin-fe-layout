@@ -20,7 +20,21 @@ import {
   type ReferenceTreeNode
 } from './resource-references';
 import { normalizeSelection } from './permission-selection';
-import type { ActionResourceBinding, PermissionCatalog } from './types';
+import type { ActionResourceBinding, PermissionCatalog, ResourceNode } from './types';
+import { cn } from '@/lib/utils';
+
+function isNodeHidden(resources: Record<string, ResourceNode>, key: string): boolean {
+  const seen = new Set<string>();
+  let current: string | undefined = key;
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    const node: ResourceNode | undefined = resources[current];
+    if (!node) return false;
+    if (node.frontend_visible === false) return true;
+    current = node.parent;
+  }
+  return false;
+}
 
 export default function ResourceEditor({
   catalog,
@@ -43,9 +57,13 @@ export default function ResourceEditor({
 }) {
   const { pick } = useLocale();
   const { label } = useCatalogLabels();
-  const [localScope, setLocalScope] = useState(
-    selection[0]?.resource_key.split(':')[0] ?? catalog.scopes[0] ?? 'admin'
-  );
+  const availableScopes = catalog.enabled_scopes?.length ? catalog.enabled_scopes : catalog.scopes;
+  const [localScope, setLocalScope] = useState(() => {
+    const firstSelectedScope = selection
+      .map((binding) => binding.resource_key.split(':')[0] ?? '')
+      .find((item) => availableScopes.includes(item));
+    return firstSelectedScope ?? availableScopes[0] ?? 'admin';
+  });
   const scope = controlledScope ?? localScope;
   const setScope = onScopeChange ?? setLocalScope;
   const [query, setQuery] = useState('');
@@ -151,11 +169,15 @@ export default function ResourceEditor({
       const operations = selections.flatMap(([key, operations]) =>
         operations.map((operation) => ({ key, operation }))
       );
+      const hidden = !node.referenceOwner && isNodeHidden(catalog.resource_catalog.resources, key);
       return (
         <div key={node.key}>
           <div
             data-reference-target={node.referenceTarget}
-            className='flex items-center gap-2 rounded-md p-2 hover:bg-muted'
+            className={cn(
+              'flex items-center gap-2 rounded-md p-2 hover:bg-muted',
+              hidden && 'is-hidden border border-dashed border-border/80 opacity-65'
+            )}
           >
             {node.children.length > 0 && (
               <Button
@@ -284,28 +306,30 @@ export default function ResourceEditor({
   }
   return (
     <section className='space-y-4' data-testid='permission-resource-editor'>
-      <div
-        className='grid grid-cols-2 gap-2 sm:grid-cols-4'
-        role='group'
-        aria-label={pick('Scope', '作用域')}
-        data-testid='action-scope'
-      >
-        <span className='col-span-full text-sm font-medium'>{pick('Scope', '作用域')}</span>
-        {catalog.scopes.map((value) => (
-          <Button
-            type='button'
-            key={value}
-            variant={scope === value ? 'default' : 'outline'}
-            className='h-auto min-h-[58px] min-w-0 flex-col gap-0.5 p-2 text-center whitespace-normal'
-            aria-pressed={scope === value}
-            disabled={defaultMode && !readOnly}
-            onClick={() => setScope(value)}
-          >
-            {label('scopes', value)}
-            <small className='text-[11px] opacity-70'>{value}</small>
-          </Button>
-        ))}
-      </div>
+      {availableScopes.length > 1 && (
+        <div
+          className='grid grid-cols-2 gap-2 sm:grid-cols-4'
+          role='group'
+          aria-label={pick('Scope', '作用域')}
+          data-testid='action-scope'
+        >
+          <span className='col-span-full text-sm font-medium'>{pick('Scope', '作用域')}</span>
+          {availableScopes.map((value) => (
+            <Button
+              type='button'
+              key={value}
+              variant={scope === value ? 'default' : 'outline'}
+              className='h-auto min-h-[58px] min-w-0 flex-col gap-0.5 p-2 text-center whitespace-normal'
+              aria-pressed={scope === value}
+              disabled={defaultMode && !readOnly}
+              onClick={() => setScope(value)}
+            >
+              {label('scopes', value)}
+              <small className='text-[11px] opacity-70'>{value}</small>
+            </Button>
+          ))}
+        </div>
+      )}
       <div
         className='grid gap-4 md:grid-cols-[minmax(12rem,0.8fr)_minmax(0,1.4fr)]'
         data-permission-region
@@ -497,7 +521,7 @@ export default function ResourceEditor({
                               )}
                               {binding && (
                                 <div className='mt-2 flex flex-wrap gap-1'>
-                                  {config.ui
+                                  {(config.ui ?? [])
                                     .filter(
                                       (entry) => entry.page_entry && node.entries?.[entry.menu_key]
                                     )

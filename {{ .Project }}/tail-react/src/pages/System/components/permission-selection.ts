@@ -41,12 +41,7 @@ export function toggleSelectionFeature(
 export function actionSelection(catalog: ResourceCatalog, action: AssignmentAction): ActionResourceBinding[] {
   const config = action.config;
   if (!config) throw new Error('Missing permission definition');
-  const scope = action.word.split(':')[0]!;
-  if (config.bindings || config.resource_key) return normalizeSelection(catalog, actionResourceBindings(config));
-  if (config.builtin === 'all') {
-    const key = Object.keys(catalog.resources).sort().find((key) => key.startsWith(`${scope}:`) && catalog.resources[key]?.permission_scope === '*');
-    if (key) return [{ resource_key: key, operation: '*', feature_keys: [] }];
-  }
+  if (config.bindings) return normalizeSelection(catalog, actionResourceBindings(config));
   if (config.builtin === 'default' && config.resource_keys) {
     return normalizeSelection(catalog, config.resource_keys.map((resource_key) => ({ resource_key, operation: 'read',
       feature_keys: (catalog.resources[resource_key]?.operations?.read?.button_keys ?? []).filter((key) => config.feature_keys == null || config.feature_keys.includes(key)),

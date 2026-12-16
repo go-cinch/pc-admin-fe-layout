@@ -5,23 +5,27 @@
       <template #header="{ titleId }">
         <SettingHeader :title-id="titleId" @close="closeDrawer" @reset="actions?.reset()" />
       </template>
-      <nav
-        ref="navigation"
-        class="preferences-sections"
+      <div
+        class="preferences-sections-wrap"
         :class="{ 'preferences-sections-sticky': desktopOptions.stickyPreferencesNavigation }"
-        :aria-label="$t('gate.preferences')"
       >
-        <button
-          v-for="section in sections"
-          :key="section"
-          type="button"
-          :aria-current="currentSection === section ? 'true' : undefined"
-          :aria-controls="`art-settings-${section}`"
-          @click="goToSection(section)"
+        <nav
+          ref="navigation"
+          class="preferences-sections"
+          :aria-label="$t('gate.preferences')"
         >
-          {{ $t(`setting.sections.${section}`) }}
-        </button>
-      </nav>
+          <button
+            v-for="section in sections"
+            :key="section"
+            type="button"
+            :aria-current="currentSection === section ? 'true' : undefined"
+            :aria-controls="`art-settings-${section}`"
+            @click="goToSection(section)"
+          >
+            {{ $t(`setting.sections.${section}`) }}
+          </button>
+        </nav>
+      </div>
       <section id="art-settings-appearance" data-settings-section="appearance">
         <ThemeSettings />
         <ColorSettings />
@@ -140,36 +144,52 @@
   @use './style';
 </style>
 <style scoped>
-  .preferences-sections {
+  .preferences-sections-wrap {
     position: relative;
-    z-index: 1;
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 4px;
-    padding: 4px;
-    border-radius: var(--el-border-radius-base);
-    background: var(--el-fill-color-light);
+    z-index: 10;
+    margin: -8px -20px 12px;
+    padding: 8px 20px;
+    background: var(--el-bg-color);
   }
   .preferences-sections-sticky {
     position: sticky;
     top: 0;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+  }
+  .preferences-sections {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 4px;
+    border-radius: var(--el-border-radius-base);
+    background: var(--el-fill-color-light);
+  }
+  .preferences-sections::-webkit-scrollbar {
+    display: none;
   }
   .preferences-sections button {
-    min-width: 0;
-    padding: 6px 2px;
+    flex: 1 0 auto;
+    min-width: fit-content;
+    padding: 6px 10px;
     border-radius: var(--el-border-radius-base);
     color: var(--el-text-color-secondary);
     font-size: 12px;
+    line-height: 1.25;
+    white-space: nowrap;
     cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
   }
   .preferences-sections button[aria-current='true'] {
     color: var(--el-text-color-primary);
     background: var(--el-bg-color);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   }
-  .preferences-sections ~ section {
-    scroll-margin-top: 42px;
+  .preferences-sections-wrap ~ section {
+    scroll-margin-top: 56px;
   }
-  .preferences-sections ~ section:last-child {
+  .preferences-sections-wrap ~ section:last-child {
     padding-bottom: 16px;
   }
 </style>

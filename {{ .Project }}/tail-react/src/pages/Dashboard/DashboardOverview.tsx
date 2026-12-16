@@ -20,7 +20,7 @@ export default function DashboardOverview() {
   return (
     <>
       <PageMeta
-        title={`${t("dashboard.overview")} | ${t("app.name")}`}
+        title={`${t("dashboard.overview")} | ${t("app.shortName")}`}
         description={t("dashboard.description")}
       />
       <div className="grid gap-5 p-1">

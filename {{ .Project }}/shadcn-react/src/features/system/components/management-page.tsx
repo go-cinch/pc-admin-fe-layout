@@ -12,6 +12,7 @@ import PermissionResultCell from '@/features/permissions/result-cell';
 import { PermissionGroupNav } from '@/features/permissions/group-controls';
 import ActionEditor from '@/features/permissions/action-editor';
 import PermissionAssignment from '@/features/permissions/assignment';
+import { sanitizeActionConfig } from '@/features/permissions/service';
 import type { ActionResourceBinding, ActionConfig } from '@/features/permissions/types';
 import {
   authorizedEditorPayload,
@@ -31,7 +32,6 @@ import RecordDetail from './record-detail';
 import RecordOperationConfirmation from './record-operation-confirmation';
 import AssociationEditor from './association-editor';
 import GroupMemberEditor from './group-member-editor';
-import RuleListEditor from './rule-list-editor';
 import { AdminDrawer, useAdminText } from './admin-ui';
 import { getAdminRecord } from '@/features/admin/service';
 import {
@@ -59,6 +59,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/features/auth/auth-context';
@@ -75,7 +76,6 @@ import {
   resetAuthenticator,
   createRecord,
   deleteRecords,
-  listActionGroups,
   listRecords,
   updateRecord
 } from '../api';
@@ -195,8 +195,10 @@ function displayValue(
   locale: Locale,
   _timezone: string
 ) {
-  if (key === 'last_logged_in_at' && !value) return localize('Never signed in / 从未登录', locale);
-  if (key.endsWith('_at') && typeof value === 'number') return adminDate(value, _timezone);
+  if (key === 'last_logged_in_at' && !value)
+    return <span className='whitespace-nowrap'>{localize('Never signed in / 从未登录', locale)}</span>;
+  if (key.endsWith('_at') && typeof value === 'number')
+    return <span className='whitespace-nowrap tabular-nums'>{adminDate(value, _timezone)}</span>;
   if (key === 'status') {
     const label = localize(
       value === 1 ? 'Active / 正常' : value === 2 ? 'Locked / 已锁定' : 'Pending / 待审核',
@@ -212,7 +214,7 @@ function displayValue(
           {label}
         </Badge>
         {value === 2 && (
-          <div className='text-xs text-muted-foreground'>
+          <div className='text-xs whitespace-nowrap tabular-nums text-muted-foreground'>
             {lockExpiredAt === 0
               ? localize('Permanent / 永久', locale)
               : Number.isFinite(lockExpiredAt)
@@ -261,7 +263,7 @@ function displayValue(
             <Badge
               key={line}
               variant='outline'
-              className='max-w-full whitespace-normal break-words'
+              className='h-auto max-w-full py-0.5 whitespace-normal break-words'
             >
               {line}
             </Badge>
@@ -280,7 +282,7 @@ function displayValue(
               key={`${item}-${index}`}
               variant='outline'
               className={cn(
-                'max-w-full whitespace-normal',
+                'h-auto max-w-full py-0.5 whitespace-normal',
                 semanticBadgeClass(resourceRuleColor(item, record.category))
               )}
             >
@@ -325,8 +327,21 @@ function displayValue(
       </div>
     );
   }
-  if (value && typeof value === 'object')
-    return <code className='block max-w-80 truncate text-xs'>{JSON.stringify(value)}</code>;
+  if (value && typeof value === 'object') {
+    const serialized = JSON.stringify(value);
+    return (
+      <code className='block max-w-full truncate text-xs' title={serialized}>
+        {serialized}
+      </code>
+    );
+  }
+  if (typeof value === 'string' && value.length > 0 && ['username', 'email', 'code', 'word', 'key', 'name'].includes(key)) {
+    return (
+      <span className='block max-w-full truncate' title={value}>
+        {value}
+      </span>
+    );
+  }
   return value == null || value === '' ? '—' : String(value);
 }
 
@@ -506,6 +521,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
       (!editing || canAssign || !isExistingCredentialField(resource, field.key))
   );
   const canManageRecord = (record: SystemRecord, user: UserInfo | null = auth.user) => {
+    if (record?.manageable === false) return false;
     if (resource !== 'action') return true;
     if (!record.config || typeof record.config !== 'object' || Array.isArray(record.config))
       return false;
@@ -828,7 +844,12 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
     try {
       const fullPayload =
         resource === 'action'
-          ? { word: values.word, group: values.group, names: values.names, config: values.config }
+          ? {
+              word: values.word,
+              group: values.group,
+              names: values.names,
+              config: sanitizeActionConfig(values.config as ActionConfig | undefined)
+            }
           : formPayload(editorFields, values, Boolean(editing));
       const initialPayload = editing
         ? resource === 'action'
@@ -836,7 +857,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
               word: initialEditorValues.word,
               group: initialEditorValues.group,
               names: initialEditorValues.names,
-              config: initialEditorValues.config
+              config: sanitizeActionConfig(initialEditorValues.config as ActionConfig | undefined)
             }
           : formPayload(editorFields, initialEditorValues, true)
         : {};
@@ -932,25 +953,39 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
   function remove(ids: number[], control: 'delete' | 'delete-selected' = 'delete') {
     if (canRemove(ids, control)) setDeletion({ ids: [...ids], control });
   }
-  async function confirmDelete(ids: number[], control: 'delete' | 'delete-selected' = 'delete') {
-    if (deleting) return;
-    setDeletion(undefined);
+  async function confirmDelete(
+    ids: number[],
+    control: 'delete' | 'delete-selected' = 'delete'
+  ): Promise<boolean> {
+    if (deleting) return false;
     if (!canRemove(ids, control)) {
+      setDeletion(undefined);
       toast.error(pick('The selected records or permissions changed. Refresh and try again.', '所选记录或权限已变化，请刷新后重试。'));
-      return;
+      return true;
     }
     const generation = listGeneration.current;
+    const onPrompt = () => setDeletion(undefined);
+    window.addEventListener('go-cinch-sensitive-prompt', onPrompt);
     setDeleting(true);
     try {
       await deleteRecords(resource, ids);
+      setDeletion(undefined);
       toast.success(pick('Deleted successfully', '删除成功'));
       setSummaryRevision((value) => value + 1);
       if (generation === listGeneration.current && page > 1 && records.length === ids.length)
         setPage(page - 1);
       else await latestLoad.current();
+      return true;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : pick('Delete failed', '删除失败'));
+      const msg = error instanceof Error ? error.message : pick('Delete failed', '删除失败');
+      if (msg === 'Verification cancelled' || msg === '已取消验证') {
+        setDeletion(undefined);
+        return true;
+      }
+      toast.error(msg);
+      return false;
     } finally {
+      window.removeEventListener('go-cinch-sensitive-prompt', onPrompt);
       setDeleting(false);
     }
   }
@@ -964,7 +999,13 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
   const [resetConfirm, setResetConfirm] = React.useState('');
   const [resetBusy, setResetBusy] = React.useState(false);
   async function updateUserAction(record: SystemRecord) {
-    if (resource !== 'user' || !canNow('unlock') || unlocking.current.has(record.id)) return;
+    if (
+      resource !== 'user' ||
+      !canNow('unlock') ||
+      !canManageRecord(record, latestUser.current) ||
+      unlocking.current.has(record.id)
+    )
+      return;
     unlocking.current.add(record.id);
     try {
       await unlockAccount(record.id);
@@ -978,14 +1019,22 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
     }
   }
   function openReview(record: SystemRecord) {
-    if (resource !== 'user' || !canNow('approve')) return;
+    if (resource !== 'user' || !canNow('approve') || !canManageRecord(record, latestUser.current))
+      return;
     setReviewUser(record);
     setReviewDecision('approve');
     setReviewReason('');
   }
 
   async function submitReview() {
-    if (resource !== 'user' || !reviewUser || reviewSaving || !canNow('approve')) return;
+    if (
+      resource !== 'user' ||
+      !reviewUser ||
+      reviewSaving ||
+      !canNow('approve') ||
+      !canManageRecord(reviewUser, latestUser.current)
+    )
+      return;
     if (reviewDecision === 'reject' && !reviewReason.trim()) {
       toast.error(pick('Please enter a rejection reason', '请输入驳回原因'));
       return;
@@ -1012,7 +1061,8 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
   }
 
   function openLock(record: SystemRecord, now: number) {
-    if (resource !== 'user' || !canNow('lock')) return;
+    if (resource !== 'user' || !canNow('lock') || !canManageRecord(record, latestUser.current))
+      return;
     const next = new Date(now + 86_400_000);
     const local = formatDateTimeInput(next.getTime(), timezone);
     setLockUser(record);
@@ -1021,7 +1071,14 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
   }
 
   async function submitLock(now: number) {
-    if (resource !== 'user' || !lockUser || lockSaving || !canNow('lock')) return;
+    if (
+      resource !== 'user' ||
+      !lockUser ||
+      lockSaving ||
+      !canNow('lock') ||
+      !canManageRecord(lockUser, latestUser.current)
+    )
+      return;
     const expiration = lockMode === 'permanent' ? 0 : parseAdminDateTime(lockUntil, timezone);
     if (lockMode === 'until' && (!Number.isFinite(expiration) || expiration <= now)) {
       toast.error(pick('Please select a future lock expiration time', '请选择未来的锁定截止时间'));
@@ -1420,9 +1477,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                 }}
                 canSelect={(record) => canDeleteRecord(record as SystemRecord, 'delete-selected')}
                 onDetail={can('view-detail') ? openDetail : undefined}
-                canEdit={(record) =>
-                  resource !== 'action' || canManageRecord(record as SystemRecord)
-                }
+                canEdit={(record) => canManageRecord(record as SystemRecord)}
                 canDelete={(record) => canDeleteRecord(record as SystemRecord)}
                 onEdit={can('update') ? (record) => openEditor(record as SystemRecord) : undefined}
                 onDelete={can('delete') ? (id) => void remove([id]) : undefined}
@@ -1439,15 +1494,15 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                 // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The table scrolls horizontally; a keyboard user can focus the scroll container directly.
                 tabIndex={0}
                 className={cn(
-                  'h-[calc(clamp(360px,52vh,620px)+2.5rem)] w-full max-w-full overflow-auto overscroll-x-contain rounded-lg bg-card focus-visible:outline-2 focus-visible:outline-ring',
+                  'max-h-[calc(clamp(360px,52vh,620px)+2.5rem)] w-full max-w-full overflow-auto overscroll-x-contain rounded-lg bg-card focus-visible:outline-2 focus-visible:outline-ring',
                   bordered ? 'border' : ''
                 )}
               >
                 <table className='w-full min-w-max text-sm'>
-                  <thead className={cn(sticky ? 'sticky top-0 z-10' : '', 'bg-muted/90')}>
+                  <thead className={cn(sticky ? 'sticky top-0 z-10' : '', 'bg-muted')}>
                     <tr>
                       {showSelection && (
-                        <th className={cn(cellPadding, 'text-left')}>
+                        <th className={cn(cellPadding, 'text-left whitespace-nowrap')}>
                           <Checkbox
                             aria-label={pick('Select all', '全选')}
                             checked={
@@ -1480,7 +1535,10 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                         </th>
                       )}
                       {shownColumns.map((column) => (
-                        <th key={column.key} className={cn(cellPadding, 'text-left font-medium')}>
+                        <th
+                          key={column.key}
+                          className={cn(cellPadding, 'text-left font-medium whitespace-nowrap')}
+                        >
                           {resource === 'action' &&
                           view === 'matrix' &&
                           ['menu', 'resource', 'button'].includes(column.key)
@@ -1496,21 +1554,43 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                             : localize(column.label, locale)}
                         </th>
                       ))}
-                      <th className={cn('sticky right-0 bg-muted/95', cellPadding, 'text-right')}>
+                      <th
+                        className={cn(
+                          'sticky right-0 z-20 bg-muted whitespace-nowrap',
+                          cellPadding,
+                          'text-right font-medium'
+                        )}
+                      >
                         {pick('Actions', '操作')}
                       </th>
                     </tr>
                   </thead>
                   <tbody>
                     {loading && !records.length ? (
-                      <tr>
-                        <td
-                          className='p-8 text-center text-muted-foreground'
-                          colSpan={shownColumns.length + 2}
+                      Array.from({ length: 6 }, (_, rowIndex) => (
+                        <tr
+                          key={`skeleton-${rowIndex}`}
+                          aria-hidden='true'
+                          className={bordered ? 'border-t' : ''}
                         >
-                          {pick('Loading…', '加载中…')}
-                        </td>
-                      </tr>
+                          {showSelection && (
+                            <td className={cellPadding}>
+                              <Skeleton className='size-4 rounded-[4px]' />
+                            </td>
+                          )}
+                          {shownColumns.map((column) => (
+                            <td key={column.key} className={cellPadding}>
+                              <Skeleton className='h-4 w-24 max-w-full' />
+                            </td>
+                          ))}
+                          <td className={cn('sticky right-0 z-1 bg-card', cellPadding, 'text-right')}>
+                            <div className='flex justify-end gap-2'>
+                              <Skeleton className='h-4 w-10' />
+                              <Skeleton className='h-4 w-10' />
+                            </div>
+                          </td>
+                        </tr>
+                      ))
                     ) : records.length === 0 && !loadError ? (
                       <tr>
                         <td
@@ -1526,6 +1606,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                           data-row-key={record.id}
                           key={record.id}
                           className={cn(
+                            'group/row',
                             bordered ? 'border-t' : '',
                             striped && rowIndex % 2 === 1 ? 'bg-muted/35' : '',
                             'hover:bg-muted/30'
@@ -1554,7 +1635,12 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                           {shownColumns.map((column) => (
                             <td
                               key={column.key}
-                              className={cn('max-w-80', cellPadding, 'align-top')}
+                              className={cn(
+                                'max-w-72 overflow-hidden',
+                                cellPadding,
+                                'align-top',
+                                column.key.endsWith('_at') && 'whitespace-nowrap tabular-nums'
+                              )}
                               title={
                                 typeof record[column.key] === 'string'
                                   ? (record[column.key] as string)
@@ -1600,7 +1686,11 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                           ))}
                           <td
                             className={cn(
-                              'sticky right-0 z-1 min-w-24 space-x-1 bg-card whitespace-nowrap',
+                              'sticky right-0 z-1 min-w-24 space-x-1 whitespace-nowrap',
+                              striped && rowIndex % 2 === 1
+                                ? 'bg-[color-mix(in_oklab,var(--card),var(--muted)_35%)]'
+                                : 'bg-card',
+                              'group-hover/row:bg-[color-mix(in_oklab,var(--card),var(--muted)_30%)]',
                               cellPadding,
                               'text-right shadow-[-8px_0_12px_-12px_rgba(0,0,0,0.45)]'
                             )}
@@ -1612,6 +1702,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                             )}
                             {resource === 'user' &&
                               can('approve') &&
+                              canManageRecord(record) &&
                               Number(record.status) === 0 && (
                                 <Button
                                   title={pick('Review registration', '注册审核')}
@@ -1622,27 +1713,30 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                                   {pick('Review', '审核')}
                                 </Button>
                               )}
-                            {can('update') &&
-                              (resource !== 'action' || canManageRecord(record)) && (
-                                <Button
-                                  size='sm'
-                                  variant='link'
-                                  onClick={() => openEditor(record)}
-                                >
-                                  {pick('Edit', '编辑')}
-                                </Button>
-                              )}
-                            {resource === 'user' && can('lock') && Number(record.status) === 1 && (
+                            {can('update') && canManageRecord(record) && (
                               <Button
                                 size='sm'
                                 variant='link'
-                                onClick={() => openLock(record, Date.now())}
+                                onClick={() => openEditor(record)}
                               >
-                                {pick('Lock', '锁定')}
+                                {pick('Edit', '编辑')}
                               </Button>
                             )}
                             {resource === 'user' &&
+                              can('lock') &&
+                              canManageRecord(record) &&
+                              Number(record.status) === 1 && (
+                                <Button
+                                  size='sm'
+                                  variant='link'
+                                  onClick={() => openLock(record, Date.now())}
+                                >
+                                  {pick('Lock', '锁定')}
+                                </Button>
+                              )}
+                            {resource === 'user' &&
                               can('unlock') &&
+                              canManageRecord(record) &&
                               Number(record.status) === 2 && (
                                 <RecordOperationConfirmation
                                   label={text('system.user.unlock')}
@@ -1651,6 +1745,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                                 />
                               )}
                             {resource === 'user' &&
+                              canManageRecord(record) &&
                               (['reset-password', 'reset-totp'] as const).map(
                                 (kind) =>
                                   can(kind) &&
@@ -1676,7 +1771,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
                                 danger
                                 label={text('system.common.delete')}
                                 title={text('system.confirm.delete', { name: recordName(record) })}
-                                onConfirm={() => void confirmDelete([record.id])}
+                                onConfirm={() => confirmDelete([record.id])}
                               />
                             )}
                           </td>
@@ -1713,13 +1808,8 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
               ? text('system.confirm.delete', {
                   name: recordName(records.find((record) => record.id === deletion.ids[0]) ?? { id: deletion.ids[0] })
                 })
-              : text('system.confirm.deleteSelected')}
+              : text('system.confirm.deleteSelected', { count: deletion?.ids.length ?? 0 })}
           </DialogTitle>
-          {deletion?.control === 'delete-selected' && (
-            <DialogDescription>
-              {text('system.confirm.deleteDescription', { count: deletion.ids.length })}
-            </DialogDescription>
-          )}
           <DialogFooter>
             <Button variant='outline' disabled={deleting} onClick={() => setDeletion(undefined)}>
               {pick('Cancel', '取消')}
@@ -1759,7 +1849,13 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
             className='grid gap-3'
             onSubmit={async (event) => {
               event.preventDefault();
-              if (!resetTarget || resetBusy || !canNow(resetTarget.kind)) return;
+              if (
+                !resetTarget ||
+                resetBusy ||
+                !canNow(resetTarget.kind) ||
+                !canManageRecord(resetTarget.record, latestUser.current)
+              )
+                return;
               if (
                 resetTarget.kind === 'reset-password' &&
                 (!resetValue.trim() || resetValue.trim() !== resetConfirm.trim())
@@ -1846,9 +1942,7 @@ export function ManagementPage({ resource }: { resource: ResourceKind }) {
           setDetailRecord(undefined);
         }}
         onEdit={can('update') ? (record) => openEditor(record as SystemRecord) : undefined}
-        canEdit={
-          resource === 'action' ? (record) => canManageRecord(record as SystemRecord) : undefined
-        }
+        canEdit={(record) => canManageRecord(record as SystemRecord)}
         renderValue={(key, value, record) =>
           displayValue(key, value, record as SystemRecord, locale, timezone)
         }
@@ -2352,7 +2446,7 @@ function FilterTextInput({
           role='listbox'
           id={listId}
           aria-label={field.label}
-          className='absolute z-40 mt-1 max-h-80 w-full overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md'
+          className='absolute z-20 mt-1 max-h-80 w-full overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md'
         >
           {backendOptions.length > 0 && (
             <div>
@@ -2454,7 +2548,7 @@ function MultiStatusFilter({
           />
         }
       >
-        <span>
+        <span className='truncate'>
           {selected.length
             ? options
                 .filter((item) => selected.includes(item.value))
@@ -2558,18 +2652,6 @@ function FieldEditor({
         {errorMessage}
       </div>
     );
-  if (field.type === 'action-group')
-    return (
-      <div>
-        <ActionGroupEditor
-          field={field}
-          value={String(value ?? '')}
-          required={required}
-          onChange={onChange}
-        />
-        {errorMessage}
-      </div>
-    );
   if (field.type === 'action-select' || field.type === 'user-select')
     return (
       <div className='space-y-2'>
@@ -2584,14 +2666,6 @@ function FieldEditor({
           }
           onChange={onChange}
         />
-        {errorMessage}
-      </div>
-    );
-  if (['resource', 'menu', 'button'].includes(field.key))
-    return (
-      <div className='space-y-2'>
-        {label}
-        <RuleListEditor label={field.label} value={String(value ?? '')} onChange={onChange} />
         {errorMessage}
       </div>
     );
@@ -2654,81 +2728,6 @@ function FieldEditor({
         />
       )}
       {errorMessage}
-    </div>
-  );
-}
-
-function ActionGroupEditor({
-  field,
-  value,
-  required,
-  onChange
-}: {
-  field: FieldConfig;
-  value: string;
-  required: boolean;
-  onChange: (value: unknown) => void;
-}) {
-  const [options, setOptions] = React.useState<string[]>([]);
-  const [open, setOpen] = React.useState(false);
-  React.useEffect(() => {
-    const timer = setTimeout(() => {
-      void listActionGroups(value)
-        .then((result) => setOptions(result.items))
-        .catch(() => setOptions([]));
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [value]);
-  const { pick } = useLocale();
-  return (
-    <div className='space-y-2'>
-      <Label htmlFor={field.key}>
-        {field.label}
-        {required && (
-          <span aria-hidden='true' className='ml-1 text-destructive'>
-            *
-          </span>
-        )}
-      </Label>
-      <Popover open={open && options.length > 0} onOpenChange={setOpen}>
-        <PopoverTrigger
-          nativeButton={false}
-          render={
-            <Input
-              id={field.key}
-              value={value}
-              onFocus={() => setOpen(true)}
-              onChange={(event) => {
-                onChange(event.target.value);
-                setOpen(true);
-              }}
-              autoComplete='off'
-              placeholder={pick('Search or create an action group', '搜索或创建权限分组')}
-            />
-          }
-        />
-        <PopoverContent align='start' className='w-(--anchor-width) p-1'>
-          {options.map((option) => (
-            <button
-              type='button'
-              key={option}
-              className='w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent'
-              onClick={() => {
-                onChange(option);
-                setOpen(false);
-              }}
-            >
-              {option}
-            </button>
-          ))}
-        </PopoverContent>
-      </Popover>
-      <p className='text-xs text-muted-foreground'>
-        {pick(
-          'Select an existing action group or enter a new group name.',
-          '选择已有权限分组，或输入新分组名称。'
-        )}
-      </p>
     </div>
   );
 }

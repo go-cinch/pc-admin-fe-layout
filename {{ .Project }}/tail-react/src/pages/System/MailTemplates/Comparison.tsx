@@ -9,7 +9,13 @@ import Switch from "@/components/form/switch/Switch";
 import { Modal } from "@/components/ui/modal";
 import Button from "@/components/ui/button/Button";
 import { ArrowDownIcon, ArrowUpIcon } from "@/icons";
-import { mailLocales } from "./content";
+import { usePublicCatalog } from "@/i18n/catalog";
+import {
+  emptyTranslation,
+  enabledMailLanguages,
+  mailLanguageLabel,
+  normalizeNames,
+} from "./content";
 import { compareLines } from "./line-diff";
 
 function format(value: string | Record<string, string> | undefined) {
@@ -34,6 +40,15 @@ export default function Comparison({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const publicCatalog = usePublicCatalog();
+  const languages = useMemo(
+    () => enabledMailLanguages(publicCatalog?.locales),
+    [publicCatalog?.locales],
+  );
+  const locales = useMemo(
+    () => languages.map((item) => item.tag),
+    [languages],
+  );
   const [previous, setPrevious] = useState<MailVersion | null>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -62,13 +77,25 @@ export default function Comparison({
     };
   }, [draft.id, draft.published_version, attempt]);
   const fields = useMemo(() => {
-    const candidates = [
-      {
-        name: "name",
-        locale: "",
-        before: previous?.name ?? "",
-        after: draft.name,
-      },
+    const allLocales = [
+      ...new Set([
+        ...locales,
+        ...Object.keys(draft.names ?? {}),
+        ...Object.keys(previous?.names ?? {}),
+        ...Object.keys(draft.content ?? {}),
+        ...Object.keys(previous?.content ?? {}),
+      ]),
+    ];
+    const draftNames = normalizeNames(draft.names, allLocales, draft.name);
+    const previousNames = previous
+      ? normalizeNames(previous.names, allLocales, previous.name)
+      : {};
+    const candidates: Array<{
+      name: string;
+      locale: string;
+      before: string;
+      after: string;
+    }> = [
       {
         name: "category",
         locale: "",
@@ -76,7 +103,15 @@ export default function Comparison({
         after: draft.category,
       },
     ];
-    for (const locale of mailLocales) {
+    for (const locale of allLocales) {
+      candidates.push({
+        name: "name",
+        locale,
+        before: previousNames[locale] ?? "",
+        after: draftNames[locale] ?? "",
+      });
+      const prevItem = previous?.content?.[locale] ?? emptyTranslation();
+      const nextItem = draft.content?.[locale] ?? emptyTranslation();
       for (const key of [
         "subject",
         "html",
@@ -86,8 +121,8 @@ export default function Comparison({
         candidates.push({
           name: key === "preview_values" ? "previewValues" : key,
           locale,
-          before: format(previous?.content[locale][key]),
-          after: format(draft.content[locale][key]),
+          before: previous ? format(prevItem[key]) : "",
+          after: format(nextItem[key]),
         });
       }
     }
@@ -102,7 +137,7 @@ export default function Comparison({
         })),
       }));
     return { differences, count };
-  }, [draft, previous]);
+  }, [draft, previous, locales]);
   function navigate(direction: number) {
     if (!fields.count) return;
     const index =
@@ -122,7 +157,7 @@ export default function Comparison({
       className="mx-4 w-full max-w-[1200px]"
     >
       <div className="flex max-h-[85vh] flex-col">
-        <h2 className="px-6 py-4 text-xl font-semibold">{t("mail.compare")}</h2>
+        <h2 className="px-6 py-4 pe-14 text-xl font-semibold">{t("mail.compare")}</h2>
         {error ? (
           <div role="alert" className="flex items-center gap-3 p-6">
             {error}
@@ -213,12 +248,34 @@ export default function Comparison({
             </header>
             {loading ? (
               <div
-                className="grid grid-cols-2 gap-2 py-3 motion-safe:animate-pulse"
+                className="space-y-4 py-3"
                 role="status"
                 aria-label={t("mail.loading")}
               >
-                <div className="h-24 rounded bg-gray-100 dark:bg-gray-800" />
-                <div className="h-24 rounded bg-gray-100 dark:bg-gray-800" />
+                {[1, 2].map((section) => (
+                  <div
+                    key={section}
+                    className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700"
+                  >
+                    <div className="bg-gray-50 px-3 py-2 dark:bg-gray-800">
+                      <div className="h-4 w-36 rounded bg-gray-200 motion-safe:animate-pulse dark:bg-gray-700" />
+                    </div>
+                    <div className="divide-y divide-gray-100 dark:divide-gray-800">
+                      {[1, 2, 3].map((row) => (
+                        <div key={row} className="grid grid-cols-2 gap-2 px-2 py-2">
+                          <div className="flex items-center gap-2">
+                            <div className="h-3 w-6 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                            <div className="h-3 flex-1 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <div className="h-3 w-6 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                            <div className="h-3 flex-1 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
             ) : (
               <>
@@ -229,7 +286,7 @@ export default function Comparison({
                 )}
                 {fields.differences.map(({ name, locale, lines }) => {
                   const caption = locale
-                    ? (locale === "en-US" ? "English" : "中文") +
+                    ? mailLanguageLabel(locale, languages) +
                       " · " +
                       t("mail." + name)
                     : t("mail." + name);
@@ -308,9 +365,6 @@ export default function Comparison({
                     </section>
                   );
                 })}
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  {t("mail.diffIdExcluded")}
-                </p>
               </>
             )}
           </div>

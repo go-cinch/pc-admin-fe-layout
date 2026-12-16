@@ -236,7 +236,7 @@ export function PageTabs() {
       className='sticky top-[var(--app-header-height)] z-20 flex h-[38px] shrink-0 items-stretch border-b bg-background'
     >
       <div
-        className='flex min-w-0 flex-1 items-end overflow-x-auto px-2 pt-1 [scrollbar-width:none]'
+        className='no-scrollbar flex min-w-0 flex-1 items-end overflow-x-auto px-2 pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
         onWheel={(event) => {
           if (options?.wheelable !== false && !event.deltaX)
             event.currentTarget.scrollLeft += event.deltaY;
@@ -290,7 +290,7 @@ export function PageTabs() {
                 <button
                   type='button'
                   aria-current={active ? 'page' : undefined}
-                  className='flex h-full items-center gap-1.5 rounded-t-md px-2 focus-visible:outline-2 focus-visible:outline-ring'
+                  className='flex h-full items-center gap-1.5 rounded-t-md px-2 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-ring'
                   onClick={() => navigate(tab.path)}
                 >
                   {options?.show_icon !== false && Icon && (

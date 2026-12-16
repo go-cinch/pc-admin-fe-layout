@@ -43,8 +43,8 @@
 
   /* Used for success actions such as <message> */
 
-  --info: 180, 1.54%, 12.75%;
-  --info-foreground: 220, 4%, 58%;
+  --info: 180 1.54% 12.75%;
+  --info-foreground: 220 4% 58%;
 
   /* Used for success actions such as <message> */
 
@@ -414,7 +414,7 @@
   --destructive-foreground: 210 40% 98%;
   --border: 217.2 32.6% 17.5%;
   --input: 217.2 32.6% 17.5%;
-  --ring: 212.7 26.8% 83.9;
+  --ring: 212.7 26.8% 83.9%;
   --sidebar: 222.2 84% 4.9%;
   --sidebar-deep: 222.2 84% 4.9%;
   --header: 222.2 84% 4.9%;
@@ -444,4 +444,15 @@
   --sidebar: 224 71.4% 4.1%;
   --sidebar-deep: 224 71.4% 4.1%;
   --header: 224 71.4% 4.1%;
+}
+
+/* Semi-dark sidebar/header inside light mode with monochrome presets:
+   keep primary light so tinted logos and active indicators remain visible. */
+html:not(.dark)[data-theme='zinc'] .dark,
+html:not(.dark)[data-theme='neutral'] .dark,
+html:not(.dark)[data-theme='slate'] .dark,
+html:not(.dark)[data-theme='gray'] .dark {
+  --primary: 0 0% 98%;
+  --primary-foreground: 240 5.9% 10%;
+  --primary-text: 0 0% 98%;
 }

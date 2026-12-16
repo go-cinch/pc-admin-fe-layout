@@ -22,6 +22,8 @@
   "viewRecipient": "View user {username}",
   "expiry": "Expires at",
   "noExpiry": "No expiry",
+  "broadcastExpiryPlaceholder": "Expires in {days} days by default",
+  "broadcastExpiryError": "Choose a future time within {days} days",
   "published": "Published at",
   "read": "Read",
   "unread": "Unread",

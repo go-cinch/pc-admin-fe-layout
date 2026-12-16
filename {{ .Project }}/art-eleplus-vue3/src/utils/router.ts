@@ -33,8 +33,11 @@ export const configureNProgress = () => {
 export const setPageTitle = (to: RouteLocationNormalized): void => {
   const { title } = to.meta
   if (title) {
+    const appTitle = to.path.startsWith('/auth/')
+      ? AppConfig.systemInfo.loginName || AppConfig.systemInfo.name
+      : AppConfig.systemInfo.name
     setTimeout(() => {
-      document.title = `${formatMenuTitle(String(title))} - ${AppConfig.systemInfo.name}`
+      document.title = `${formatMenuTitle(String(title))} - ${appTitle}`
     }, 150)
   }
 }

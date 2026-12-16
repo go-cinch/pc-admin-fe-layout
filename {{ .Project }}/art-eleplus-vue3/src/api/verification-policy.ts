@@ -18,9 +18,15 @@ export function needsSensitivePreflight(
   if (verb === 'PATCH' && path === '/change/pwd') return true
   if (verb === 'POST' && ['/email/bind', '/totp/confirm', '/totp/setup'].includes(path)) return true
   if (verb === 'POST' && /^\/totp\/reset\/[^/]+$/.test(path)) return true
-  return ['/user', '/role', '/user-group', '/action', '/dictionary', '/mail-template'].some(
-    (root) => path === root || path.startsWith(`${root}/`)
-  )
+  return [
+    '/user',
+    '/role',
+    '/user-group',
+    '/action',
+    '/dictionary',
+    '/metadata',
+    '/mail-template'
+  ].some((root) => path === root || path.startsWith(`${root}/`))
 }
 
 export function isVerificationFailure(code: unknown) {

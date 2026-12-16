@@ -1,21 +1,22 @@
-import type { ResourceCatalog } from '@/api/system';
+import type { MetadataScope, ResourceCatalog, ResourceNode } from '@/api/system';
 import type { ActionGroupDraft, PermissionGroupType } from '../components/action-group-model';
-import { pruneGroupDefaults } from '../components/action-group-model';
-import { referenceGraphIssues, referencedOperations } from '../components/resource-references';
-import { menuResourceKeys } from '../components/resource-catalog';
+import { pruneGroupDefaults } from '../components/action-group-model.ts';
+import { referenceGraphIssues, referencedOperations } from '../components/resource-references.ts';
+import { menuResourceKeys } from '../components/resource-catalog.ts';
 
 export const messageCategories = ['frontend', 'backend'];
 
 export interface Catalog {
   schema_version: number;
   default_locale: string;
-  scopes: string[];
+  scopes: MetadataScope[];
   group_order?: string[];
   group_defaults?: Record<string, boolean>;
   operations: string[];
   locales: { tag: string; name: string; enabled: boolean }[];
   messages: Record<string, Record<string, unknown>>;
   resource_catalog: ResourceCatalog;
+  metadata?: Record<string, unknown>;
 }
 export interface Change {
   path: string[];
@@ -125,6 +126,63 @@ export interface Draft {
 }
 export const clone = <T>(value: T): T =>
   value === undefined ? value : JSON.parse(JSON.stringify(value));
+export function scopeKeys(catalog: Pick<Catalog, 'scopes'>): string[] {
+  return catalog.scopes.map((scope) => scope.key);
+}
+export function enabledScopes(catalog: Pick<Catalog, 'scopes'>): string[] {
+  return catalog.scopes
+    .filter((scope) => scope.enabled)
+    .map((scope) => scope.key);
+}
+export function isResourceHidden(
+  resources: Record<string, ResourceNode>,
+  key: string,
+): boolean {
+  const seen = new Set<string>();
+  for (let current: string | undefined = key; current && !seen.has(current); ) {
+    seen.add(current);
+    const node: ResourceNode | undefined = resources[current];
+    if (!node) return false;
+    if (node.frontend_visible === false) return true;
+    current = node.parent;
+  }
+  return false;
+}
+export function setResourceVisibility(
+  resources: Record<string, ResourceNode>,
+  key: string,
+  visible: boolean,
+) {
+  const target = resources[key];
+  if (!target) return;
+  const affected = [key];
+  if (target.kind === 'directory') {
+    for (let i = 0; i < affected.length; i++) {
+      const parent = affected[i];
+      for (const [id, node] of Object.entries(resources)) {
+        if (node.parent === parent && !affected.includes(id)) affected.push(id);
+      }
+    }
+  }
+  for (const id of affected) {
+    const node = resources[id];
+    if (!node) continue;
+    if (visible) delete node.frontend_visible;
+    else node.frontend_visible = false;
+  }
+  if (visible) {
+    const seen = new Set<string>([key]);
+    for (
+      let parent = target.parent;
+      parent && !seen.has(parent);
+      parent = resources[parent]?.parent
+    ) {
+      seen.add(parent);
+      const ancestor = resources[parent];
+      if (ancestor?.frontend_visible === false) delete ancestor.frontend_visible;
+    }
+  }
+}
 // Keep old drafts and imports compatible with canonical resource names.
 export function normalizeCatalog(value: Catalog): Catalog {
   const document = clone(value);
@@ -321,7 +379,12 @@ export function isCatalog(value: unknown): value is Catalog {
     (value.resource_catalog.defaults === undefined ||
       (isObject(value.resource_catalog.defaults) && !Object.keys(value.resource_catalog.defaults).length)) &&
     (value.group_defaults === undefined || map(value.group_defaults, (v) => typeof v === 'boolean')) &&
-    strings(value.scopes) &&
+    value.scopes.every(
+      (s) =>
+        isObject(s) &&
+        typeof s.key === 'string' &&
+        typeof s.enabled === 'boolean',
+    ) &&
     strings(value.operations) &&
     value.locales.every(
       (l) =>
@@ -540,16 +603,19 @@ export function validate(c: Catalog): Problem[] {
   if (c.group_order !== undefined && (!Array.isArray(c.group_order) || new Set(c.group_order).size !== c.group_order.length
     || c.group_order.some((key) => typeof key !== 'string' || key.length > 128 || !/^[a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*){2,}$/.test(key)))) add(['group_order']);
   const groups = new Set(Object.values(c.messages).flatMap((messages) => isObject(messages.frontend) && isObject(messages.frontend.groups) ? Object.keys(messages.frontend.groups) : []));
+  const keys = scopeKeys(c);
   for (const [key, enabled] of Object.entries(c.group_defaults ?? {}))
-    if (!groups.has(key) || !c.scopes.includes(key.split(':')[0] ?? '') || typeof enabled !== 'boolean') add(['group_defaults', key]);
+    if (!groups.has(key) || !keys.includes(key.split(':')[0] ?? '') || typeof enabled !== 'boolean') add(['group_defaults', key]);
   if (!equal(c.operations, ['read', 'create', 'update', 'delete']))
     add(['operations']);
   if (
     c.scopes.length === 0 ||
-    new Set(c.scopes).size !== c.scopes.length ||
-    c.scopes.some((s) => !/^[a-z][a-z0-9_-]*$/.test(s))
+    new Set(keys).size !== keys.length ||
+    c.scopes.some((s) => !/^[a-z][a-z0-9_-]*$/.test(s.key) || typeof s.enabled !== 'boolean')
   )
     add(['scopes']);
+  else if (!c.scopes.some((s) => s.enabled))
+    add(['scopes'], 'atLeastOneEnabledScope');
   const enabled = c.locales.filter((l) => l.enabled);
   const tags = c.locales.map((l) => l.tag);
   if (
@@ -592,7 +658,7 @@ export function validate(c: Catalog): Problem[] {
     }
     if (
       !keyPattern.test(key) ||
-      !c.scopes.includes(parts[0] ?? '') ||
+      !keys.includes(parts[0] ?? '') ||
       parts.length < 2 ||
       key.length + 7 > 128 ||
       !['directory', 'resource'].includes(resource.kind) ||
@@ -602,7 +668,7 @@ export function validate(c: Catalog): Problem[] {
       add(p);
     if (resource.permission_group !== undefined && (typeof resource.permission_group !== 'string' || resource.kind !== 'directory' || !!resource.parent || resource.permission_group.length > 128 || !keyPattern.test(resource.permission_group) || resource.permission_group.split(':').length < 3 || resource.permission_group.split(':')[0] !== parts[0])) add([...p, 'permission_group']);
     if (resource.permission_scope !== undefined && (resource.kind !== 'resource' || resource.permission_scope !== '*')) add([...p, 'permission_scope']);
-    if (resource.frontend_visible !== undefined && (typeof resource.frontend_visible !== 'boolean' || resource.kind !== 'directory' || !!resource.parent)) add([...p, 'frontend_visible']);
+    if (resource.frontend_visible !== undefined && typeof resource.frontend_visible !== 'boolean') add([...p, 'frontend_visible']);
     if (
       resource.kind === 'resource' &&
       parts.length < 3

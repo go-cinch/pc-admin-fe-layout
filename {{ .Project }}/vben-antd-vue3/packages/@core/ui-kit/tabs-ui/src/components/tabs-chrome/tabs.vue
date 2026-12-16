@@ -121,7 +121,7 @@ function onMouseDown(e: MouseEvent, tab: TabConfig) {
               class="tabs-chrome__background absolute z-[-1] size-full px-[calc(var(--gap)-1px)] py-0 transition-opacity duration-150"
             >
               <div
-                class="tabs-chrome__background-content h-full rounded-t-(--tab-radius) duration-150 group-[.is-active]:bg-primary/15 group-[.is-active]:dark:bg-accent"
+                class="tabs-chrome__background-content h-full rounded-t-(--tab-radius) duration-150 group-[.is-active]:bg-[hsl(var(--primary-solid,var(--primary))/15%)] group-[.is-active]:dark:bg-accent"
               ></div>
               <svg
                 class="tabs-chrome__background-before absolute bottom-0 -left-px fill-transparent transition-all duration-150 group-[.is-active]:fill-primary/15 group-[.is-active]:dark:fill-accent"
@@ -185,7 +185,7 @@ function onMouseDown(e: MouseEvent, tab: TabConfig) {
 
             <!-- tab-item-main -->
             <div
-              class="tabs-chrome__item-main z-2 order-first my-0 ml-[calc(var(--gap)*2)] flex h-full shrink-0 items-center overflow-hidden rounded-t-[calc(var(--radius)*0.625)] pl-2 text-accent-foreground group-[.is-active]:text-primary group-[.is-active]:dark:text-accent-foreground"
+              class="tabs-chrome__item-main z-2 order-first my-0 ml-[calc(var(--gap)*2)] flex h-full shrink-0 items-center overflow-hidden rounded-t-[calc(var(--radius)*0.625)] pl-2 text-accent-foreground group-[.is-active]:text-primary-text group-[.is-active]:dark:text-accent-foreground"
             >
               <VbenIcon
                 v-if="showIcon"

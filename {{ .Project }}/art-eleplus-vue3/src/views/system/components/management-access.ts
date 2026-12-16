@@ -2,7 +2,6 @@ import { canManageDefinition } from './assignment-policy'
 
 export interface ManagementAccess {
   hasButton: (key: string, path?: string) => boolean
-  canManagePermission: (resource: string, operation: string) => boolean
   hasAllPermissions: boolean
   canPublishCatalog: boolean
 }
@@ -16,6 +15,7 @@ export function canManageResourceRecord(
   record: Record<string, any>,
   access: ManagementAccess
 ) {
+  if (record?.manageable === false) return false
   if (resource !== 'action') return true
   if (!record.config) return false
   return canManageDefinition(

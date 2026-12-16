@@ -71,6 +71,10 @@ export default function AssociationMemberSearch({
           placeholder={text('system-editor.searchMember')}
           onBlur={() => remember(value)}
           onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              return;
+            }
             if (event.key !== 'Enter') return;
             event.preventDefault();
             remember(value);

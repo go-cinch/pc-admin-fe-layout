@@ -2,7 +2,9 @@ import { $t } from '@/locales'
 
 export function catalogPathLabel(path: string[]) {
   let parts = path
-  if (path[0] === 'group_order') {
+  if (path[0] === 'scopes') {
+    parts = [$t('developer.scopes'), ...path.slice(1)]
+  } else if (path[0] === 'group_order') {
     parts = [$t('developer.permissionGroups'), $t('developer.groupOrder'), ...path.slice(1)]
   } else if (path[0] === 'group_defaults') {
     parts = [$t('developer.permissionGroups'), $t('action-editor.groupIsDefault'), ...path.slice(1)]

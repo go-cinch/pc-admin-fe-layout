@@ -444,11 +444,7 @@
                 :aria-label="t('position')"
                 @update:value="draft.position = typeof $event === 'number' ? $event : null"
             /></FormItem>
-            <FormItem
-              v-if="draft.nodeKind === 'directory' && !draft.parent"
-              :label="t('frontendVisible')"
-              :extra="t('frontendVisibleHint')"
-            >
+            <FormItem :label="t('frontendVisible')" :extra="t('frontendVisibleHint')">
               <Switch
                 :checked="draft.frontendVisible ?? true"
                 :disabled="disabled"

@@ -1,5 +1,6 @@
 import { refreshI18nCatalog } from '@/locales'
 import { authClient, createPasswordCredential } from './auth-service'
+import { sanitizeActionPayload } from './permission-catalog'
 
 export interface PageResult<T> {
   items: T[]
@@ -13,9 +14,7 @@ export interface ActionRecord {
   group: string
   word: string
   code: string
-  resource: string
-  menu: string
-  button: string
+  manageable?: boolean
   created_at: number
   updated_at: number
 }
@@ -26,6 +25,7 @@ export interface RoleRecord {
   word: string
   action_codes: string[]
   actions: ActionRecord[]
+  manageable?: boolean
   created_at: number
   updated_at: number
 }
@@ -42,6 +42,7 @@ export interface UserRecord {
   wrong: number
   login_count: number
   last_logged_in_at?: number
+  manageable?: boolean
   created_at: number
   updated_at: number
 }
@@ -55,6 +56,7 @@ export interface UserGroupRecord {
   member_count?: number
   member_preview?: Array<{ id: number; username: string; code: string }>
   users: Array<{ id: number; username: string; code: string }>
+  manageable?: boolean
   created_at: number
   updated_at: number
 }
@@ -100,7 +102,7 @@ export async function createResource<T extends SystemRecord>(
   resource: ResourceKind,
   payload: Payload
 ) {
-  let body = { ...payload }
+  let body: Payload = resource === 'action' ? { ...sanitizeActionPayload(payload) } : { ...payload }
   let renewCredential: (() => ReturnType<typeof createPasswordCredential>) | undefined
   if (resource === 'user') {
     const password = String(body.password || '')
@@ -112,7 +114,10 @@ export async function createResource<T extends SystemRecord>(
     await authClient.post<T>(`/${resource}`, body, {
       ...(renewCredential ? { renewCredential } : {}),
       headers: { 'x-idempotent': crypto.randomUUID() },
-      params: resource === 'user-group' ? { f: 'actions,member_count,member_preview' } : {}
+      params:
+        resource === 'user-group'
+          ? { f: 'id,created_at,updated_at,name,word,action_codes,actions,member_count,member_preview,manageable' }
+          : {}
     })
   ).data
   if (
@@ -130,7 +135,7 @@ export async function updateResource<T extends SystemRecord>(
   id: number,
   payload: Payload
 ) {
-  let body = { ...payload }
+  let body: Payload = resource === 'action' ? { ...sanitizeActionPayload(payload) } : { ...payload }
   if (resource === 'user' && body.password) {
     const password = String(body.password)
     delete body.password
@@ -140,7 +145,10 @@ export async function updateResource<T extends SystemRecord>(
   }
   const record = (
     await authClient.patch<T>(`/${resource}/${id}`, body, {
-      params: resource === 'user-group' ? { f: 'actions,member_count,member_preview' } : {}
+      params:
+        resource === 'user-group'
+          ? { f: 'id,created_at,updated_at,name,word,action_codes,actions,member_count,member_preview,manageable' }
+          : {}
     })
   ).data
   if (resource === 'action' && (body.names !== undefined || body.word !== undefined))
@@ -150,14 +158,6 @@ export async function updateResource<T extends SystemRecord>(
 
 export async function deleteResources(resource: ResourceKind, ids: number[]) {
   await authClient.delete(`/${resource}/${ids.join(',')}`)
-}
-
-export async function actionGroups(keyword = '') {
-  return (
-    await authClient.get<{ items: string[] }>('/action/group', {
-      params: keyword ? { keyword } : {}
-    })
-  ).data.items
 }
 
 export async function resetManagedPassword(id: number, password: string) {

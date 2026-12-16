@@ -45,6 +45,7 @@ import { useMenuStore } from './menu'
 import { StorageConfig } from '@/utils/storage/storage-config'
 import { isAxiosError } from 'axios'
 import { logout as logoutApi, refreshSession, type SessionResult } from '@/api/auth-service'
+import { clearRecentUserInfo } from '@/api/auth'
 
 /**
  * 用户状态管理
@@ -147,6 +148,7 @@ export const useUserStore = defineStore(
     }
     const acceptSession = (session: SessionResult, newLogin = false) => {
       if (newLogin || !isLogin.value) sessionVersion++
+      clearRecentUserInfo()
       sessionEnding = false
       restoreUnavailable.value = false
       accessToken.value = session.access_token
@@ -170,12 +172,16 @@ export const useUserStore = defineStore(
         .catch((cause) => {
           if (refreshToken.value !== owner || version !== sessionVersion || sessionEnding) return
           if (isAxiosError(cause) && cause.response?.status === 401) {
+            clearRecentUserInfo()
             info.value = {}
             isLogin.value = false
             refreshToken.value = ''
             isLock.value = false
             lockPassword.value = ''
             resetRouterState(0)
+            void import('../art-preferences').then(({ resetPreferenceOwner }) =>
+              resetPreferenceOwner()
+            )
           } else restoreUnavailable.value = true
         })
         .finally(() => {
@@ -190,7 +196,7 @@ export const useUserStore = defineStore(
      * 清空所有用户相关状态并跳转到登录页
      * 如果是同一账号重新登录，保留工作台标签页
      */
-    const logOut = async () => {
+    const logOut = async (redirect = true) => {
       if (sessionEnding) return
       sessionEnding = true
       const endVersion = ++sessionVersion
@@ -209,7 +215,7 @@ export const useUserStore = defineStore(
       const currentUserId = info.value.userId
       if (currentUserId) {
         const path = router.currentRoute.value.fullPath
-        if (!path.startsWith('/auth/'))
+        if (redirect && !path.startsWith('/auth/'))
           sessionStorage.setItem('art-return-owner', JSON.stringify({ owner: currentUserId, path }))
         localStorage.setItem(StorageConfig.LAST_USER_ID_KEY, String(currentUserId))
         sessionStorage.setItem(
@@ -225,6 +231,7 @@ export const useUserStore = defineStore(
       if (sessionVersion !== endVersion) return
       const { sensitivePrompt } = await import('@/api/sensitive-operation')
       sensitivePrompt.value?.cancel()
+      clearRecentUserInfo()
       resetPreferenceOwner()
       // 清空用户信息
       info.value = {}
@@ -250,10 +257,11 @@ export const useUserStore = defineStore(
       sessionEnding = false
       // 跳转到登录页，携带当前路由作为 redirect 参数
       const currentRoute = router.currentRoute.value
-      const redirect = currentRoute.path.startsWith('/auth/') ? undefined : currentRoute.fullPath
+      const target =
+        redirect && !currentRoute.path.startsWith('/auth/') ? currentRoute.fullPath : undefined
       router.push({
         name: 'Login',
-        query: redirect ? { redirect } : undefined
+        query: target ? { redirect: target } : undefined
       })
     }
 

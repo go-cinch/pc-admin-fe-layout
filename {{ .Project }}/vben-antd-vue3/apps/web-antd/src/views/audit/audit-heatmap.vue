@@ -3,7 +3,14 @@ import type { AuditHeatCell } from '#/api/audit';
 
 import { computed, ref, watch } from 'vue';
 
-import { formatDate, formatDateTime } from '@vben/utils';
+import {
+  ensureReadableAccent,
+  formatDate,
+  formatDateTime,
+  getContrastRatio,
+  mixSurfaceTint,
+  pickReadableForeground,
+} from '@vben/utils';
 
 import { Button, theme, Tooltip } from 'ant-design-vue';
 
@@ -89,8 +96,16 @@ const rows = computed(() => {
   return [...dates.values()];
 });
 const scaleColor = computed(() =>
-  props.result === 'failure' ? token.value.colorError : 'hsl(var(--primary))',
+  props.result === 'failure'
+    ? token.value.colorError
+    : token.value.colorPrimary,
 );
+function legendSwatchStyle(step: number) {
+  const surface = token.value.colorBgContainer || '#ffffff';
+  return {
+    background: mixSurfaceTint(scaleColor.value, surface, step * 18),
+  };
+}
 const maxCount = computed(() =>
   Math.max(1, ...cells.value.map((cell) => cell.count)),
 );
@@ -116,23 +131,47 @@ function abnormal(cell: Cell) {
   return cell.failed > cell.count - (cell.mfa_challenge ?? 0) - cell.failed;
 }
 function cellStyle(cell: Cell) {
+  const isAbnormal = abnormal(cell);
   const intensity =
-    !props.result && abnormal(cell)
-      ? 28 +
-        (cell.failed / (cell.count - (cell.mfa_challenge ?? 0)) - 0.5) * 120
+    !props.result && isAbnormal
+      ? Math.min(
+          100,
+          Math.max(
+            18,
+            28 +
+              (cell.failed /
+                Math.max(1, cell.count - (cell.mfa_challenge ?? 0)) -
+                0.5) *
+                120,
+          ),
+        )
       : 18 + Math.sqrt(cell.count / maxCount.value) * 76;
-  const accent = abnormal(cell)
+  const accent = isAbnormal
     ? token.value.colorError
-    : 'hsl(var(--primary))';
+    : token.value.colorPrimary;
+  const surface = token.value.colorBgContainer || '#ffffff';
+  const rawCellBg = cell.count
+    ? mixSurfaceTint(accent, surface, intensity)
+    : 'hsl(var(--muted))';
+  const cellText = cell.count
+    ? pickReadableForeground(rawCellBg, {
+        dark: '#18181b',
+        light: '#ffffff',
+        minLightContrast: 4.5,
+      })
+    : 'hsl(var(--foreground))';
+  // Keep active heat cells out of the mid-luminance dead zone (e.g. neutral mid-gray
+  // or bright blue) so both the main time label and the small date subtitle stay >= 4.5:1.
+  const cellBg =
+    cell.count && getContrastRatio(cellText, rawCellBg) < 4.9
+      ? ensureReadableAccent(rawCellBg, cellText, 4.9)
+      : rawCellBg;
   return {
-    '--cell-color': cell.count
-      ? `color-mix(in srgb, ${accent} ${intensity}%, hsl(var(--card)))`
-      : 'hsl(var(--muted))',
-    '--cell-text':
-      !abnormal(cell) && cell.count && intensity > 80
-        ? 'hsl(var(--primary-foreground))'
-        : 'hsl(var(--foreground))',
-    '--cell-accent': accent,
+    '--cell-color': cellBg,
+    '--cell-text': cellText,
+    '--cell-accent': isAbnormal
+      ? token.value.colorError
+      : token.value.colorPrimaryText || token.value.colorPrimary,
   };
 }
 function isSelected(cell: Cell) {
@@ -270,9 +309,7 @@ watch(
         ><i
           v-for="n in 5"
           :key="n"
-          :style="{
-            background: `color-mix(in srgb, ${scaleColor} ${n * 18}%, hsl(var(--card)))`,
-          }"
+          :style="legendSwatchStyle(n)"
         ></i>
         <span>{{ $t('audit.more') }}</span>
         <span v-if="!result" class="audit-anomaly-legend"
@@ -410,7 +447,7 @@ watch(
 
 .audit-heat-cell small {
   font-size: 10px;
-  opacity: 0.75;
+  opacity: 0.94;
 }
 
 .audit-heat-cell.ant-btn:hover,

@@ -8,6 +8,8 @@
     failureMessage?: string
     disabled?: boolean
     recovery?: boolean
+    compact?: boolean
+    verified?: boolean
   }>()
   const input = ref<InputInstance>()
   const inputId = useId()
@@ -42,18 +44,19 @@
     :aria-invalid="!!failures"
     :aria-describedby="failures ? inputId : undefined"
     :disabled="disabled"
-    :class="{ 'has-error': failures, 'is-shaking': !!failures, 'is-recovery': recovery }"
+    :class="{
+      'has-error': failures,
+      'is-shaking': !!failures,
+      'is-recovery': recovery,
+      'is-compact': compact,
+      'is-verified': verified && !failures
+    }"
     :placeholder="recovery ? $t('verificationDesign.enterRecovery') : '000000'"
     :formatter="recovery ? undefined : verificationDigits"
     :parser="recovery ? undefined : verificationDigits"
     spellcheck="false"
   />
-  <span
-    v-if="failures"
-    :id="inputId"
-    :class="failureMessage ? 'verification-failure' : 'sr-only'"
-    role="alert"
-  >
+  <span v-if="failures" :id="inputId" class="sr-only" role="alert">
     {{ failureMessage || $t('gate.codeRequired') }}
   </span>
 </template>
@@ -94,18 +97,45 @@
     letter-spacing: 0.08em;
     font-size: 15px;
   }
+  .art-code-input.is-compact {
+    width: min(100%, 12.5rem);
+    container-type: inline-size;
+  }
+  .art-code-input.is-compact :deep(.el-input__wrapper) {
+    min-height: 40px;
+    padding: 0 6px;
+  }
+  .art-code-input.is-compact :deep(.el-input__inner) {
+    --digit-gap: clamp(0px, calc((100cqi - 6ch - 12px) / 7), 12px);
+    height: 38px;
+    padding: 0;
+    letter-spacing: var(--digit-gap);
+    text-indent: var(--digit-gap);
+  }
   .art-code-input.is-shaking {
     animation: verification-code-failure 400ms ease-in-out both;
+  }
+  .art-code-input.is-verified {
+    animation: verification-code-success 720ms ease-out both;
+  }
+  .art-code-input.is-verified :deep(.el-input__inner) {
+    color: var(--el-color-success);
+  }
+  .art-code-input.is-verified :deep(.el-input__wrapper) {
+    background-color: var(--el-color-success-light-9);
+    box-shadow: 0 0 0 1px var(--el-color-success) inset;
   }
   .art-code-input.has-error :deep(.el-input__inner) {
     color: var(--el-color-danger);
   }
-  .verification-failure {
-    width: 100%;
-    margin-top: 6px;
-    color: var(--el-color-danger);
-    font-size: 12px;
-    line-height: 1.5;
+  @keyframes verification-code-success {
+    0%,
+    100% {
+      transform: scale(1);
+    }
+    35% {
+      transform: scale(1.008);
+    }
   }
   @keyframes verification-code-failure {
     0%,
@@ -121,7 +151,8 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .art-code-input.is-shaking {
+    .art-code-input.is-shaking,
+    .art-code-input.is-verified {
       animation: none;
     }
   }

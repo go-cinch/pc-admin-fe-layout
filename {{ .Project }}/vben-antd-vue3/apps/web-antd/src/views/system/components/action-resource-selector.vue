@@ -826,12 +826,10 @@ function updateFeatures(
   background: hsl(var(--muted) / 20%);
   border-style: dashed;
   border-color: hsl(var(--muted-foreground) / 55%);
-  opacity: 0.72;
 }
 
 .resource-title.is-hidden:hover {
   border-color: hsl(var(--primary));
-  opacity: 1;
 }
 
 .reference-tag {
@@ -855,7 +853,7 @@ function updateFeatures(
   flex: none;
   width: 14px;
   height: 14px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .resource-config {
@@ -1004,7 +1002,7 @@ h3 {
 .fixed-operation {
   display: inline-block;
   line-height: 24px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .feature-options {

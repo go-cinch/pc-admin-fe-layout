@@ -258,8 +258,29 @@
         >{{ text('feedUpdates') }}</ElButton
       ><ElAlert v-if="error" type="error" :closable="false" :title="text('error')"
         ><ElButton @click="refresh()">{{ text('retry') }}</ElButton></ElAlert
-      ><div v-if="loading && !rows.length" class="inbox-skeleton"
-        ><ElSkeleton v-for="id in 4" :key="id" animated :rows="3" /></div
+      ><div v-if="loading && !rows.length" class="inbox-skeleton" aria-hidden="true">
+        <div v-for="id in 4" :key="id" class="inbox-message">
+          <ElSkeleton animated style="display: contents">
+            <template #template>
+              <ElSkeletonItem variant="circle" style="width: 36px; height: 36px; flex: none" />
+              <div class="inbox-copy">
+                <div class="inbox-meta">
+                  <ElSkeletonItem variant="text" style="width: 56px; height: 12px" />
+                  <ElSkeletonItem variant="text" style="width: 112px; height: 12px" />
+                  <ElSkeletonItem variant="text" style="width: 44px; height: 12px; margin-left: auto" />
+                </div>
+                <ElSkeletonItem variant="text" style="width: 72%; height: 16px; margin: 10px 0 8px" />
+                <ElSkeletonItem variant="text" style="width: 96%; height: 13px; margin-bottom: 6px" />
+                <ElSkeletonItem variant="text" style="width: 78%; height: 13px" />
+                <div class="inbox-actions">
+                  <ElSkeletonItem variant="text" style="width: 48px; height: 14px" />
+                  <ElSkeletonItem variant="text" style="width: 56px; height: 14px" />
+                </div>
+              </div>
+            </template>
+          </ElSkeleton>
+        </div>
+      </div
       ><ElEmpty
         v-else-if="!rows.length && !error"
         :description="text(messageId !== undefined ? 'focusUnavailable' : query ? 'feedNoMatch' : filter === 'unread' ? 'feedNoUnread' : 'empty')"
@@ -432,7 +453,7 @@
     margin-left: 8px;
   }
   .match {
-    color: var(--el-color-primary);
+    color: var(--art-primary-text, var(--el-color-primary));
     font-weight: 600;
   }
   .inbox-toolbar {
@@ -455,8 +476,8 @@
     cursor: pointer;
   }
   .inbox-filters button[aria-pressed='true'] {
-    color: var(--el-color-primary);
-    border-color: var(--el-color-primary);
+    color: var(--art-primary-text, var(--el-color-primary));
+    border-color: var(--art-primary-text, var(--el-color-primary));
   }
   .inbox-selection {
     flex-wrap: wrap;
@@ -469,7 +490,6 @@
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;
-    scrollbar-gutter: stable;
     overflow-anchor: none;
     padding: 0 4px;
   }
@@ -503,7 +523,7 @@
     margin-left: auto;
   }
   .inbox-status.unread {
-    color: var(--el-color-primary);
+    color: var(--art-primary-text, var(--el-color-primary));
   }
   .inbox-message h3 {
     font-size: 15px;

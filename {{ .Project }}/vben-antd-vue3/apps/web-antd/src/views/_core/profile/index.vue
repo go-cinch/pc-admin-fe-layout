@@ -161,8 +161,11 @@ async function moveTab(event: KeyboardEvent) {
                 v-if="unread"
                 :count="unread"
                 :overflow-count="99"
-                color="white"
-                :number-style="{ color: 'hsl(var(--primary))' }"
+                :number-style="{
+                  backgroundColor: 'hsl(var(--primary-solid-foreground))',
+                  color: 'hsl(var(--primary-solid))',
+                  boxShadow: 'none',
+                }"
               />
             </Button>
           </div>
@@ -301,7 +304,7 @@ async function moveTab(event: KeyboardEvent) {
 .profile-identity {
   overflow: hidden;
   background: hsl(var(--card));
-  border-top: 4px solid hsl(var(--primary));
+  border-top: 4px solid hsl(var(--primary-solid, var(--primary)));
   border-radius: calc(var(--radius) * 1.125);
 }
 
@@ -312,8 +315,8 @@ async function moveTab(event: KeyboardEvent) {
 
 .identity-avatar {
   font-size: 32px;
-  color: hsl(var(--primary));
-  background: hsl(var(--primary) / 10%);
+  color: hsl(var(--primary-text, var(--primary)));
+  background: hsl(var(--primary-solid, var(--primary)) / 14%);
 }
 
 .identity-top h2 {
@@ -397,13 +400,13 @@ async function moveTab(event: KeyboardEvent) {
 }
 
 .identity-tabs button:hover {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 4%);
 }
 
 .identity-tabs button[aria-selected='true'] {
   font-weight: 500;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 9%);
 }
 

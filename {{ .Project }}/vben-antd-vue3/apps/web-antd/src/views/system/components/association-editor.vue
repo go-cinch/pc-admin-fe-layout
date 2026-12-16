@@ -560,7 +560,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   min-height: 38px;
   margin-top: 12px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .member-card {
@@ -595,7 +595,7 @@ onBeforeUnmount(() => {
 
 .member-card :deep(.ant-avatar) {
   flex: none;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 10%);
 }
 

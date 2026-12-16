@@ -43,7 +43,9 @@ export default function AuditLoginHeatmap({
   );
   const maximum = Math.max(1, peak?.count ?? 0);
   const scaleColor =
-    result === "failure" ? "var(--color-error-500)" : "var(--color-brand-500)";
+    result === "failure"
+      ? "var(--color-error-500)"
+      : "var(--color-brand-chart-safe, var(--color-brand-chart, var(--color-brand-500)))";
   const weekday = (cell: HeatCell) => text(`audit.weekday${cell.weekday}`);
   const format = (time: number) => adminDate(time, timezone);
   const dates = new Map<
@@ -117,7 +119,10 @@ export default function AuditLoginHeatmap({
           !loading && cell.count
             ? {
                 backgroundColor: `color-mix(in srgb, ${color} ${intensity}%, transparent)`,
-                color: !abnormal && intensity > 80 ? "white" : undefined,
+                color:
+                  !abnormal && intensity > 78
+                    ? "var(--color-brand-chart-safe-fg, var(--color-brand-chart-fg, #ffffff))"
+                    : undefined,
               }
             : undefined
         }

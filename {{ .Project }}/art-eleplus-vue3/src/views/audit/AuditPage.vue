@@ -294,11 +294,20 @@
       exporting.value = false
     }
   }
+  const auditSkeletonRows = computed(() =>
+    Array.from({ length: Math.min(size.value || 10, 10) }, (_, index) => ({
+      __skeleton: true,
+      id: -(index + 1)
+    }))
+  )
+  function isSkeletonRow(row: any): boolean {
+    return Boolean(row?.__skeleton)
+  }
   function recordRowClass({ row }: { row: AuditEvent }) {
-    return row.id === selectedID.value ? 'selected-audit-row' : ''
+    return !isSkeletonRow(row) && row.id === selectedID.value ? 'selected-audit-row' : ''
   }
   function selectRecord(row: AuditEvent) {
-    if (!loading.value && canControl('view-detail')) void a.detail(row.id)
+    if (!loading.value && !isSkeletonRow(row) && canControl('view-detail')) void a.detail(row.id)
   }
   function toggleFailures() {
     result.value = result.value === 'failure' ? '' : 'failure'
@@ -316,6 +325,41 @@
       await document.exitFullscreen()
       fullscreen.value = false
     }
+  }
+  function formatUserAgent(ua: string | undefined): string {
+    if (!ua) return '—'
+    const browser =
+      ua.match(/Edg\/([\d.]+)/)?.[0] ||
+      ua.match(/HeadlessChrome\/([\d.]+)/)?.[0] ||
+      ua.match(/Chrome\/([\d.]+)/)?.[0] ||
+      ua.match(/Firefox\/([\d.]+)/)?.[0] ||
+      (ua.includes('Safari/') && !ua.includes('Chrome') ? 'Safari' : '')
+    const os = /Mac OS X|Macintosh/i.test(ua)
+      ? 'macOS'
+      : /Windows/i.test(ua)
+        ? 'Windows'
+        : /Linux/i.test(ua)
+          ? 'Linux'
+          : /Android/i.test(ua)
+            ? 'Android'
+            : /iPhone|iPad/i.test(ua)
+              ? 'iOS'
+              : ''
+    if (browser && os) return `${browser.replace(/\/[\d.]+/, '')} / ${os}`
+    if (browser) return browser.replace(/\/[\d.]+/, '')
+    return ua
+  }
+  function formatModule(name: string | undefined): string {
+    if (!name) return '—'
+    const key = `pc.audit.modules.${name}`
+    const translated = $t(key)
+    return translated === key ? name : translated
+  }
+  function formatOperation(name: string | undefined): string {
+    if (!name) return '—'
+    const key = `pc.audit.operationTypes.${name}`
+    const translated = $t(key)
+    return translated === key ? name.replace(/[_-]+/g, ' ') : translated
   }
   const showOverviewWarning = useStatisticsWarning(overviewError)
   const showScopeWarning = useStatisticsWarning(scopeError)
@@ -354,7 +398,12 @@
         <ElButton @click="a.refresh()">{{ text('retry') }}</ElButton>
       </ElAlert>
       <ElCard shadow="never" class="audit-ribbon">
-        <div data-testid="audit-metrics" class="audit-metrics" :aria-busy="overviewLoading">
+        <div
+          v-skeleton="overviewLoading"
+          data-testid="audit-metrics"
+          class="audit-metrics"
+          :aria-busy="overviewLoading"
+        >
           <div v-for="metric in metricItems" :key="metric.key" data-testid="audit-metric">
             <span>{{ text(metric.key) }}</span>
             <ElButton
@@ -368,9 +417,9 @@
               :disabled="overviewLoading || !overview"
               @click="toggleFailures"
             >
-              <strong>{{ overviewLoading || overviewError ? '—' : metric.value }}</strong>
+              <strong>{{ overviewError ? '—' : metric.value }}</strong>
             </ElButton>
-            <strong v-else>{{ overviewLoading || overviewError ? '—' : metric.value }}</strong>
+            <strong v-else>{{ overviewError ? '—' : metric.value }}</strong>
             <div
               v-if="metric.key === 'successRate'"
               class="success-rate"
@@ -399,11 +448,22 @@
                 ><ElRadioButton value="hour">{{ text('hourView') }}</ElRadioButton></ElRadioGroup
               ></div
             ></div
-          ><ElSkeleton
+          ><div
             v-if="overviewLoading && !(kind === 'login' && view === 'heat')"
-            animated
-            :rows="8"
-            class="visual-skeleton" /><div
+            class="visual-skeleton"
+            aria-hidden="true"
+          >
+            <div class="visual-skeleton-bars">
+              <span
+                v-for="(height, idx) in [32, 58, 44, 76, 52, 84, 62, 72, 40, 68, 54, 80]"
+                :key="idx"
+                :style="{ height: `${height}%` }"
+              />
+            </div>
+            <div class="visual-skeleton-axis">
+              <span v-for="idx in 6" :key="idx" />
+            </div>
+          </div><div
             v-else-if="kind === 'login' && view === 'heat'"
             class="audit-heatmap-stage"
             @wheel="wheel"
@@ -451,7 +511,7 @@
             type="error"
             :closable="false"
           ><ElButton size="small" @click="a.loadScope()">{{ text('retry') }}</ElButton></ElAlert>
-          <div v-loading="scopeLoading || overviewLoading" class="insight-counts">
+          <div v-skeleton="scopeLoading || overviewLoading" class="insight-counts">
             <div>
               <span>{{ text('loginEvents') }}</span>
               <strong>{{ context?.total ?? 0 }}</strong>
@@ -467,18 +527,30 @@
               <span>{{ text(rank.title) }}</span>
               <small>{{ text('topEntries', { count: 10 }) }}</small>
             </h4
-            ><div v-loading="scopeLoading" class="rank-list"
-              ><button
-                v-for="entry in rank.rows.slice(0, 10)"
-                :key="entry.name"
-                type="button"
-                :aria-pressed="exact[rank.field] === entry.name"
-                @click="a.related(rank.field, entry.name, true)"
-                ><span>{{ entry.name || text('anonymous') }}</span
-                ><b>{{ rank.key === 'accounts' ? entry.failed : entry.total }}</b></button
-              ><p v-if="!rank.rows.length">{{
-                text(rank.key === 'accounts' ? 'noFailures' : 'empty')
-              }}</p></div
+            ><div v-skeleton="scopeLoading && rank.rows.length > 0" class="rank-list"
+              ><template v-if="scopeLoading && !rank.rows.length">
+                <div v-for="idx in 4" :key="idx" class="rank-skeleton-row" aria-hidden="true">
+                  <ElSkeleton animated style="display: contents">
+                    <template #template>
+                      <ElSkeletonItem variant="text" style="width: 68%; height: 13px" />
+                      <ElSkeletonItem variant="text" style="width: 24px; height: 13px" />
+                    </template>
+                  </ElSkeleton>
+                </div>
+              </template
+              ><template v-else
+                ><button
+                  v-for="entry in rank.rows.slice(0, 10)"
+                  :key="entry.name"
+                  type="button"
+                  :aria-pressed="exact[rank.field] === entry.name"
+                  @click="a.related(rank.field, entry.name, true)"
+                  ><span>{{ entry.name || text('anonymous') }}</span
+                  ><b>{{ rank.key === 'accounts' ? entry.failed : entry.total }}</b></button
+                ><p v-if="!rank.rows.length">{{
+                  text(rank.key === 'accounts' ? 'noFailures' : 'empty')
+                }}</p></template
+              ></div
             ></section
           ></ElCard
         ></div>
@@ -577,6 +649,7 @@
               @blur="a.searchSoon"
               @select="a.applyFilters()"
               @keyup.enter="a.applyFilters()"
+              ><template #prefix><ArtSvgIcon icon="lucide:search" /></template
               ><template #default="{ item }">
                 <span :data-testid="item.field === 'history' ? 'search-history-option' : 'search-backend-result'">
                   <span class="suggestion-label">{{ suggestionLabel(item.field) }}: </span>
@@ -668,11 +741,10 @@
           :closable="false"
           role="status"
           ><ElButton @click="exportError ? download() : a.loadRecords()">{{ text('retry') }}</ElButton></ElAlert
-        ><div class="audit-table"
+        ><div v-skeleton="loading && rows.length > 0" class="audit-table" :aria-busy="loading"
             ><ElTable
               data-testid="audit-record-table"
-              v-loading="loading"
-              :data="rows"
+              :data="loading && !rows.length ? auditSkeletonRows : rows"
               :height="660"
               :size="tableSize"
               :border="bordered"
@@ -685,9 +757,41 @@
                 :key="field.key"
                 :prop="field.key"
                 :label="field.title"
-                :min-width="field.key === 'path' ? 240 : field.key === 'occurred_at' ? 175 : 120"
+                :min-width="
+                  field.key === 'path'
+                    ? 220
+                    : field.key === 'occurred_at'
+                      ? 176
+                      : field.key === 'user_agent'
+                        ? 180
+                        : field.key === 'status'
+                          ? 110
+                          : field.key === 'duration_ms'
+                            ? 100
+                            : 120
+                "
                 ><template #default="{ row }"
-                  ><template v-if="field.key === 'occurred_at'">
+                  ><ElSkeleton v-if="isSkeletonRow(row)" animated>
+                    <template #template>
+                      <ElSkeletonItem
+                        v-if="field.key === 'status'"
+                        variant="rect"
+                        style="width: 58px; height: 22px; border-radius: 4px"
+                      />
+                      <ElSkeletonItem
+                        v-else-if="field.key === 'occurred_at'"
+                        variant="text"
+                        style="width: 136px; height: 14px"
+                      />
+                      <ElSkeletonItem
+                        v-else-if="field.key === 'duration_ms'"
+                        variant="text"
+                        style="width: 52px; height: 14px"
+                      />
+                      <ElSkeletonItem v-else variant="text" style="width: 76%; height: 14px" />
+                    </template>
+                  </ElSkeleton
+                  ><template v-else-if="field.key === 'occurred_at'">
                     <button
                       type="button"
                       class="audit-record-open"
@@ -696,12 +800,29 @@
                       :disabled="loading || !canControl('view-detail')"
                       @click.stop="selectRecord(row)"
                     >
-                      <time>{{ adminDate(row.occurred_at, timezone.timezone) }}</time>
+                      <time class="audit-cell-time">{{ adminDate(row.occurred_at, timezone.timezone) }}</time>
                     </button>
                   </template
-                  ><ElTag v-else-if="field.key === 'status'" :type="auditTag[auditOutcome(row)]">{{
-                    text(auditOutcome(row))
-                  }}</ElTag
+                  ><ElTag
+                    v-else-if="field.key === 'status'"
+                    class="audit-cell-status"
+                    :type="auditTag[auditOutcome(row)]"
+                    >{{ text(auditOutcome(row)) }}</ElTag
+                  ><span
+                    v-else-if="field.key === 'duration_ms'"
+                    class="audit-cell-duration"
+                    >{{ row[field.key] != null ? `${row[field.key]} ms` : '—' }}</span
+                  ><span
+                    v-else-if="field.key === 'user_agent'"
+                    class="audit-cell-ua"
+                    :title="row[field.key] || undefined"
+                    >{{ formatUserAgent(row[field.key]) }}</span
+                  ><span
+                    v-else-if="field.key === 'module'"
+                    >{{ formatModule(row[field.key]) }}</span
+                  ><span
+                    v-else-if="field.key === 'operation'"
+                    >{{ formatOperation(row[field.key]) }}</span
                   ><span v-else>{{ row[field.key] ?? '—' }}</span></template
                 ></ElTableColumn
               ><template #empty><ElEmpty :description="text('empty')" :image-size="56" /></template
@@ -806,7 +927,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--el-color-primary);
+    background: var(--art-heatmap-primary, var(--el-color-primary));
   }
   .audit-series-key .series-failure {
     background: var(--el-color-danger);
@@ -816,24 +937,36 @@
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   }
   .audit-metrics > div {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
     min-height: 76px;
     padding: 0 20px;
   }
   .audit-metrics > div + div {
     border-inline-start: 1px solid var(--el-border-color);
   }
-  .audit-metrics span {
+  .audit-metrics > div > span {
+    display: block;
     font-size: 13px;
+    line-height: 1.4;
     color: var(--el-text-color-secondary);
   }
   .audit-metrics > div > strong,
   .audit-metrics .audit-failure-filter {
-    display: block;
-    height: auto;
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    height: 34px;
+    line-height: 34px;
     padding: 0;
+    margin-top: 8px;
     font-size: 26px;
     font-variant-numeric: tabular-nums;
-    margin-top: 8px;
+  }
+  .audit-metrics .audit-failure-filter strong {
+    font-size: 26px;
+    line-height: 34px;
   }
   .audit-metrics .audit-failure-filter:hover,
   .audit-metrics .audit-failure-filter[aria-pressed='true'] {
@@ -849,7 +982,7 @@
   }
   .success-rate > div {
     height: 100%;
-    background: var(--el-color-primary);
+    background: var(--art-heatmap-primary, var(--el-color-primary));
   }
   .audit-visuals {
     display: grid;
@@ -871,8 +1004,53 @@
     min-height: 312px;
   }
   .visual-skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
     height: 280px;
     padding: 20px;
+  }
+  .visual-skeleton-bars {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    align-items: end;
+    gap: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+  }
+  .visual-skeleton-bars span,
+  .visual-skeleton-axis span {
+    display: block;
+    background: var(--el-fill-color-darker, rgba(148, 163, 184, 0.28));
+    border-radius: 4px 4px 0 0;
+    animation: audit-skeleton-pulse 1.5s ease-in-out infinite;
+  }
+  .visual-skeleton-axis {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .visual-skeleton-axis span {
+    height: 10px;
+    border-radius: 4px;
+  }
+  .rank-skeleton-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 24px;
+    padding: 4px 3px;
+  }
+  @keyframes audit-skeleton-pulse {
+    0%,
+    100% {
+      opacity: 0.4;
+    }
+    50% {
+      opacity: 0.85;
+    }
   }
   .scope-title {
     display: grid;
@@ -959,8 +1137,9 @@
     gap: 8px;
     margin-bottom: 12px;
   }
-  .audit-search {
-    width: 360px;
+  .audit-search,
+  .audit-filters :deep(.audit-search.el-autocomplete) {
+    width: 360px !important;
     max-width: 100%;
   }
   .audit-search-card {
@@ -984,7 +1163,7 @@
   .operation-search-options {
     position: absolute;
     top: calc(100% + 4px);
-    z-index: 4;
+    z-index: 20;
     width: 100%;
     max-height: 240px;
     overflow: auto;
@@ -1029,6 +1208,18 @@
   }
   .audit-table {
     min-width: 0;
+  }
+  .audit-cell-time,
+  .audit-cell-duration,
+  .audit-cell-status {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .audit-cell-ua {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .audit-table .el-pagination {
     margin-top: 16px;

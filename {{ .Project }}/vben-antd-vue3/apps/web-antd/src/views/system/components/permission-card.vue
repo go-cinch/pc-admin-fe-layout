@@ -172,7 +172,7 @@ summary {
   align-items: center;
   width: fit-content;
   min-height: 28px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   cursor: pointer;
   list-style: none;
 }

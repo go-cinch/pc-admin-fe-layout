@@ -4,6 +4,7 @@ import { Icons } from '@/components/icons';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AButton, AdminDrawer, useAdminIdentity, useAdminText, mutedClass } from './admin-ui';
 import { associationOptions } from '@/features/admin/service';
@@ -72,12 +73,19 @@ export default function AssociationEditor({
         t: users.length
       };
     }
-    return associationOptions(resource, {
+    const result = await associationOptions(resource, {
       p: page,
       s: 20,
       q: query.trim(),
       ...(excludeGroup ? { exclude_user_group_id: excludeGroup } : {})
     });
+    if (resource === 'user') {
+      return {
+        ...result,
+        items: result.items.filter((item) => item.manageable !== false)
+      };
+    }
+    return result;
   }, [kind, query, page, resource, excludeGroup]);
   useEffect(() => {
     let active = true;
@@ -175,8 +183,8 @@ export default function AssociationEditor({
   const candidates = (
     <>
       {error && (
-        <div role='alert'>
-          {text('system-cards.loadError')}
+        <div role='alert' className='flex items-center gap-3 rounded-lg border border-destructive/40 p-3'>
+          <span>{text('system-cards.loadError')}</span>
           <AButton
             disabled={!canBrowse}
             onClick={() => {
@@ -191,8 +199,7 @@ export default function AssociationEditor({
         aria-busy={loading}
         className={inline ? 'max-h-80 space-y-2 overflow-auto' : 'space-y-2'}
       >
-        {inline &&
-          unloaded &&
+        {unloaded &&
           [0, 1, 2, 3, 4].map((index) => (
             <div
               key={index}
@@ -248,7 +255,9 @@ export default function AssociationEditor({
               </span>
               {added && <span className='ms-2 text-xs'>{text('system-editor.alreadyAdded')}</span>}
               {resource === 'action' && String(option.resource ?? '').includes('*') && (
-                <p className='text-amber-600'>{text('system-editor.highRiskPermission')}</p>
+                <p className='text-amber-600 dark:text-amber-400'>
+                  {text('system-editor.highRiskPermission')}
+                </p>
               )}
             </button>
           );
@@ -407,8 +416,8 @@ export default function AssociationEditor({
             onClose={closePicker}
             footer={addSelection}
           >
-            <input
-              className='mb-4 w-full rounded-lg border bg-transparent p-3'
+            <Input
+              className='mb-4'
               aria-label={text(
                 kind === 'recipient'
                   ? 'system-editor.searchRecipient'

@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Switch from "@/components/form/switch/Switch";
 import { Modal } from "@/components/ui/modal";
 import { ChevronLeftIcon, CloseLineIcon, InfoIcon } from "@/icons";
+import { scrollPaginationToTop } from "@/utils/scrollToTop";
 import { AButton } from "../admin-ui";
+import SimpleSelect from "../SimpleSelect";
 import { at, messageCategories, messagePaths, type Catalog, type EditorUI } from "./catalog-model";
 
 type Filters = Pick<EditorUI, "category" | "messageQuery" | "messagePage" | "missingOnly">;
@@ -19,7 +21,6 @@ interface Props {
   onOpenResources: () => void;
 }
 
-const pageSize = 20;
 const sectionClass = "rounded-lg border border-gray-200 p-4 dark:border-gray-700";
 const pageButtonClass = "grid size-8 shrink-0 place-items-center rounded-md border border-gray-200 text-sm hover:bg-gray-100 disabled:opacity-40 dark:border-gray-700 dark:hover:bg-white/5";
 
@@ -35,7 +36,9 @@ export default function CatalogTranslations({
 }: Props) {
   const { t } = useTranslation();
   const d = (key: string) => t(`developer.${key}`);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [deleting, setDeleting] = useState<string[]>();
+  const [pageSize, setPageSize] = useState(20);
   const category = messageCategories.includes(filters.category) ? filters.category : "frontend";
   const query = filters.messageQuery.trim().toLocaleLowerCase();
   const rows = Array.from(
@@ -62,8 +65,14 @@ export default function CatalogTranslations({
   const shown = rows.slice((page - 1) * pageSize, page * pageSize);
   const filter = (patch: Partial<Filters>) => onChangeFilters({ ...patch, messagePage: 1 });
 
+  const changePage = (nextPage: number, nextSize = pageSize) => {
+    setPageSize(nextSize);
+    onChangeFilters({ messagePage: nextPage });
+    scrollPaginationToTop(rootRef.current);
+  };
+
   return (
-    <div className="space-y-4">
+    <div ref={rootRef} className="space-y-4">
       <section aria-labelledby="developer-translations-heading">
         <h2 id="developer-translations-heading" className="text-lg font-semibold">{d("messages")}</h2>
         <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{d("messagesDescription")}</p>
@@ -102,7 +111,7 @@ export default function CatalogTranslations({
             <span className="relative min-w-0 flex-1">
               <input
                 aria-label={d("searchMessages")}
-                className="h-8 w-full rounded-md border border-gray-300 bg-white ps-3 pe-8 text-sm dark:border-gray-700 dark:bg-gray-900"
+                className="h-8 w-full rounded-md border border-gray-300 bg-white ps-3 pe-8 text-sm text-gray-800 focus:border-brand-300 focus:ring-3 focus:ring-brand-500/10 focus:outline-hidden dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
                 id="developer-message-query"
                 onChange={event => filter({ messageQuery: event.target.value })}
                 placeholder={d("searchMessages")}
@@ -148,14 +157,17 @@ export default function CatalogTranslations({
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-160 text-start text-sm" data-testid="messages-table">
-            <thead className="bg-gray-50 dark:bg-white/5">
+            <thead className="sticky top-0 z-10 bg-gray-50 dark:bg-gray-900">
               <tr>
-                <th className="w-1/4 px-3 py-2 text-start" scope="col">{d("messageKey")}</th>
-                {catalog.locales.map(({ name, tag }) => (
-                  <th className="min-w-40 px-3 py-2 text-start" key={tag} scope="col">{name}</th>
+                <th className="w-1/4 px-3 py-2 text-start whitespace-nowrap" scope="col">{d("messageKey")}</th>
+                {catalog.locales.map(({ tag }) => (
+                  <th className="min-w-40 px-3 py-2 text-start whitespace-nowrap" key={tag} scope="col">
+                    {tag === "zh-CN" ? d("zh") : "English"}{" "}
+                    <code className="text-xs font-normal text-gray-600 dark:text-gray-400">{tag}</code>
+                  </th>
                 ))}
-                <th className="w-24 px-3 py-2 text-start" scope="col">{d("status")}</th>
-                <th className="w-20 px-3 py-2 text-start" scope="col">{d("actions")}</th>
+                <th className="w-24 px-3 py-2 text-start whitespace-nowrap" scope="col">{d("status")}</th>
+                <th className="w-20 px-3 py-2 text-start whitespace-nowrap" scope="col">{d("actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -169,7 +181,7 @@ export default function CatalogTranslations({
                     <td className="px-3 py-2" key={locale}>
                       <textarea
                         aria-label={`${key} ${locale}`}
-                        className={`max-h-24 min-h-8 w-full resize-y rounded-md border bg-white px-2 py-1.5 text-sm field-sizing-content disabled:opacity-60 dark:bg-gray-900 ${text ? "border-gray-300 dark:border-gray-700" : "border-warning-400 dark:border-warning-500/80"}`}
+                        className={`max-h-24 min-h-8 w-full resize-none rounded-md border bg-white px-2 py-1.5 text-sm field-sizing-content disabled:opacity-60 dark:bg-gray-900 ${text ? "border-gray-300 dark:border-gray-700" : "border-warning-400 dark:border-warning-500/80"}`}
                         disabled={!canEdit}
                         onChange={event => onChangeMessage(locale, path, event.target.value)}
                         rows={1}
@@ -179,12 +191,12 @@ export default function CatalogTranslations({
                     </td>
                   ))}
                   <td className="px-3 py-2">
-                    <span className={`inline-block rounded px-1.5 py-1 text-xs ${missing ? "bg-warning-50 text-warning-700 dark:bg-warning-500/15 dark:text-warning-300" : "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-300"}`}>
+                    <span className={`inline-flex items-center whitespace-nowrap rounded px-1.5 py-1 text-xs ${missing ? "bg-warning-50 text-warning-700 dark:bg-warning-500/15 dark:text-warning-300" : "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-300"}`}>
                       {d(missing ? "missing" : "complete")}
                     </span>
                   </td>
-                  <td className="px-3 py-2">
-                    <button className="text-error-600 hover:underline disabled:opacity-50 dark:text-error-400" disabled={!canEdit} onClick={() => setDeleting(path)} type="button">
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    <button className="whitespace-nowrap text-error-600 hover:underline disabled:opacity-50 dark:text-error-400" disabled={!canEdit} onClick={() => setDeleting(path)} type="button">
                       {d("delete")}
                     </button>
                   </td>
@@ -196,27 +208,46 @@ export default function CatalogTranslations({
             </tbody>
           </table>
         </div>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <span className="me-1 text-sm text-gray-500 dark:text-gray-400">{d("total")} {rows.length}</span>
-          <button aria-label={t("table.previousPage")} className={pageButtonClass} disabled={page <= 1} onClick={() => onChangeFilters({ messagePage: page - 1 })} type="button">
-            <ChevronLeftIcon aria-hidden="true" className="size-4 rtl:rotate-180" />
-          </button>
-          {Array.from({ length: pages }, (_, index) => index + 1)
-            .filter(number => pages <= 7 || number === 1 || number === pages || Math.abs(number - page) <= 1)
-            .map(number => (
-              <button
-                aria-current={number === page ? "page" : undefined}
-                className={`${pageButtonClass} ${number === page ? "border-brand-500 text-brand-600 dark:border-brand-500 dark:text-brand-300" : ""}`}
-                key={number}
-                onClick={() => onChangeFilters({ messagePage: number })}
-                type="button"
-              >
-                {number}
-              </button>
-            ))}
-          <button aria-label={t("table.nextPage")} className={pageButtonClass} disabled={page >= pages} onClick={() => onChangeFilters({ messagePage: page + 1 })} type="button">
-            <ChevronLeftIcon aria-hidden="true" className="size-4 rotate-180 rtl:rotate-0" />
-          </button>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm text-gray-500 tabular-nums dark:text-gray-400">
+            {t("table.total", { count: rows.length })}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <SimpleSelect
+              ariaLabel={t("table.pageSize")}
+              className="w-28"
+              compact
+              value={pageSize}
+              onChange={(v) => changePage(1, Number(v))}
+              options={[10, 20, 50, 100].map((size) => ({
+                value: size,
+                label: `${size} / ${t("table.page")}`,
+              }))}
+            />
+            <button aria-label={t("table.previousPage")} className={pageButtonClass} disabled={page <= 1} onClick={() => changePage(page - 1)} type="button">
+              <ChevronLeftIcon aria-hidden="true" className="size-4 rtl:rotate-180" />
+            </button>
+            {Array.from({ length: pages }, (_, index) => index + 1)
+              .filter(number => pages <= 7 || number === 1 || number === pages || Math.abs(number - page) <= 1)
+              .map((number, index, items) => (
+                <span className="contents" key={number}>
+                  {index > 0 && number - items[index - 1] > 1 && (
+                    <span className="px-1 text-gray-400">…</span>
+                  )}
+                  <button
+                    aria-current={number === page ? "page" : undefined}
+                    className={`${pageButtonClass} ${number === page ? "border-brand-500 text-brand-600 dark:border-brand-500 dark:text-brand-300" : ""}`}
+                    onClick={() => changePage(number)}
+                    type="button"
+                  >
+                    {number}
+                  </button>
+                </span>
+              ))}
+            <button aria-label={t("table.nextPage")} className={pageButtonClass} disabled={page >= pages} onClick={() => changePage(page + 1)} type="button">
+              <ChevronLeftIcon aria-hidden="true" className="size-4 rotate-180 rtl:rotate-0" />
+            </button>
+          </div>
         </div>
       </section>
       <Modal

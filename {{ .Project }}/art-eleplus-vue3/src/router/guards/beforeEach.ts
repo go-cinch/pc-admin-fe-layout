@@ -80,6 +80,7 @@ const businessPaths = new Set(registeredPaths(routeModules))
 
 // 跟踪是否需要关闭 loading
 let pendingLoading = false
+let loadingToken = 0
 
 // 路由初始化失败标记，防止死循环
 // 一旦设置为 true，只有刷新页面或重新登录才能重置
@@ -102,6 +103,29 @@ export function getPendingLoading(): boolean {
  */
 export function resetPendingLoading(): void {
   pendingLoading = false
+}
+
+/**
+ * 开启全局路由过渡 loading（登录成功后、动态路由加载前调用）
+ */
+export function beginRouteLoading(): void {
+  pendingLoading = true
+  loadingToken++
+  loadingService.showLoading()
+}
+
+/**
+ * 安全关闭全局路由过渡 loading（避免重复调用或竞态导致遮罩常驻）
+ */
+export function closeRouteLoading(): void {
+  if (!pendingLoading && !loadingService.isLoading?.()) return
+  pendingLoading = false
+  const token = loadingToken
+  nextTick(() => {
+    if (token === loadingToken && !pendingLoading) {
+      loadingService.hideLoading()
+    }
+  })
 }
 
 /**
@@ -167,6 +191,10 @@ export function setupBeforeEachGuard(router: Router): void {
   routeRegistry = new RouteRegistry(router)
   const observeStartupNavigation = preserveStartupHistory(router)
 
+  router.onError(() => {
+    closeRouteLoading()
+  })
+
   router.beforeEach(
     async (
       to: RouteLocationNormalized,
@@ -189,12 +217,7 @@ export function setupBeforeEachGuard(router: Router): void {
  * 关闭 loading 效果
  */
 function closeLoading(): void {
-  if (pendingLoading) {
-    nextTick(() => {
-      loadingService.hideLoading()
-      pendingLoading = false
-    })
-  }
+  closeRouteLoading()
 }
 
 /**
@@ -215,9 +238,23 @@ async function handleRouteGuard(
     NProgress.start()
   }
 
+  // Public single-use email action links skip session restore and require email enabled.
+  if (to.path === '/auth/unbind-email' || to.path === '/auth/recover-email') {
+    if (!(await loadOptions()).email_enabled) {
+      closeLoading()
+      next({ name: 'Login', replace: true })
+      return
+    }
+    closeLoading()
+    setPageTitle(to)
+    next()
+    return
+  }
+
   if (userStore.isLogin && !userStore.accessToken && userStore.refreshToken) {
     await userStore.restoreStoredSession()
     if (userStore.restoreUnavailable) {
+      closeLoading()
       next()
       return
     }
@@ -225,33 +262,40 @@ async function handleRouteGuard(
 
   // 1. 检查登录状态
   if (!handleLoginStatus(to, userStore, next)) {
+    closeLoading()
     return
   }
 
-  if (to.path === '/auth/unbind-email') {
-    setPageTitle(to)
-    next()
-    return
-  }
   if (to.path === '/auth/register' && !(await loadOptions()).registration_enabled) {
+    closeLoading()
     const redirect = localDestination(to.query.redirect)
     next({ name: 'Login', query: redirect === '/' ? {} : { redirect }, replace: true })
     return
   }
   const onboarding = Object.values(onboardingPath).includes(to.path)
   if (!userStore.isLogin && onboarding) {
+    closeLoading()
     next({ name: 'Login', replace: true })
     return
   }
   if (userStore.isLogin && to.path !== '/500') {
-    const step = await sessionStep()
+    const promptForEmail =
+      to.path === '/auth/login' ||
+      to.path === '/auth/register' ||
+      onboarding ||
+      from.path === '/auth/login' ||
+      from.path === '/auth/register' ||
+      Object.values(onboardingPath).includes(from.path)
+    const step = await sessionStep(promptForEmail)
     if (navigation !== latestInitNavigation) {
+      closeLoading()
       next(false)
       return
     }
     if (step) {
       const path = onboardingPath[step]
       if (to.path === path) {
+        closeLoading()
         setPageTitle(to)
         next()
       } else {
@@ -268,6 +312,7 @@ async function handleRouteGuard(
 
   // 2. 检查路由初始化是否已失败（防止死循环）
   if (routeInitFailed) {
+    closeLoading()
     // 已经失败过，直接放行到错误页面，不再重试
     if (to.matched.length > 0) {
       next()
@@ -381,11 +426,13 @@ async function handleDynamicRoutes(
   const version = routeInitVersion
   const followsInitialHistory =
     router.currentRoute.value === START_LOCATION && router.options.history.location === to.fullPath
-  if (!routeInitialization) routeInitialization = initializeDynamicRoutes(router, version)
+  if (!routeInitialization)
+    routeInitialization = initializeDynamicRoutes(router, version, true)
 
   try {
     const menuList = await routeInitialization
     if (!menuList || navigation !== latestInitNavigation || version !== routeInitVersion) {
+      closeLoading()
       next(false)
       return
     }
@@ -462,6 +509,7 @@ async function handleDynamicRoutes(
     }
   } catch (error) {
     if (navigation !== latestInitNavigation || version !== routeInitVersion) {
+      closeLoading()
       next(false)
       return
     }
@@ -495,10 +543,10 @@ async function handleDynamicRoutes(
 /** Initialize once without allowing an expired session to register stale grants. */
 async function initializeDynamicRoutes(
   router: Router,
-  version: number
+  version: number,
+  showLoading = true
 ): Promise<AppRouteRecord[] | null> {
-  pendingLoading = true
-  loadingService.showLoading()
+  if (showLoading) beginRouteLoading()
   const userStore = useUserStore()
   const isCurrentSession = () =>
     version === routeInitVersion && userStore.isLogin && !userStore.passwordResetRequired

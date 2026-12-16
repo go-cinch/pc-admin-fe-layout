@@ -203,8 +203,8 @@ export function AdminDrawer({
         <div
           className={
             bare
-              ? "min-h-0 flex-1 overflow-hidden"
-              : `min-h-0 flex-1 overflow-auto ${recordHeading ? "p-7" : "p-5"}`
+              ? "min-h-0 flex-1 overflow-hidden focus:outline-none"
+              : `min-h-0 flex-1 overflow-auto focus:outline-none ${recordHeading ? "p-7" : "p-5"}`
           }
           tabIndex={0}
           onKeyDown={event => {
@@ -343,7 +343,7 @@ export function AdminConfirm({
       ariaLabel={title}
       className="max-w-lg p-6"
     >
-      <h2 className="mb-5 text-lg font-semibold text-gray-800 dark:text-white/90">
+      <h2 className="mb-5 pe-12 text-lg font-semibold text-gray-800 dark:text-white/90">
         {title}
       </h2>
       {description && <p className="mb-5 text-sm text-gray-600 dark:text-gray-300">{description}</p>}

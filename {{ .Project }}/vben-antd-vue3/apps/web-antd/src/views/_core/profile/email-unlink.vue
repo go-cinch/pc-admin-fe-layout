@@ -524,7 +524,7 @@ const hint = computed(() => {
   place-items: center;
   width: 38px;
   height: 38px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 8%);
   border-radius: var(--radius);
 }

@@ -1,6 +1,7 @@
 /** Element Plus controls for the catalog workspaces. Business models are shared
  * with the PC reference; every rendered input remains an Art / Element control. */
-import { defineComponent, h, ref, watch } from 'vue'
+import { defineComponent, h, ref, watch, withDirectives } from 'vue'
+import { vSkeleton } from '@/directives/skeleton'
 import {
   ElAlert,
   ElButton,
@@ -63,22 +64,29 @@ const model = (a: any, key = 'value') => ({
   }
 })
 export const IconifyIcon = Icon
-export const Button = control('Button', (a, s) =>
-  h(
+export const Button = control('Button', (a, s) => {
+  const { danger, ...rest } = a
+  const isDanger = danger === '' || Boolean(danger)
+  const isLink = a.type === 'link'
+  const isText = a.type === 'text'
+  return h(
     ElButton,
     {
-      ...a,
-      type: a.danger
+      ...rest,
+      type: isDanger
         ? 'danger'
-        : a.type === 'default' || a.type === 'text' || a.type === 'link'
-          ? undefined
-          : a.type,
-      link: a.type === 'link',
-      text: a.type === 'text'
+        : isLink
+          ? 'primary'
+          : a.type === 'default' || isText
+            ? undefined
+            : a.type,
+      plain: isDanger && a.type !== 'primary' && !isLink && !isText ? (a.plain ?? true) : a.plain,
+      link: isLink,
+      text: isText
     },
     s
   )
-)
+})
 export const Input = control('Input', (a, s) =>
   h(
     ElInput,
@@ -174,11 +182,12 @@ export const Alert = control('Alert', (a, s) =>
   )
 )
 export const Empty = control('Empty', (a, s) => h(ElEmpty, a, s))
-export const Tag = control('Tag', (a, s) =>
-  h(
+export const Tag = control('Tag', (a, s) => {
+  const { color, ...rest } = a
+  return h(
     ElTag,
     {
-      ...a,
+      ...rest,
       type:
         (
           {
@@ -190,13 +199,13 @@ export const Tag = control('Tag', (a, s) =>
             purple: 'primary',
             cyan: 'success'
           } as any
-        )[a.color] ?? 'info',
-      effect: 'light',
+        )[color] ?? 'info',
+      effect: a.effect ?? 'light',
       onClose: a.onClose
     },
     s
   )
-)
+})
 export const Tooltip = control('Tooltip', (a, s) =>
   h(
     ElTooltip,
@@ -211,7 +220,7 @@ export const FormItem = control('FormItem', (a, s) =>
       ...a,
       prop: a.name,
       for: a.htmlFor,
-      error: a.help,
+      error: a.validateStatus === 'error' ? a.help : undefined,
       required: a.required,
       class: [a.class, { 'catalog-field-warning': a.validateStatus === 'warning' }]
     },
@@ -219,6 +228,18 @@ export const FormItem = control('FormItem', (a, s) =>
       ...s,
       default: () => [
         s.default?.(),
+        a.help && a.validateStatus !== 'error'
+          ? h(
+              'div',
+              {
+                class: [
+                  'catalog-field-extra',
+                  { 'catalog-field-warning-text': a.validateStatus === 'warning' }
+                ]
+              },
+              a.help
+            )
+          : null,
         a.extra || s.extra
           ? h('div', { class: 'catalog-field-extra' }, a.extra ?? s.extra?.())
           : null
@@ -232,18 +253,29 @@ export const Form: any = control('Form', (a, s) =>
 Form.useInjectFormItemContext = () => ({ onFieldChange() {}, onFieldBlur() {} })
 export const FormItemRest = control('FormItemRest', (_a, s) => s.default?.())
 export const Spin = control('Spin', (a, s) =>
-  h('div', { 'aria-busy': a.spinning, class: 'catalog-loading-region' }, [
-    a.spinning ? h(ElSkeleton, { animated: true, rows: 3 }) : null,
+  withDirectives(
     h(
       'div',
-      { style: a.spinning ? { opacity: 0.5, pointerEvents: 'none' } : undefined },
+      {
+        'aria-busy': Boolean(a.spinning),
+        class: 'catalog-loading-region'
+      },
       s.default?.()
-    )
-  ])
+    ),
+    [[vSkeleton, Boolean(a.spinning)]]
+  )
 )
-export const Skeleton = control('Skeleton', (a, s) =>
-  h(ElSkeleton, { ...a, animated: true, loading: true, rows: 8 }, s)
-)
+export const Skeleton = control('Skeleton', (a, s) => {
+  const rows =
+    typeof a.paragraph === 'object' && a.paragraph !== null
+      ? (a.paragraph.rows ?? 8)
+      : (a.rows ?? 8)
+  return h(
+    ElSkeleton,
+    { ...a, animated: a.active ?? a.animated ?? true, loading: a.loading ?? true, rows },
+    s
+  )
+})
 export const Segmented = control('Segmented', (a, s) =>
   h(ElSegmented, { ...model(a), options: a.options, onChange: a.onChange }, s)
 )
@@ -469,7 +501,7 @@ export const Tree: any = defineComponent({
       return keys
     }
     watch(
-      () => a.expandedKeys,
+      () => [a.expandedKeys, a.treeData],
       () => {
         if (!Array.isArray(a.expandedKeys)) return
         const expanded = new Set(a.expandedKeys)

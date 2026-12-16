@@ -16,6 +16,7 @@
   import { useUserStore } from '@/store/modules/user'
   import { useHeaderBar } from '@/hooks/core/useHeaderBar'
   import { themeAnimation } from '@/utils/ui/animation'
+  import { pickReadableForeground } from '@/utils/ui/colors'
   import { languageOptions } from '@/locales'
   import AppConfig from '@/config'
 
@@ -28,7 +29,7 @@
   const { locale } = useI18n()
   const colorPicker = ref<HTMLElement>()
   const colorsOpen = ref(false)
-  const mainColors = AppConfig.systemMainColor
+  const mainColors = AppConfig.systemMainColor.slice(0, 7)
   const layoutIcons = {
     left: 'lucide:panel-left',
     center: 'lucide:inspection-panel',
@@ -59,9 +60,8 @@
   }
 
   const changeThemeColor = (color: string) => {
-    if (systemThemeColor.value === color) return
+    if (systemThemeColor.value.toUpperCase() === color.toUpperCase()) return
     settingStore.setElementTheme(color)
-    settingStore.reload()
   }
 </script>
 
@@ -72,14 +72,16 @@
       <span class="auth-brand-title font-medium ml-2">
         <span class="title-xs">Go Cinch</span>
         <span class="title-sm">Go Cinch Admin</span>
-        <span class="title-lg">{{ AppConfig.systemInfo.name }}</span>
+        <span class="title-lg">{{
+          AppConfig.systemInfo.loginName || AppConfig.systemInfo.name
+        }}</span>
       </span>
     </div>
 
     <div class="auth-preferences flex-cc mr-2 pointer-events-auto">
       <div
         ref="colorPicker"
-        class="auth-color-picker max-md:hidden"
+        class="auth-color-picker"
         @mouseenter="colorsOpen = true"
         @mouseleave="colorsOpen = false"
         @keydown.esc.stop="colorsOpen = false"
@@ -91,11 +93,15 @@
             type="button"
             class="auth-toolbar-button"
             :aria-label="$t('auth.colorChoice', { index: index + 1 })"
-            :aria-pressed="value === systemThemeColor"
+            :aria-pressed="value.toUpperCase() === systemThemeColor.toUpperCase()"
             @click="changeThemeColor(value)"
           >
             <span class="auth-color-choice" :style="{ background: value }">
-              <ArtSvgIcon v-if="value === systemThemeColor" icon="lucide:check" />
+              <ArtSvgIcon
+                v-if="value.toUpperCase() === systemThemeColor.toUpperCase()"
+                icon="lucide:check"
+                :style="{ color: pickReadableForeground(value) }"
+              />
             </span>
           </button>
         </div>
@@ -105,7 +111,7 @@
           :aria-label="$t('auth.colorScheme')"
           :aria-expanded="colorsOpen"
           :title="$t('auth.colorScheme')"
-          @click="colorsOpen = true"
+          @click="colorsOpen = !colorsOpen"
         >
           <ArtSvgIcon icon="lucide:palette" />
         </button>
@@ -281,7 +287,6 @@
   }
 
   @media (width < 768px) {
-    .auth-color-picker,
     .auth-layout-select {
       display: none;
     }

@@ -48,6 +48,7 @@ export default function SimpleSelect({
   const selected = options.filter((option) =>
     values.includes(String(option.value)),
   );
+  const showClear = clearable && !disabled && Boolean(value);
 
   useEffect(() => {
     const close = (event: MouseEvent) => {
@@ -101,8 +102,8 @@ export default function SimpleSelect({
           aria-label={ariaLabel}
           className={`flex min-w-0 flex-1 items-center justify-between gap-2 text-start text-sm text-gray-800 transition focus:outline-hidden disabled:opacity-60 dark:text-white/90 ${
             multiple
-              ? "min-h-7 px-1"
-              : `w-full border border-gray-300 bg-white hover:border-brand-300 focus:border-brand-300 focus:ring-2 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 ${compact ? "h-8 rounded-md ps-2.5 pe-2" : "h-11 rounded-lg py-2.5 ps-4 pe-3 shadow-theme-xs"}`
+              ? `min-h-7 px-1 ${showClear ? "pe-7" : ""}`
+              : `w-full border border-gray-300 bg-white hover:border-brand-300 focus:border-brand-300 focus:ring-2 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 ${compact ? `h-8 rounded-md ps-2.5 ${showClear ? "pe-8" : "pe-2"}` : `h-11 rounded-lg py-2.5 ps-4 ${showClear ? "pe-9" : "pe-3"} shadow-theme-xs`}`
           }`}
           id={id}
           disabled={disabled}
@@ -124,21 +125,27 @@ export default function SimpleSelect({
           type="button"
         >
           <span
-            className={selected.length ? "truncate" : "truncate text-gray-400"}
+            className={
+              selected.length
+                ? "truncate"
+                : "truncate text-gray-500 dark:text-gray-400"
+            }
           >
             {multiple && selected.length
               ? ""
               : selected[0]?.label || placeholder}
           </span>
-          <ChevronDownIcon
-            className={`size-4 shrink-0 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`}
-          />
+          {!showClear && (
+            <ChevronDownIcon
+              className={`size-4 shrink-0 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`}
+            />
+          )}
         </button>
       </div>
-      {clearable && !disabled && Boolean(value) && (
+      {showClear && (
         <button
           aria-label={t("select.clear")}
-          className="absolute end-2 top-1/2 -translate-y-1/2 rounded bg-white text-gray-400 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 dark:bg-gray-900"
+          className="absolute end-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 transition hover:text-error-500 dark:text-gray-400 dark:hover:text-error-400"
           onClick={() => onChange("")}
           type="button"
         >

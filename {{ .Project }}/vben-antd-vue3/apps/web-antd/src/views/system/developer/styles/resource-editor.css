@@ -57,7 +57,7 @@
   flex: none;
   width: 18px;
   height: 18px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .catalog-entry-editor-title > div {
@@ -120,7 +120,7 @@
 }
 
 .catalog-operation-choice--active {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 6%);
   border-color: hsl(var(--primary) / 30%);
 }
@@ -141,7 +141,7 @@
 }
 
 .catalog-operation-select:hover {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .catalog-operation-select:focus-visible {

@@ -31,7 +31,7 @@ export function BarGraph() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>
+        <CardTitle className='flex items-center gap-2'>
           {pick('Monthly visits', '月访问量')}
           <Badge variant='outline'>
             <Icons.trendingDown />
@@ -52,12 +52,14 @@ export function BarGraph() {
             />
             <defs>
               <DottedBackgroundPattern />
+              <HatchedBarPatterns />
             </defs>
             <XAxis
               dataKey='month'
               tickLine={false}
               tickMargin={10}
               axisLine={false}
+              tick={{ fill: 'var(--muted-foreground)' }}
               tickFormatter={(value) => value.slice(0, 3)}
             />
             <ChartTooltip
@@ -95,20 +97,25 @@ const CustomHatchedBar = (
   const isHatched = props.isHatched ?? true;
 
   return (
+    <rect
+      rx={4}
+      x={x}
+      y={y}
+      width={width}
+      height={height}
+      stroke='none'
+      fill={isHatched ? `url(#hatched-bar-pattern-${dataKey})` : fill}
+    />
+  );
+};
+
+const HatchedBarPatterns = () => {
+  return (
     <>
-      <rect
-        rx={4}
-        x={x}
-        y={y}
-        width={width}
-        height={height}
-        stroke='none'
-        fill={isHatched ? `url(#hatched-bar-pattern-${dataKey})` : fill}
-      />
-      <defs>
+      {(['desktop', 'mobile'] as const).map((key) => (
         <pattern
-          key={dataKey}
-          id={`hatched-bar-pattern-${dataKey}`}
+          key={key}
+          id={`hatched-bar-pattern-${key}`}
           x='0'
           y='0'
           width='5'
@@ -116,10 +123,10 @@ const CustomHatchedBar = (
           patternUnits='userSpaceOnUse'
           patternTransform='rotate(-45)'
         >
-          <rect width='10' height='10' opacity={0.5} fill={fill}></rect>
-          <rect width='1' height='10' fill={fill}></rect>
+          <rect width='10' height='10' opacity={0.5} fill={`var(--color-${key})`}></rect>
+          <rect width='1' height='10' fill={`var(--color-${key})`}></rect>
         </pattern>
-      </defs>
+      ))}
     </>
   );
 };

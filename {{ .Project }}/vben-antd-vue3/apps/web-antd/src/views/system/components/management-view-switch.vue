@@ -42,11 +42,7 @@ const segmentedOptions = computed(() =>
 }
 
 .management-view-switch :deep(.ant-segmented-item-selected) {
-  color: hsl(var(--primary));
-}
-
-.dark .management-view-switch :deep(.ant-segmented-item-selected) {
-  color: hsl(var(--primary-400));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 .management-view-switch :deep(.ant-segmented-item:has(input:focus-visible)) {

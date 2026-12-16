@@ -34,7 +34,7 @@
   // 颜色映射配置
   const COLOR_MAPPINGS = {
     '#C7DEFF': 'var(--el-color-primary-light-6)',
-    '#071F4D': 'var(--el-color-primary-dark-2)',
+    '#071F4D': 'var(--art-primary-text, var(--el-color-primary-dark-2))',
     '#00E4E5': 'var(--el-color-primary-light-1)',
     '#006EFF': 'var(--el-color-primary)',
     '#fff': 'var(--default-box-color)',

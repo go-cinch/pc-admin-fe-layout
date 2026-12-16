@@ -38,7 +38,8 @@ import { headerBarConfig } from './modules/headerBar'
 const appConfig: SystemConfig = {
   // 系统信息
   systemInfo: {
-    name: 'Go Cinch Admin by Art Design Pro' // 系统名称
+    name: 'Go Cinch Admin', // 系统名称
+    loginName: 'Go Cinch Admin by Art Design Pro' // 登录页名称
   },
   // 系统主题
   systemThemeStyles: {
@@ -119,12 +120,16 @@ const appConfig: SystemConfig = {
   // 系统主色
   systemMainColor: [
     '#5D87FF',
-    '#B48DF3',
     '#1D84FF',
+    '#8B5CF6',
+    '#0EA5E9',
+    '#14B8A6',
+    '#10B981',
     '#60C041',
-    '#38C0FC',
-    '#F9901F',
-    '#FF80C8'
+    '#F59E0B',
+    '#F97316',
+    '#F43F5E',
+    '#EC4899'
   ] as const,
   // 快速入口配置
   fastEnter: fastEnterConfig,

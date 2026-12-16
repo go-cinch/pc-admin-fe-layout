@@ -38,15 +38,15 @@ export function AreaGraph() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>
+        <CardTitle className='flex items-center gap-2'>
           {pick('Traffic trend', '流量趋势')}
           <Badge variant='outline'>
-            <Icons.trendingUp />
+            <Icons.trendingDown />
             -5.2%
           </Badge>
         </CardTitle>
         <CardDescription>
-          {pick('Total visitors for the last 6 months', '最近 6 个月的访问总量')}
+          {pick('Total visitors for the last 12 months', '最近 12 个月的访问总量')}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -58,6 +58,7 @@ export function AreaGraph() {
               tickLine={false}
               axisLine={false}
               tickMargin={8}
+              tick={{ fill: 'var(--muted-foreground)' }}
               tickFormatter={(value) => value.slice(0, 3)}
             />
             <ChartTooltip cursor={false} content={<ChartTooltipContent />} />

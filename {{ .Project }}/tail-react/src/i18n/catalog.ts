@@ -29,6 +29,14 @@ export function usePublicCatalog() {
   return useSyncExternalStore(subscribe, () => catalog);
 }
 
+export function catalogLanguages() {
+  return catalog?.locales ?? [];
+}
+
+export function catalogDefaultLocale() {
+  return catalog?.default_locale || "zh-CN";
+}
+
 export function loadCatalogMessages() {
   return catalog ? Promise.resolve(catalog) : fetchCatalog();
 }

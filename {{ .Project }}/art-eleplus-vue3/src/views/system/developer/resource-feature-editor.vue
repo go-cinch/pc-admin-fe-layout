@@ -81,6 +81,7 @@
       <ElSelect
         multiple
         filterable
+        :reserve-keyword="false"
         :model-value="feature.entryKeys ?? []"
         :disabled="disabled"
         :aria-label="t('featureEntries')"

@@ -210,7 +210,7 @@ function handleOpenChange(open: boolean) {
       />
       <LockKeyhole
         v-else
-        class="size-5 shrink-0 text-primary/80 transition-transform duration-300 group-hover:scale-110"
+        class="size-5 shrink-0 text-primary-text/80 transition-transform duration-300 group-hover:scale-110"
       />
     </button>
   </Popover>

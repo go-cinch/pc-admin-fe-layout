@@ -169,6 +169,6 @@ function remove(id: number) {
   align-items: center;
   justify-content: center;
   min-height: 38px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 </style>

@@ -13,8 +13,12 @@
   const user = useUserStore(),
     route = useRoute(),
     tab = ref(
-      ['overview', 'account', 'security'].includes(String(route.query.tab))
-        ? String(route.query.tab)
+      ['overview', 'account', 'security'].includes(String(route.query.tab)) ||
+        route.query.recover === 'totp' ||
+        route.query.focus === 'email'
+        ? route.query.recover === 'totp' || route.query.focus === 'email'
+          ? 'security'
+          : String(route.query.tab)
         : 'overview'
     ),
     inbox = ref(false),
@@ -29,9 +33,9 @@
   }
   const tabs = Object.keys(tabIcons) as (keyof typeof tabIcons)[]
   watch(
-    () => route.query.tab,
-    (target) => {
-      if (target === 'security') tab.value = target
+    [() => route.query.tab, () => route.query.recover, () => route.query.focus],
+    ([target, recover, focus]) => {
+      if (target === 'security' || recover === 'totp' || focus === 'email') tab.value = 'security'
     }
   )
   const canOpenInbox = computed(() => hasPage('/msg/inbox'))
@@ -214,8 +218,18 @@
   }
   .identity-top h2,
   .profile-content h2 {
+    max-width: 100%;
+    overflow-wrap: anywhere;
     font-size: 21px;
     font-weight: 600;
+  }
+  .identity-top :deep(.el-tag) {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+    padding: 4px 8px;
   }
   .identity-top code {
     display: flex;
@@ -239,11 +253,12 @@
   }
   .identity-inbox-count {
     min-width: 18px;
-    padding-inline: 4px;
+    padding-inline: 5px;
     border-radius: 12px;
-    background: var(--el-bg-color);
-    color: var(--el-color-primary);
+    background: color-mix(in srgb, var(--art-primary-fg, #ffffff) 22%, transparent);
+    color: var(--art-primary-fg, #ffffff);
     font-size: 11px;
+    font-weight: 600;
     line-height: 18px;
   }
   .profile-identity dl {
@@ -289,7 +304,11 @@
   }
   .profile-identity nav button[aria-selected='true'] {
     background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
+    color: var(--art-primary-text, var(--el-color-primary));
+  }
+  .profile-identity nav button:focus-visible {
+    outline: 2px solid var(--el-color-primary);
+    outline-offset: 2px;
   }
   .profile-content {
     min-width: 0;

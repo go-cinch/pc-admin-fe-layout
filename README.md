@@ -90,6 +90,7 @@ make full PROJECT=acme-admin UI=vben BRAND_NAME=acme \
 | `HIDE_UI_SUFFIX` | `hide_ui_suffix` | `false` (show `by <UI>`) |
 | `GITHUB_URL` | `github_url` | `https://github.com/<brand-slug>/demos` |
 | `LOGO_PATH` | `logo_path` | Bundled `logo.png` (theme-tinted) |
+| `EMAIL_LOGO_URL` | `email_logo_url` | `https://vben-antd-vue3-admin.<brand-slug>.top/logo.png` (allowed in mail-template preview) |
 
 `HIDE_UI_SUFFIX=true` generates `<Brand> Admin` for the browser title, loading
 screen, and wide login header. The narrower login headers use `<Brand> Admin`

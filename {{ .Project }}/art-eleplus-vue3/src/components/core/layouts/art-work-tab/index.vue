@@ -619,7 +619,7 @@
   }
 
   .google-tab.activ-tab {
-    color: var(--theme-color) !important;
+    color: var(--art-primary-text, var(--theme-color)) !important;
     background-color: var(--el-color-primary-light-9) !important;
     border-bottom: 0 !important;
     border-bottom-right-radius: 0 !important;
@@ -648,7 +648,7 @@
   }
 
   .dark .google-tab.activ-tab {
-    color: var(--art-gray-800) !important;
+    color: var(--art-primary-text, var(--theme-color)) !important;
     background-color: var(--art-hover-color) !important;
   }
 

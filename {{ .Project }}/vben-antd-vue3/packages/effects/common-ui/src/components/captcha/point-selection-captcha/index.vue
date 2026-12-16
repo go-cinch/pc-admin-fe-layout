@@ -183,7 +183,7 @@ function handleConfirm() {
         top: `${point.y - POINT_OFFSET}px`,
         left: `${point.x - POINT_OFFSET}px`,
       }"
-      class="absolute z-20 flex-center size-5 cursor-pointer rounded-full border-2 border-primary-50 bg-primary text-primary-50"
+      class="absolute z-20 flex-center size-5 cursor-pointer rounded-full border-2 border-primary-foreground/80 bg-primary text-primary-foreground"
       role="button"
       tabindex="0"
       @click.stop.prevent="removeSelectedPoint(index)"

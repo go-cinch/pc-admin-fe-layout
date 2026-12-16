@@ -38,11 +38,30 @@ export function canDeleteAssignedRecord(resource: string, record: Record<string,
   return resource !== 'user-group' || record.member_count === 0;
 }
 
-export function isHighRiskAction(_word: string, builtin?: string, permissionScope?: string, permissionScopes?: string[]) {
-  return Boolean(permissionScopes?.length) || builtin === 'all' || permissionScope === '*';
+export function isHighRiskAction(_word: string, _builtin?: string, permissionScope?: string) {
+  return permissionScope === '*';
 }
 
 export function canManageDefinition(_word: string | undefined, builtin: string | undefined, hasAllPermissions: boolean, canPublishCatalog: boolean, permissionScope?: string) {
-  if (builtin === 'all' || builtin === 'default' || permissionScope === '*') return hasAllPermissions || canPublishCatalog;
+  if (builtin === 'default' || permissionScope === '*') return hasAllPermissions || canPublishCatalog;
   return true;
+}
+
+export function canManageRecord(
+  resource: string,
+  record: Record<string, unknown> | undefined | null,
+  hasAllPermissions: boolean,
+  canPublishCatalog: boolean,
+) {
+  if (!record) return false;
+  if (record.manageable === false) return false;
+  if (resource !== 'action') return true;
+  const config = record.config as { builtin?: string; permission_scope?: string } | undefined;
+  return Boolean(config) && canManageDefinition(
+    String(record.word ?? ''),
+    config?.builtin,
+    hasAllPermissions,
+    canPublishCatalog,
+    config?.permission_scope,
+  );
 }

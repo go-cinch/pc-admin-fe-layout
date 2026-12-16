@@ -1,6 +1,7 @@
 'use client';
 import { useStatisticsWarning } from '@/features/admin/statistics-warning';
 import { useEffect, useState } from 'react';
+import { Skeleton } from '@/components/ui/skeleton';
 import { msgApi, type MsgSentSummary } from '@/features/messages/api/service';
 import {
   AButton,
@@ -59,18 +60,24 @@ export default function SentSummary({ allowed, revision }: { allowed: boolean; r
       aria-busy={loading}
     >
       {showWarning && (
-        <div role='alert' className={panelClass}>
-          {text('msg.summaryError')}
+        <div role='alert' className={`${panelClass} col-span-full flex items-center gap-3`}>
+          <span>{text('msg.summaryError')}</span>
           <AButton onClick={() => setRetry((value) => value + 1)}>{text('msg.retry')}</AButton>
         </div>
       )}
       <section className={panelClass}>
         <h2 className={mutedClass}>{text('msg.publishedCount')}</h2>
         <strong className='my-2 block text-3xl tabular-nums'>
-          {loading || error ? '—' : (data?.total ?? 0)}
+          {loading ? <Skeleton className='h-9 w-16' /> : error ? '—' : (data?.total ?? 0)}
         </strong>
         <p className={mutedClass}>
-          {text('msg.latestPublished')}: {adminDate(data?.counts.latest_published_at, zone)}
+          {loading ? (
+            <Skeleton className='h-4 w-44' />
+          ) : (
+            <>
+              {text('msg.latestPublished')}: {adminDate(data?.counts.latest_published_at, zone)}
+            </>
+          )}
         </p>
       </section>
       {[
@@ -83,11 +90,17 @@ export default function SentSummary({ allowed, revision }: { allowed: boolean; r
             <h2 className={mutedClass}>{text(`msg.${label}`)}</h2>
             <div className='my-2 flex items-baseline gap-3'>
               <strong className='text-3xl tabular-nums'>
-                {loading || error ? '—' : (counts?.[first] ?? 0)}
+                {loading ? <Skeleton className='h-9 w-14' /> : error ? '—' : (counts?.[first] ?? 0)}
               </strong>
               <span className={mutedClass}>
-                {text(`msg.${first}`)} / {error ? '—' : (counts?.[second] ?? 0)}{' '}
-                {text(`msg.${second}`)}
+                {loading ? (
+                  <Skeleton className='inline-block h-4 w-28 align-middle' />
+                ) : (
+                  <>
+                    {text(`msg.${first}`)} / {error ? '—' : (counts?.[second] ?? 0)}{' '}
+                    {text(`msg.${second}`)}
+                  </>
+                )}
               </span>
             </div>
             <div
@@ -105,7 +118,7 @@ export default function SentSummary({ allowed, revision }: { allowed: boolean; r
                 }}
               />
               <span
-                className='bg-purple-500'
+                className='bg-chart-2'
                 style={{
                   width: `${data?.total ? (100 * Number(counts?.[second] ?? 0)) / data.total : 0}%`
                 }}

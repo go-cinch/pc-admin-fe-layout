@@ -15,6 +15,7 @@
   import type { Catalog, EditorUI } from './catalog-model'
   import { assign, at, editor, messageCategories, messagePaths } from './catalog-model'
   import { $t } from '@/locales'
+  import { scrollPaginationToTop } from '@/utils/ui/scroll-to-top'
   const props = defineProps<{
     catalog: Catalog
     ui: EditorUI
@@ -24,6 +25,8 @@
   const t = (key: string) => $t(`developer.${key}`)
   const categoryHint = (category: string) => t(`messageCategoryHint.${category}`)
   const formBody = ref<HTMLElement>()
+  const cardRef = ref<HTMLElement>()
+  const pageSize = ref(20)
   watch(
     () => props.ui.category,
     (category) => {
@@ -68,8 +71,30 @@
     })
   )
   const rows = computed(() =>
-    filtered.value.slice((props.ui.messagePage - 1) * 20, props.ui.messagePage * 20)
+    filtered.value.slice(
+      (props.ui.messagePage - 1) * pageSize.value,
+      props.ui.messagePage * pageSize.value
+    )
   )
+  watch([filtered, pageSize], ([items, currentSize]) => {
+    props.ui.messagePage = Math.min(
+      props.ui.messagePage,
+      Math.max(1, Math.ceil(items.length / currentSize))
+    )
+  })
+  function changePage(nextPage: number, nextSize: number) {
+    if (nextSize && nextSize !== pageSize.value) {
+      pageSize.value = nextSize
+      props.ui.messagePage = 1
+    } else {
+      props.ui.messagePage = nextPage
+    }
+    scrollPaginationToTop(cardRef.value)
+  }
+  function updateMessageQuery(value: string) {
+    props.ui.messageQuery = value
+    props.ui.messagePage = 1
+  }
   function set(locale: string, path: string[], next: string) {
     assign(props.catalog.messages, [locale, props.ui.category, ...path], next)
   }
@@ -168,11 +193,11 @@
     <FormItem :label="t('keyword')" html-for="developer-message-query"
       ><Input
         id="developer-message-query"
-        v-model:value="ui.messageQuery"
+        :value="ui.messageQuery"
         :aria-label="t('searchMessages')"
         :placeholder="t('searchMessages')"
         allow-clear
-        @update:value="ui.messagePage = 1"
+        @update:value="updateMessageQuery"
     /></FormItem>
     <div class="catalog-actions">
       <Switch
@@ -185,7 +210,7 @@
       {{ categoryHint(ui.category) }}
     </p>
   </div>
-  <div class="catalog-card">
+  <div ref="cardRef" class="catalog-card">
     <div class="catalog-row">
       <Button type="primary" :disabled="disabled" data-testid="add-message" @click="create">{{
         t('addMessage')
@@ -251,11 +276,12 @@
       </table>
     </div>
     <Pagination
-      v-model:current="ui.messagePage"
+      :current="ui.messagePage"
       :total="filtered.length"
-      :page-size="20"
-      :show-size-changer="false"
-      :show-total="(total: any) => t('total') + ' ' + total"
+      :page-size="pageSize"
+      show-size-changer
+      :show-total="(count: number) => $t('system.table.total', { count })"
+      @change="changePage"
     />
   </div>
   <Drawer

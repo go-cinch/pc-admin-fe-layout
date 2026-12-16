@@ -6,7 +6,7 @@ import { computed, ref } from 'vue';
 
 import { UserRoundPen } from '@vben/icons';
 import { $t } from '@vben/locales';
-import { BUILT_IN_THEME_PRESETS } from '@vben/preferences';
+import { BUILT_IN_THEME_PRESETS, usePreferences } from '@vben/preferences';
 import { TinyColor } from '@vben/utils';
 
 import { useThrottleFn } from '@vueuse/core';
@@ -32,9 +32,20 @@ const inputValue = computed(() => {
   return new TinyColor(themeColorPrimary.value || '').toHexString();
 });
 
+const { isDark } = usePreferences();
+
 const builtinThemePresets = computed(() => {
   return [...BUILT_IN_THEME_PRESETS];
 });
+
+function swatchStyle(theme: BuiltinThemePreset) {
+  if (isDark.value && theme.darkPrimaryColor) {
+    return {
+      background: `linear-gradient(135deg, ${theme.color} 48%, ${theme.darkPrimaryColor} 52%)`,
+    };
+  }
+  return { backgroundColor: theme.color };
+}
 
 function typeView(name: BuiltinThemeType) {
   switch (name) {
@@ -113,8 +124,8 @@ function selectColor() {
         >
           <template v-if="theme.type !== 'custom'">
             <div
-              :style="{ backgroundColor: theme.color }"
-              class="mx-9 my-2 size-5 rounded-md"
+              :style="swatchStyle(theme)"
+              class="mx-9 my-2 size-5 rounded-md ring-1 ring-inset ring-foreground/25"
             ></div>
           </template>
           <template v-else>

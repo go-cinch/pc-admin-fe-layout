@@ -1,7 +1,12 @@
 import { apiRequest, jsonRequest } from "./client";
-export type MailLocale = "en-US" | "zh-CN";
+export type MailLocale = string;
+export type MailNames = Record<string, string>;
 export type MailCategory =
-  "confirmation" | "notification" | "security" | "verification";
+  | "confirmation"
+  | "notification"
+  | "recovery"
+  | "security"
+  | "verification";
 export interface MailTranslation {
   subject: string;
   html: string;
@@ -13,6 +18,7 @@ export interface MailTemplate {
   id: number;
   template_id: string;
   name: string;
+  names: MailNames;
   category: MailCategory;
   created_at: number;
   updated_at: number;
@@ -27,6 +33,7 @@ export interface MailVersion {
   created_at: number;
   version: number;
   name: string;
+  names: MailNames;
   category: MailCategory;
   published_by: number;
   content: MailContent;
@@ -42,17 +49,25 @@ export const listTemplates = (query: URLSearchParams, signal: AbortSignal) =>
   apiRequest<MailTemplatePage>(`/mail-template?${query}`, { signal });
 export const getTemplate = (id: number, signal?: AbortSignal) =>
   apiRequest<MailTemplate>(`/mail-template/${id}`, { signal });
-type Draft = Pick<
-  MailTemplate,
-  "name" | "category" | "content" | "template_id"
->;
+type CreateDraft = {
+  template_id: string;
+  names: MailNames;
+  category: MailCategory;
+  content: MailContent;
+};
+type SaveDraft = {
+  template_id?: string;
+  names: MailNames;
+  category: MailCategory;
+  content: MailContent;
+};
 const once = (key: string) => ({
   headers: { "x-idempotent": key },
   retry: false,
 });
-export const createTemplate = (draft: Draft, key: string) =>
+export const createTemplate = (draft: CreateDraft, key: string) =>
   jsonRequest<MailTemplate>("/mail-template", "POST", draft, once(key));
-export const saveTemplate = (id: number, revision: number, draft: Draft) =>
+export const saveTemplate = (id: number, revision: number, draft: SaveDraft) =>
   jsonRequest<MailTemplate>(`/mail-template/${id}`, "PATCH", {
     ...draft,
     revision,

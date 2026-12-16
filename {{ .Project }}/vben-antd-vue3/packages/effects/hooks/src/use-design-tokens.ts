@@ -55,8 +55,6 @@ export function useAntdDesignTokens() {
 
       tokens.colorTextBase = getCssVariableValue('--foreground');
 
-      getCssVariableValue('--primary-foreground');
-
       tokens.colorBorderSecondary = tokens.colorBorder =
         getCssVariableValue('--border');
 
@@ -86,7 +84,7 @@ export function useAntdDesignTokens() {
       tokens.colorBgLayout = getCssVariableValue('--background-deep');
       tokens.colorBgMask = getCssVariableValue('--overlay');
     },
-    { deep: true, flush: 'post', immediate: true },
+    { deep: true, flush: 'pre', immediate: true },
   );
 
   return {

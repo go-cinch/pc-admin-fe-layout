@@ -83,7 +83,7 @@
       <template #footer>
         <div class="dialog-footer box-border flex-c border-t-d pt-4.5 pb-1">
           <div class="flex-cc">
-            <ArtSvgIcon icon="fluent:arrow-enter-left-20-filled" class="keyboard" />
+            <ArtSvgIcon icon="lucide:corner-down-left" class="keyboard" />
             <span class="mr-3.5 text-xs text-g-700">{{ $t('search.selectKeydown') }}</span>
           </div>
           <div class="flex-c">
@@ -464,7 +464,10 @@
     background: var(--el-fill-color-light);
   }
   .search-match {
-    color: var(--el-color-danger);
+    padding: 0 2px;
+    border-radius: 3px;
+    color: var(--art-primary-text, var(--el-color-primary));
+    background: var(--el-color-primary-light-9);
     font-weight: 600;
   }
   .search-history-label {

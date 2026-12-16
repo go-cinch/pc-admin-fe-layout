@@ -304,9 +304,19 @@
       "update": "修改",
       "delete": "删除",
       "register": "注册",
+      "request_email_unlink": "请求邮箱解绑邮件",
+      "bind_email": "绑定邮箱",
+      "change_email": "换绑邮箱",
+      "unlink_email": "解绑邮箱",
+      "confirm_email_unlink": "通过邮件链接解绑邮箱",
+      "confirm_email_recovery": "通过恢复链接恢复邮箱",
+      "view_email_unlink_result": "查看邮箱解绑结果",
+      "bind_totp": "绑定验证器",
+      "reset_totp": "重置验证器",
       "change_password": "修改密码",
       "reset_password": "重置密码",
       "logout": "退出登录",
+      "update_profile": "更新个人资料",
       "read": "标为已读",
       "read_all": "全部已读",
       "delete_personal": "从收件箱删除"
@@ -334,10 +344,13 @@
     "loginFailure": "登录失败",
     "noActivity": "暂无近期活动",
     "noActivityAccess": "暂无审计查看权限",
-    "viewAudit": "查看审计记录",
     "passwordNotice": "修改密码后，所有已登录设备（包括当前设备）需要重新登录。",
     "openInbox": "打开收件箱",
-    "activityRange": "最近 30 天 · 最新 {count} 条"
+    "activityRange": "最近 30 天 · 最新 {count} 条",
+    "activityShownRange": "最近 30 天 · 已显示 {shown} / {total} 条",
+    "activityTotalRange": "最近 30 天 · 共 {total} 条",
+    "loadMore": "加载更多",
+    "loadMoreFailed": "加载更多失败，已保留当前记录"
   },
   "msg": {
     "select": "选择",
@@ -359,6 +372,8 @@
     "recipients": "收件人",
     "expiry": "过期时间",
     "noExpiry": "永不过期",
+    "broadcastExpiryPlaceholder": "默认 {days} 天后过期",
+    "broadcastExpiryError": "请选择未来 {days} 天内的时间",
     "published": "发布时间",
     "read": "已读",
     "unread": "未读",
@@ -596,8 +611,7 @@
       "passwordUnlocked": "自助修改密码已解锁"
     },
     "confirm": {
-      "deleteSelected": "确认删除选中的记录？",
-      "deleteDescription": "将删除选中的 {count} 条记录。",
+      "deleteSelected": "确认删除选中的 {count} 条记录？",
       "unlock": "确认解锁“{name}”？",
       "unlockPassword": "确认解锁“{name}”的自助修改密码功能？",
       "delete": "确认删除“{name}”？"
@@ -624,7 +638,9 @@
   },
   "developer": {
     "frontendVisible": "前端显示",
-    "frontendVisibleHint": "控制此根目录及其子菜单是否显示在侧栏中；不改变页面访问权限。发布后生效。",
+    "frontendVisibleHint": "控制此目录或资源是否显示在侧栏菜单中；不改变访问与操作权限，隐藏目录会同时隐藏其下所有资源。",
+    "hideNode": "隐藏",
+    "showNode": "显示",
     "frontendShown": "显示",
     "frontendHidden": "隐藏",
     "title": "开发者",
@@ -784,10 +800,9 @@
     "savedLocally": "本地草稿已保存",
     "compareOnline": "对比线上",
     "submit": "提交到线上",
-    "restored": "已恢复上次未提交的草稿，继续编辑即可。",
-    "catalogMissing": "未找到有效的 I18N_CATALOG，请先在字典管理中配置。",
+    "catalogMissing": "未找到有效的系统元数据，请先检查服务端配置。",
     "loadFailed": "无法获取线上版本，本地草稿继续保留，可重试。",
-    "catalogDisabled": "I18N_CATALOG 已停用，请先在字典管理中启用。",
+    "catalogDisabled": "系统元数据当前不可用，请稍后重试。",
     "validationFailed": "请先修复目录结构错误，再提交。",
     "submitFailed": "提交未成功，本地草稿已保留；请检查线上最新版本后重试。",
     "retry": "重试",
@@ -804,7 +819,7 @@
     "restoreFields": "字段内容，包括未完成或未通过校验的输入",
     "restoreNavigation": "当前页签、资源选择、搜索条件与展开节点",
     "restoreEditor": "正在编辑的表单与页面滚动位置",
-    "storageIsolation": "草稿按当前环境、账号与字典隔离，仅保存在当前浏览器。",
+    "storageIsolation": "草稿按当前环境与账号隔离，仅保存在当前浏览器。",
     "import": "导入草稿",
     "discardDraft": "丢弃本地草稿",
     "discardConfirm": "确认丢弃本地草稿？",
@@ -818,7 +833,10 @@
     "invalidParent": "父目录不存在、跨作用域或存在循环引用",
     "languagesDescription": "维护应用可用语言、显示名称与默认语言。",
     "defaultLocaleHint": "未匹配到用户语言时，使用此语言显示内容。",
-    "scopesHint": "设置各作用域的中英文名称与显示顺序。",
+    "scopesHint": "设置各作用域的名称、启用状态与顺序；停用后权限页隐藏，已有权限保持不变。",
+    "atLeastOneEnabledScope": "至少保留一个启用的作用域",
+    "scopeAdminRequired": "需要该作用域的目录管理权限",
+    "addScopeAdminRequired": "需要全局目录管理权限才能新增作用域",
     "subdirectory": "子目录",
     "newDirectory": "未保存目录",
     "newSubdirectory": "未保存子目录",
@@ -939,10 +957,19 @@
     "confirmAddReference": "确认添加",
     "referenceChooseOperations": "请至少选择一个操作",
     "referenceNoOperations": "该节点暂无可引用的操作",
-    "directoryCannotGrant": "目录不能直接配置页面入口或操作，请将权限配置放在资源中，或通过目录引用关联资源。"
+    "directoryCannotGrant": "目录不能直接配置页面入口或操作，请将权限配置放在资源中，或通过目录引用关联资源。",
+    "publicationChecking": "正在核对发布结果…",
+    "publicationUnknown": "发布结果待确认。",
+    "publicationRecheck": "重新核对",
+    "publicationMatched": "线上目录已与本次提交一致。",
+    "publicationDifferent": "线上目录与本次提交不同，请核对差异后再发布。",
+    "duplicateMenuPath": "同一作用域下的菜单路由地址不能重复。",
+    "menuPathConflictOwner": "此路由地址已被当前作用域的入口 {key} 使用。",
+    "translationRefreshFailed": "目录已保存。翻译未刷新，请重新加载页面。",
+    "initialLoadFailed": "无法加载线上目录，请重试以创建本地草稿。"
   },
   "action-editor": {
-    "editTitle": "编辑权限：{name}",
+    "editTitle": "编辑权限",
     "names": "权限名称（多语言）",
     "wordPlaceholder": "例如：admin:read:system:user",
     "wordHint": "修改标识不会改变已选资源、操作和功能。",
@@ -1012,7 +1039,7 @@
     "invalidGroupWord": "请输入有效的分组标识，例如 admin:business:custom，作用域需与权限一致",
     "groupExists": "此分组标识已存在",
     "groupCreated": "业务分组已新增",
-    "groupCatalogUnavailable": "多语言目录不可用，请检查 I18N_CATALOG 的语言配置",
+    "groupCatalogUnavailable": "多语言元数据不可用，请检查语言配置",
     "groupCreateFailed": "新增分组失败，请重试",
     "groupNames": "分组名称（多语言）",
     "groupNamePlaceholder": "输入此语言下的分组名称",
@@ -1039,7 +1066,8 @@
     "groupIsDefault": "是否默认权限",
     "groupDefaultYes": "是",
     "groupDefaultNo": "否",
-    "groupDefaultHint": "开启后，新建用户和用户注册时会自动绑定此分组下的全部行为权限，无需管理员勾选。仅在创建时自动分配，之后编辑用户可取消；修改此开关不影响已有用户。"
+    "groupDefaultHint": "开启后，新创建或注册的用户将自动获得此分组权限，不影响已有用户。",
+    "editGroupName": "编辑分组{name}"
   },
   "permission-assignment": {
     "sectionTitle": "权限设置",
@@ -1113,5 +1141,17 @@
     "unselected": "未选",
     "noFeatures": "未配置功能",
     "allMenus": "全部菜单"
+  },
+  "operations": {
+    "read": "查看",
+    "create": "新增",
+    "update": "编辑",
+    "delete": "删除"
+  },
+  "scopes": {
+    "admin": "管理后台",
+    "app": "应用",
+    "h5": "移动网页",
+    "mini": "小程序"
   }
 }

@@ -8,6 +8,7 @@
   import {
     bindEmail,
     confirmTotp,
+    emailStatus,
     invalidateOnboarding,
     requirements,
     sendCode,
@@ -15,13 +16,23 @@
     skipStep
   } from '@/api/onboarding'
   import { useAddressCode } from './use-mail-code'
-  import { useCodeFeedback } from './use-verification-code'
+  import { useCodeFeedback, waitVerificationSuccessCue } from './use-verification-code'
   import EmailCodeField from '@/components/business/auth/EmailCodeField.vue'
   import { useUserStore } from '@/store/modules/user'
   import { $t } from '@/locales'
 
-  const props = defineProps<{ step: 'totp' | 'email'; onboarding?: boolean }>()
-  const emit = defineEmits<{ complete: []; cancel: []; busy: [value: boolean] }>()
+  const props = defineProps<{
+    step: 'totp' | 'email'
+    onboarding?: boolean
+    completing?: boolean
+    onAdvance?: () => Promise<unknown> | void
+  }>()
+  const emit = defineEmits<{
+    complete: []
+    cancel: []
+    busy: [value: boolean]
+    stage: [value: 'password' | 'scan' | 'recovery']
+  }>()
   const store = useUserStore()
   const totp = computed(() => props.step === 'totp')
   const skippable = computed(() =>
@@ -30,16 +41,34 @@
   const address = ref(''),
     password = ref(''),
     code = ref(''),
+    codeVerified = ref(false),
     error = ref(''),
-    busy = ref(false)
+    busy = ref(false),
+    skipping = ref(false),
+    advancing = ref(false)
   const recoveryCodes = ref<string[]>([]),
-    setup = shallowRef<Awaited<ReturnType<typeof setupTotp>>>()
+    setup = shallowRef<Awaited<ReturnType<typeof setupTotp>>>(),
+    setupExpired = ref(false)
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined
+  let cueAbort: AbortController | undefined
+  let alive = true
+  const draftKey = computed(() =>
+    store.info.userId ? `art-email-binding:${store.info.userId}` : ''
+  )
+  const addressValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address.value.trim()))
   watch(
-    () => busy.value || recoveryCodes.value.length > 0,
+    () =>
+      busy.value || skipping.value || Boolean(props.completing) || recoveryCodes.value.length > 0,
     (locked) => emit('busy', locked),
     { immediate: true }
   )
   const needPassword = ref(false)
+  const currentStage = computed<'password' | 'scan' | 'recovery'>(() => {
+    if (recoveryCodes.value.length > 0) return 'recovery'
+    if (setup.value || !needPassword.value) return 'scan'
+    return 'password'
+  })
+  watch(currentStage, (value) => emit('stage', value), { immediate: true })
   const { copy: copySetupKey, copied: setupKeyCopied } = useClipboard({ legacy: true })
   const { copy: copyRecoveryCodes, copied: recoveryCodesCopied } = useClipboard({ legacy: true })
   const enrollmentSteps = computed(() =>
@@ -62,10 +91,38 @@
     clearFailure()
     error.value = ''
   }
-  watch(address, () => {
+  let hydratingDraft = !totp.value
+  watch(address, (value) => {
     code.value = ''
     clearFailure()
     error.value = ''
+    if (!totp.value && !hydratingDraft && draftKey.value) {
+      try {
+        sessionStorage.setItem(draftKey.value, value)
+      } catch {
+        /* Storage is optional. */
+      }
+    }
+  })
+  function clearDraft() {
+    if (!draftKey.value) return
+    try {
+      sessionStorage.removeItem(draftKey.value)
+    } catch {
+      /* Storage is optional. */
+    }
+  }
+  function handleCancel() {
+    if (!totp.value) clearDraft()
+    emit('cancel')
+  }
+  watch(code, () => {
+    codeVerified.value = false
+  })
+  onBeforeUnmount(() => {
+    alive = false
+    clearTimeout(expiryTimer)
+    cueAbort?.abort()
   })
   async function run(action: () => Promise<void>) {
     if (busy.value) return
@@ -75,18 +132,72 @@
       await action()
     } catch (cause) {
       if (captureInvalidCode(cause)) return
+      if (
+        totp.value &&
+        !needPassword.value &&
+        cause instanceof AxiosError &&
+        cause.response?.data?.error_code === 'AUTH_INCORRECT_PASSWORD'
+      ) {
+        needPassword.value = true
+        setup.value = undefined
+        setupExpired.value = false
+        clearTimeout(expiryTimer)
+        return
+      }
       error.value =
         cause instanceof AxiosError ? cause.response?.data?.msg || cause.message : String(cause)
     } finally {
       busy.value = false
     }
   }
+  function scheduleSetupExpiry(expiredAt?: number) {
+    clearTimeout(expiryTimer)
+    setupExpired.value = false
+    if (typeof expiredAt === 'number' && Number.isFinite(expiredAt)) {
+      const delay = Math.max(0, expiredAt - Date.now())
+      if (delay === 0) setupExpired.value = true
+      else
+        expiryTimer = setTimeout(() => {
+          setupExpired.value = true
+        }, delay)
+    }
+  }
   async function startSetup() {
-    setup.value = await setupTotp(needPassword.value ? password.value : undefined)
+    if (needPassword.value && !password.value.trim()) {
+      throw new Error($t('auth.passwordRequired'))
+    }
+    const next = await setupTotp(needPassword.value ? password.value : undefined)
+    setup.value = next
     password.value = ''
+    code.value = ''
+    scheduleSetupExpiry(next.expired_at)
+  }
+  function refreshQr() {
+    if (busy.value) return
+    clearTimeout(expiryTimer)
+    code.value = ''
+    clearFailure()
+    error.value = ''
+    if (needPassword.value) {
+      setup.value = undefined
+      setupExpired.value = false
+      return
+    }
+    return run(startSetup)
   }
   function load() {
-    if (!totp.value) return
+    if (!totp.value) {
+      if (draftKey.value) {
+        try {
+          const saved = sessionStorage.getItem(draftKey.value)
+          if (saved) address.value = saved
+        } catch {
+          /* Storage is optional. */
+        }
+      }
+      hydratingDraft = false
+      return
+    }
     return run(async () => {
       const status = await authClient.get('/status', {
         params: { purpose: 'totp_enrollment', f: 'requirements' }
@@ -96,28 +207,53 @@
     })
   }
   onMounted(load)
-  function advance() {
+  async function advance() {
+    if (advancing.value) return
     invalidateOnboarding()
-    emit('complete')
+    if (props.onAdvance) {
+      advancing.value = true
+      try {
+        await props.onAdvance()
+      } finally {
+        advancing.value = false
+      }
+    } else {
+      emit('complete')
+    }
   }
   function submit() {
-    if (!totp.value && props.onboarding && !mailbox.codeStage.value) return send()
+    if (!totp.value && !mailbox.codeStage.value) return send()
     return run(async () => {
       if (totp.value && !setup.value) {
         await startSetup()
         return
       }
+      if (totp.value && setupExpired.value) return
       if (!/^\d{6}$/.test(code.value)) return failCode()
       if (totp.value) {
         const result = await confirmTotp(code.value)
         store.acceptSession(result)
+        clearTimeout(expiryTimer)
+        setupExpired.value = false
+        codeVerified.value = true
+        cueAbort = new AbortController()
+        await waitVerificationSuccessCue(cueAbort.signal)
+        if (!alive || cueAbort.signal.aborted) return
+        codeVerified.value = false
         recoveryCodes.value = result.recovery_codes
         setup.value = undefined
         code.value = ''
       } else {
         const id = mailbox.ticket.value?.verification_id
         if (!id || !mailbox.valid.value) return failCode()
-        store.acceptSession(await bindEmail(address.value.trim(), id, code.value))
+        const session = await bindEmail(address.value.trim().toLowerCase(), id, code.value)
+        store.acceptSession(session)
+        codeVerified.value = true
+        cueAbort = new AbortController()
+        await waitVerificationSuccessCue(cueAbort.signal)
+        if (!alive || cueAbort.signal.aborted) return
+        codeVerified.value = false
+        clearDraft()
         await advance()
       }
     })
@@ -126,16 +262,40 @@
     return run(async () => {
       const email = address.value.trim()
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error($t('gate.emailInvalid'))
-      const result = await sendCode('bind', email)
-      if (address.value.trim() === email) mailbox.accept(result)
+      const previousId = mailbox.ticket.value?.verification_id
+      let result: Awaited<ReturnType<typeof sendCode>> | undefined
+      try {
+        result = await sendCode('bind', email)
+      } catch (cause) {
+        const status = cause instanceof AxiosError ? cause.response?.status : undefined
+        if (status && status !== 502 && status !== 504) throw cause
+        const recovered = await emailStatus('bind', email).catch(() => undefined)
+        if (
+          recovered?.verification_id &&
+          recovered.verification_id !== previousId &&
+          (recovered.expired_at ?? 0) > recovered.server_time
+        ) {
+          result = recovered
+        } else {
+          throw cause
+        }
+      }
+      if (result && address.value.trim() === email) mailbox.accept(result)
     })
   }
-  function skip() {
-    if (skippable.value)
-      return run(async () => {
-        await skipStep(totp.value ? 'totp' : 'email')
-        await advance()
-      })
+  async function skip() {
+    if (!skippable.value || busy.value || skipping.value) return
+    skipping.value = true
+    error.value = ''
+    try {
+      await skipStep(totp.value ? 'totp' : 'email')
+      await advance()
+    } catch (cause) {
+      error.value =
+        cause instanceof AxiosError ? cause.response?.data?.msg || cause.message : String(cause)
+    } finally {
+      skipping.value = false
+    }
   }
   async function copyValue(copy: (value: string) => Promise<void>, value: string) {
     try {
@@ -187,9 +347,14 @@
           <ArtSvgIcon :icon="recoveryCodesCopied ? 'lucide:check' : 'lucide:copy'" class="mr-2" />
           {{ $t(recoveryCodesCopied ? 'gate.copied' : 'gate.copyRecovery') }}
         </ElButton>
-        <ElButton type="primary" size="large" data-testid="totp-save-recovery" @click="advance">{{
-          $t('gate.recoverySaved')
-        }}</ElButton>
+        <ElButton
+          type="primary"
+          size="large"
+          data-testid="totp-save-recovery"
+          :loading="Boolean(completing) || advancing"
+          @click="advance"
+          >{{ $t('gate.recoverySaved') }}</ElButton
+        >
       </div>
     </section>
     <ElForm
@@ -201,7 +366,15 @@
     >
       <template v-if="totp">
         <template v-if="setup">
-          <div class="totp-qr-frame"><QrcodeVue :value="setup.uri" :size="184" /></div>
+          <div class="totp-qr-frame">
+            <QrcodeVue :value="setup.uri" :size="184" />
+            <div v-if="setupExpired" class="totp-qr-expired">
+              <span>{{ $t('securityMethods.qrExpired') }}</span>
+              <ElButton size="small" type="primary" :loading="busy" @click="refreshQr">
+                {{ $t('securityMethods.refreshQr') }}
+              </ElButton>
+            </div>
+          </div>
           <details class="manual-setup">
             <summary>
               {{ $t('gate.cannotScan') }}
@@ -213,6 +386,7 @@
                 text
                 size="small"
                 data-testid="totp-copy-secret"
+                :disabled="setupExpired"
                 :aria-label="$t(setupKeyCopied ? 'gate.copied' : 'gate.copySetupKey')"
                 :title="$t(setupKeyCopied ? 'gate.copied' : 'gate.copySetupKey')"
                 @click="copyValue(copySetupKey, setup.secret)"
@@ -225,6 +399,8 @@
             ><VerificationCodeInput
               v-model="code"
               name="totp_code"
+              :disabled="busy || codeVerified || setupExpired"
+              :verified="codeVerified"
               :label="$t('gate.code')"
               :failures="failures"
           /></ElFormItem>
@@ -240,45 +416,23 @@
         /></ElFormItem>
       </template>
       <template v-else>
-        <ElFormItem v-if="!onboarding || !mailbox.codeStage.value" :label="$t('gate.address')">
-          <div class="binding-address-row">
-            <ElInput
-              v-model="address"
-              type="email"
-              name="email"
-              autocomplete="email"
-              placeholder="name@example.com"
-              size="large"
-              @keydown.enter.prevent="send"
-            />
-            <ElButton
-              v-if="!onboarding"
-              size="large"
-              :disabled="busy || !!mailbox.remaining.value || !address.trim()"
-              @click="send"
-              >{{
-                mailbox.remaining.value
-                  ? $t('gate.resend', { seconds: mailbox.remaining.value })
-                  : $t(mailbox.valid.value ? 'verificationDesign.resendCode' : 'gate.send')
-              }}</ElButton
-            >
-          </div>
-        </ElFormItem>
-        <ElFormItem v-if="!onboarding" :label="$t('gate.code')">
-          <VerificationCodeInput
-            v-model="code"
-            class="compact-code"
-            name="verification_code"
-            :label="$t('gate.code')"
-            :disabled="busy || !mailbox.valid.value"
-            :failures="failures"
+        <ElFormItem v-if="!mailbox.codeStage.value" :label="$t('gate.address')">
+          <ElInput
+            v-model="address"
+            type="email"
+            name="email"
+            autocomplete="email"
+            placeholder="name@example.com"
+            size="large"
+            @keydown.enter.prevent="send"
           />
         </ElFormItem>
         <EmailCodeField
-          v-else-if="mailbox.codeStage.value"
+          v-else
           v-model="code"
           :address="address"
           :busy="busy"
+          :verified="codeVerified"
           :remaining="mailbox.remaining.value"
           :valid="mailbox.valid.value"
           :failures="failures"
@@ -294,21 +448,24 @@
           size="large"
           :loading="busy"
           :disabled="
-            !totp &&
-            (onboarding && !mailbox.codeStage.value
-              ? !!mailbox.remaining.value
-              : !mailbox.valid.value || (!onboarding && code.length !== 6))
+            skipping ||
+            codeVerified ||
+            (totp && setupExpired) ||
+            (!totp &&
+              (!mailbox.codeStage.value
+                ? (!onboarding && !addressValid) || !!mailbox.remaining.value
+                : !mailbox.valid.value || (!onboarding && code.length !== 6)))
           "
         >
           {{
-            !totp && onboarding && !mailbox.codeStage.value
+            !totp && !mailbox.codeStage.value
               ? mailbox.remaining.value
                 ? $t('gate.resend', { seconds: mailbox.remaining.value })
-                : $t('gate.send')
+                : $t('securityMethods.next')
               : $t(totp && !setup ? 'gate.continue' : 'gate.bind')
           }}
         </ElButton>
-        <ElButton v-if="!onboarding" text size="large" :disabled="busy" @click="emit('cancel')">
+        <ElButton v-if="!onboarding" text size="large" :disabled="busy" @click="handleCancel">
           {{ $t('common.cancel') }}
         </ElButton>
       </div>
@@ -316,6 +473,7 @@
         v-if="onboarding && skippable"
         class="enrollment-skip w-full"
         link
+        :loading="skipping"
         :disabled="busy"
         @click="skip"
         >{{ $t('gate.skip') }}</ElButton
@@ -323,7 +481,9 @@
     </ElForm>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" />
     <div v-if="onboarding" class="onboarding-sign-out">
-      <ElButton text :disabled="busy" @click="store.logOut()">{{ $t('gate.logout') }}</ElButton>
+      <ElButton text :disabled="busy || skipping" @click="store.logOut()">{{
+        $t('gate.logout')
+      }}</ElButton>
     </div>
   </section>
 </template>
@@ -422,10 +582,24 @@
     margin-left: 0;
   }
   .totp-qr-frame {
+    position: relative;
     width: fit-content;
     margin: 0 auto 1rem;
     padding: 12px;
     background: white;
+    border-radius: 8px;
+  }
+  .totp-qr-expired {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: rgb(255 255 255 / 92%);
+    color: var(--el-text-color-primary);
+    font-size: 13px;
     border-radius: 8px;
   }
   .manual-setup {

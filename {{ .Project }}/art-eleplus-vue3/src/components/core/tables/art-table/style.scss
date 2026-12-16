@@ -8,7 +8,7 @@
   }
 
   :deep(.el-loading-mask) {
-    z-index: 100;
+    z-index: 20;
     background-color: var(--default-box-color) !important;
   }
 

@@ -1,5 +1,5 @@
 import { useEmailClock } from "@/hooks/useEmailClock";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ApiError,
@@ -18,6 +18,11 @@ import { CloseLineIcon, MailIcon, ShieldCheckIcon } from "@/icons";
 import AuthMethodCard from "./AuthMethodCard";
 import AuthPasswordInput from "./AuthPasswordInput";
 import AuthVerificationCodeInput from "./AuthVerificationCodeInput";
+import {
+  isVerificationPasswordError,
+  restartShakeAnimation,
+  waitVerificationSuccessCue,
+} from "./verificationCodeFeedback";
 
 interface Props {
   login?: { ticket: string; username: string; primaryPassword?: string };
@@ -45,7 +50,19 @@ export default function RecoveryDialog({
   const [resending, setResending] = useState(false);
   const [mail, setMail] = useState<EmailTicket>();
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [codeError, setCodeError] = useState(""),
+    [codeFailures, setCodeFailures] = useState(0),
+    [codeVerified, setCodeVerified] = useState(false),
+    [methodsFailed, setMethodsFailed] = useState(false),
+    [methodsRetry, setMethodsRetry] = useState(0);
+  const recoveryControlRef = useRef<HTMLDivElement>(null);
+  const cueAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => cueAbort.current?.abort(), []);
+  useEffect(() => {
+    if (method === "code" && codeFailures >= 2)
+      restartShakeAnimation(recoveryControlRef.current);
+  }, [method, codeFailures]);
   const [until, setUntil] = useState(0),
     [expiresAt, setExpiresAt] = useState(0);
   const now = useEmailClock(until, expiresAt);
@@ -66,6 +83,7 @@ export default function RecoveryDialog({
     : t("security.sendToLinkedEmail");
   useEffect(() => {
     const cancel = new AbortController();
+    setMethodsFailed(false);
     const query = new URLSearchParams({
       purpose: ticket ? "login_totp_recovery" : "totp_recovery",
       f: "methods",
@@ -82,10 +100,13 @@ export default function RecoveryDialog({
         if (!cancel.signal.aborted) setMethods(result.methods);
       })
       .catch((err) => {
-        if (!cancel.signal.aborted) setError(err.message);
+        if (!cancel.signal.aborted) {
+          setMethodsFailed(true);
+          setError(err.message);
+        }
       });
     return () => cancel.abort();
-  }, [ticket]);
+  }, [ticket, methodsRetry]);
   function apply(mail: EmailTicket) {
     const now = Date.now();
     setExpiresAt(
@@ -105,6 +126,8 @@ export default function RecoveryDialog({
     setResending(false);
     setBusy(true);
     setError("");
+    setCodeError("");
+    setCodeFailures(0);
     setValue("");
     try {
       const query = new URLSearchParams({
@@ -151,6 +174,8 @@ export default function RecoveryDialog({
         ),
       );
       setValue("");
+      setCodeError("");
+      setCodeFailures(0);
       setPassword("");
       setShowPassword(false);
       setResending(false);
@@ -173,9 +198,31 @@ export default function RecoveryDialog({
     }
   }
   async function confirm() {
-    if (busy || !value.trim() || !method) return;
+    if (busy || !method) return;
+    if (method === "code") {
+      if (!value.trim()) {
+        setError("");
+        setCodeError(t("security.codeRequired"));
+        setCodeFailures((n) => n + 1);
+        return;
+      }
+    } else {
+      if (!mail?.verification_id || (expiresAt > 0 && expiresAt <= Date.now())) {
+        setError("");
+        setCodeError(t("security.codeExpired"));
+        setCodeFailures((n) => n + 1);
+        return;
+      }
+      if (!/^\d{6}$/.test(value)) {
+        setError("");
+        setCodeError(t("security.codeRequired"));
+        setCodeFailures((n) => n + 1);
+        return;
+      }
+    }
     setBusy(true);
     setError("");
+    setCodeError("");
     try {
       const headers: Record<string, string> = {};
       if (login) headers["X-MFA-Ticket"] = login.ticket;
@@ -193,12 +240,7 @@ export default function RecoveryDialog({
             });
         }
       } else {
-        if (
-          !mail?.verification_id ||
-          (expiresAt > 0 && expiresAt <= Date.now()) ||
-          !/^\d{6}$/.test(value)
-        )
-          return;
+        if (!mail?.verification_id) return;
         body = {
           verification_id: mail.verification_id,
           verification_code: value,
@@ -213,15 +255,27 @@ export default function RecoveryDialog({
           });
         }
       }
-      await complete(
-        await jsonRequest<LoginResult>(path, "POST", body, {
-          auth: !login,
-          headers,
-          retry: false,
-        }),
-      );
+      const result = await jsonRequest<LoginResult>(path, "POST", body, {
+        auth: !login,
+        headers,
+        retry: false,
+      });
+      if (method === "email") {
+        setCodeVerified(true);
+        const controller = new AbortController();
+        cueAbort.current = controller;
+        await waitVerificationSuccessCue(controller.signal);
+        if (controller.signal.aborted) return;
+      }
+      await complete(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("errors.network"));
+      const msg = err instanceof Error ? err.message : t("errors.network");
+      if (needsPassword && isVerificationPasswordError(err)) {
+        setError(msg);
+      } else {
+        setCodeError(msg);
+        setCodeFailures((n) => n + 1);
+      }
     } finally {
       setBusy(false);
     }
@@ -237,15 +291,15 @@ export default function RecoveryDialog({
       showCloseButton={false}
     >
       <form
-        className="grid gap-4 p-6"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (showSend) void send();
           else void confirm();
         }}
       >
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="flex min-w-0 flex-1 items-center gap-3 text-base font-semibold text-gray-800 dark:text-white">
+        <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-4">
+          <h2 className="flex min-w-0 flex-1 items-center gap-3 text-lg font-semibold text-gray-800 dark:text-white">
             <span className="grid size-8.5 shrink-0 place-items-center rounded-md bg-brand-50 text-brand-500 dark:bg-brand-500/10 dark:text-brand-400">
               <ShieldCheckIcon aria-hidden="true" className="size-5" />
             </span>
@@ -261,150 +315,197 @@ export default function RecoveryDialog({
             <CloseLineIcon aria-hidden="true" className="size-5" />
           </button>
         </div>
-        {!method ? (
-          <div className="grid gap-2.5">
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              {t("security.chooseRecoveryMethod")}
-            </p>
-            {methods && methods.recovery_code !== false && (
-              <AuthMethodCard
-                title={t("security.useRecoveryCode")}
-                description={t("security.savedRecoveryHint")}
-                icon={<ShieldCheckIcon aria-hidden="true" className="size-5" />}
-                onClick={() => {
-                  setMethod("code");
-                  setValue("");
-                }}
-              />
-            )}
-            {methods?.email && allowEmail && (
-              <AuthMethodCard
-                title={t("security.resetByEmail")}
-                description={emailDestination}
-                icon={<MailIcon aria-hidden="true" className="size-5" />}
-                onClick={() => void chooseEmail()}
-              />
-            )}
-          </div>
-        ) : (
-          <>
-            {needsPassword && (
-              <div>
-                <Label htmlFor="recovery-password">
-                  {t("security.currentPassword")}
-                </Label>
-                <AuthPasswordInput
-                  id="recovery-password"
-                  autoComplete="current-password"
-                  disabled={busy}
-                  value={password}
-                  visible={showPassword}
-                  toggleVisibility={() =>
-                    setShowPassword((visible) => !visible)
-                  }
-                  onChange={(event) => {
-                    setPassword(event.target.value);
+        <div className="grid gap-4 px-6 pb-5.5">
+          {!method ? (
+            <div className="grid gap-2.5">
+              <p className="text-[13px] text-gray-500 dark:text-gray-400">
+                {t("security.chooseRecoveryMethod")}
+              </p>
+              {methods?.recovery_code !== false && (
+                <AuthMethodCard
+                  title={t("security.useRecoveryCode")}
+                  description={t("security.savedRecoveryHint")}
+                  icon={<ShieldCheckIcon aria-hidden="true" className="size-5" />}
+                  onClick={() => {
+                    setMethod("code");
+                    setValue("");
                     setError("");
+                    setCodeError("");
+                    setCodeFailures(0);
                   }}
                 />
-              </div>
-            )}
-            {showSend ? (
-              <AuthMethodCard
-                title={t("security.linkedEmail")}
-                description={address || emailDestination}
-                icon={<MailIcon aria-hidden="true" className="size-5" />}
-              />
-            ) : (
-              <div>
-                <Label htmlFor="recovery-code">
-                  {t(
-                    method === "code"
-                      ? "security.recoveryCode"
-                      : "security.code",
-                  )}
-                </Label>
-                {method === "code" ? (
-                  <Input
-                    id="recovery-code"
-                    name="recovery_code"
-                    autoComplete="off"
-                    autoFocus
-                    className="font-mono h-12! rounded-sm!"
-                    maxLength={128}
+              )}
+              {!methods && !methodsFailed ? (
+                <div
+                  aria-busy="true"
+                  className="h-16 rounded-lg bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800"
+                />
+              ) : (
+                methods?.email &&
+                allowEmail && (
+                  <AuthMethodCard
+                    title={t("security.resetByEmail")}
+                    description={emailDestination}
+                    icon={<MailIcon aria-hidden="true" className="size-5" />}
+                    onClick={() => void chooseEmail()}
+                  />
+                )
+              )}
+            </div>
+          ) : (
+            <>
+              {needsPassword && (
+                <div>
+                  <Label htmlFor="recovery-password">
+                    {t("security.currentPassword")}
+                  </Label>
+                  <AuthPasswordInput
+                    id="recovery-password"
+                    autoComplete="current-password"
                     disabled={busy}
-                    value={value}
+                    value={password}
+                    visible={showPassword}
+                    toggleVisibility={() =>
+                      setShowPassword((visible) => !visible)
+                    }
                     onChange={(event) => {
-                      setValue(event.target.value);
+                      setPassword(event.target.value);
                       setError("");
                     }}
                   />
-                ) : (
-                  <AuthVerificationCodeInput
-                    id="recovery-code"
-                    autoFocus
-                    disabled={busy || expired}
-                    value={value}
-                    error={!!error}
-                    onChange={(next) => {
-                      setValue(next);
-                      setError("");
-                    }}
-                  />
-                )}
-              </div>
-            )}
-            {method === "email" && !showSend && (
-              <>
-                <div className="flex items-baseline justify-between gap-2 text-sm text-gray-500 dark:text-gray-400">
-                  <span>
-                    {address
-                      ? t("security.sentToRecoveryEmail", { email: address })
-                      : t("security.sentToLinkedEmail")}
-                  </span>
-                  <button
-                    type="button"
-                    className="shrink-0 text-brand-500 hover:text-brand-600 disabled:text-gray-400 dark:hover:text-brand-400"
-                    disabled={busy || until > now}
-                    onClick={() => {
-                      setResending(true);
-                      setValue("");
-                      setError("");
-                    }}
-                  >
-                    {until > now
-                      ? t("security.resendInSeconds", {
-                          count: Math.ceil((until - now) / 1000),
-                        })
-                      : t("security.resend")}
-                  </button>
                 </div>
-                <p className="rounded-md border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800 dark:border-warning-800 dark:bg-warning-500/10 dark:text-warning-300">
-                  {t("security.resetAuthenticatorWarning")}
-                </p>
-              </>
-            )}
-          </>
-        )}
-        {method === "email" && !showSend && expired && (
-          <p
-            role="status"
-            className="text-sm text-error-600 dark:text-error-400"
-          >
-            {t("security.codeExpired")}
-          </p>
-        )}
-        {error && (
-          <p
-            role="alert"
-            className="text-sm text-error-600 dark:text-error-400"
-          >
-            {error}
-          </p>
-        )}
-        <div className="flex flex-wrap justify-end gap-2">
+              )}
+              {showSend ? (
+                <AuthMethodCard
+                  title={t("security.linkedEmail")}
+                  description={address || emailDestination}
+                  icon={<MailIcon aria-hidden="true" className="size-5" />}
+                />
+              ) : (
+                <div>
+                  {method === "email" ? (
+                    <div className="code-label-row mb-2 flex items-baseline justify-between gap-4">
+                      <Label htmlFor="recovery-code" className="mb-0 shrink-0">
+                        {t("security.code")}
+                      </Label>
+                      {address && (
+                        <span className="min-w-0 text-[13px] font-medium wrap-anywhere text-gray-500 dark:text-gray-400">
+                          {address}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <Label htmlFor="recovery-code">
+                      {t("security.recoveryCode")}
+                    </Label>
+                  )}
+                  {method === "code" ? (
+                    <>
+                      <div
+                        ref={recoveryControlRef}
+                        className={`recovery-code-control ${codeFailures > 0 ? "is-shaking" : ""}`}
+                      >
+                        <Input
+                          id="recovery-code"
+                          name="recovery_code"
+                          autoComplete="off"
+                          autoFocus
+                          className="font-mono h-12! rounded-sm!"
+                          maxLength={128}
+                          disabled={busy}
+                          error={!!codeError}
+                          aria-invalid={!!codeError || undefined}
+                          aria-describedby={
+                            codeError ? "recovery-code-error" : undefined
+                          }
+                          value={value}
+                          onChange={(event) => {
+                            setValue(event.target.value);
+                            setError("");
+                            setCodeError("");
+                            setCodeFailures(0);
+                          }}
+                        />
+                      </div>
+                      {codeError && (
+                        <span
+                          id="recovery-code-error"
+                          role="alert"
+                          className="sr-only"
+                        >
+                          {codeError}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <AuthVerificationCodeInput
+                      id="recovery-code"
+                      autoFocus
+                      disabled={busy || codeVerified || expired}
+                      value={value}
+                      error={!!codeError || expired}
+                      success={codeVerified}
+                      animationAttempt={codeFailures}
+                      hiddenHint
+                      hint={expired ? t("security.codeExpired") : codeError}
+                      onChange={(next) => {
+                        setValue(next);
+                        setError("");
+                        setCodeError("");
+                        setCodeFailures(0);
+                        setCodeVerified(false);
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+              {method === "email" && !showSend && (
+                <>
+                  <div className="flex justify-end text-[13px]">
+                    <button
+                      type="button"
+                      className="shrink-0 text-brand-500 hover:text-brand-600 disabled:text-gray-400 dark:hover:text-brand-400"
+                      disabled={busy || until > now}
+                      onClick={() => {
+                        if (login && !login.primaryPassword) {
+                          setResending(true);
+                          setValue("");
+                          setError("");
+                          setCodeError("");
+                          setCodeFailures(0);
+                          setCodeVerified(false);
+                          return;
+                        }
+                        void send();
+                      }}
+                    >
+                      {until > now
+                        ? t("security.resendInSeconds", {
+                            count: Math.ceil((until - now) / 1000),
+                          })
+                        : t("security.resend")}
+                    </button>
+                  </div>
+                  <p className="text-[13px] text-gray-500 dark:text-gray-400">
+                    {t("security.resetAuthenticatorWarning")}
+                  </p>
+                </>
+              )}
+            </>
+          )}
+          {error && (
+            <p
+              role="alert"
+              className="text-sm text-error-600 dark:text-error-400"
+            >
+              {error}
+            </p>
+          )}
+        </div>
+        <footer className="flex flex-wrap items-center justify-end gap-2.5 border-t border-gray-200 px-6 py-3.5 dark:border-gray-700">
           <Button
-            className="h-9 rounded-sm!"
+            size="compact"
+            className="h-9! rounded-sm!"
             type="button"
             variant="outline"
             disabled={busy}
@@ -416,14 +517,31 @@ export default function RecoveryDialog({
                 setShowPassword(false);
                 setValue("");
                 setError("");
+                setCodeError("");
+                setCodeFailures(0);
               }
             }}
           >
             {t(method ? "common.back" : "common.cancel")}
           </Button>
+          {!method && methodsFailed && (
+            <Button
+              size="compact"
+              className="h-9! rounded-sm!"
+              data-testid="recovery-retry-methods"
+              type="button"
+              onClick={() => {
+                setError("");
+                setMethodsRetry((count) => count + 1);
+              }}
+            >
+              {t("security.retry")}
+            </Button>
+          )}
           {method && (
             <Button
-              className="h-9 rounded-sm!"
+              size="compact"
+              className="h-9! rounded-sm!"
               type="submit"
               disabled={
                 busy ||
@@ -442,7 +560,7 @@ export default function RecoveryDialog({
                 : t("common.reset")}
             </Button>
           )}
-        </div>
+        </footer>
       </form>
     </Modal>
   );

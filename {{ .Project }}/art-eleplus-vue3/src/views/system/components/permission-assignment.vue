@@ -8,6 +8,7 @@
   import { $t } from '@/locales'
 
   import PermissionResourceEditor from './permission-resource-editor.vue'
+  import { filterGrantablePermissionCatalog } from './grantable-catalog'
   import { actionSelection, normalizeSelection, selectionFingerprint } from './permission-selection'
   import { actionResourceBindings, resolveResourceBindings } from './resource-catalog'
 
@@ -25,6 +26,7 @@
     validity: [string]
   }>()
   const formItem = Form.useInjectFormItemContext()
+  const rawCatalog = ref<PermissionCatalog>()
   const catalog = ref<PermissionCatalog>()
   const loading = ref(false)
   const failed = ref(false)
@@ -57,7 +59,9 @@
     failed.value = false
     forbidden.value = false
     try {
-      const document = await getPermissionCatalog('scopes,operations,resource_catalog')
+      const document = await getPermissionCatalog(
+        'scopes,enabled_scopes,operations,resource_catalog,grantable'
+      )
       const codes = [...new Set(props.value)]
       const actions = new Map<string, AssignmentAction>()
       // Hydrate the actual definitions in batches; role/user associations omit config.
@@ -87,15 +91,27 @@
           .filter((code) => actions.has(code))
           .flatMap((code) => actionSelection(document.resource_catalog, actions.get(code)!))
       )
-      catalog.value = document
-      original = selectionFingerprint(initial)
-      selection.value = props.bindings
+      const nextSelection = props.bindings
         ? normalizeSelection(document.resource_catalog, props.bindings)
         : initial
+      const filtered = filterGrantablePermissionCatalog(document, {
+        mode: 'assignment',
+        keepBindings: nextSelection
+      })
+      rawCatalog.value = document
+      catalog.value = filtered
+      original = selectionFingerprint(initial)
+      selection.value = nextSelection
       missingCodes.value = missing
       // Existing orphan references are removed only when the user saves the form.
       if (missing.length) emit('update:bindings', selection.value)
-      scope.value = selection.value[0]?.resource_key.split(':')[0] ?? document.scopes[0] ?? 'admin'
+      const availableScopes = filtered.enabled_scopes?.length
+        ? filtered.enabled_scopes
+        : filtered.scopes
+      const initialScope = selection.value
+        .map((binding) => binding.resource_key.split(':')[0] ?? '')
+        .find((candidate) => availableScopes.includes(candidate))
+      scope.value = initialScope ?? availableScopes[0] ?? 'admin'
     } catch (cause: any) {
       if (request !== generation) return
       catalog.value = undefined
@@ -109,7 +125,8 @@
   }
   function update(config: Parameters<typeof actionResourceBindings>[0]) {
     if (props.disabled || loading.value || failed.value || forbidden.value || !catalog.value) return
-    selection.value = normalizeSelection(catalog.value.resource_catalog, [
+    const normalizeBase = rawCatalog.value?.resource_catalog ?? catalog.value.resource_catalog
+    selection.value = normalizeSelection(normalizeBase, [
       ...selection.value.filter((binding) => !binding.resource_key.startsWith(`${scope.value}:`)),
       ...actionResourceBindings(config)
     ])

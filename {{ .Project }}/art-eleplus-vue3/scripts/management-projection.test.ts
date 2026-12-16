@@ -18,7 +18,7 @@ const fields = (options: Partial<Parameters<typeof managementListFields>[0]>) =>
 test('action matrices retain authorization config and derive business cells without raw rules', () => {
   assert.deepEqual(
     fields({ resource: 'action', view: 'matrix', visible: ['resource', 'menu', 'button'] }),
-    ['id', 'name', 'word', 'config']
+    ['id', 'name', 'word', 'config', 'manageable']
   )
   assert.deepEqual(
     fields({
@@ -27,7 +27,7 @@ test('action matrices retain authorization config and derive business cells with
       columns: [{ key: 'code' }, { key: 'group' }, { key: 'resource' }],
       visible: ['code']
     }),
-    ['id', 'name', 'word', 'config', 'code']
+    ['id', 'name', 'word', 'config', 'manageable', 'code']
   )
 })
 
@@ -39,7 +39,7 @@ test('user tables request only visible columns alongside the identification and 
       columns: [{ key: 'role', format: 'role' }, { key: 'action_codes' }, { key: 'login_count' }],
       visible: ['role', 'login_count']
     }),
-    ['id', 'username', 'code', 'status', 'metadata', 'role_summary', 'login_count']
+    ['id', 'username', 'code', 'status', 'metadata', 'manageable', 'role_summary', 'login_count']
   )
   assert.ok(
     fields({
@@ -56,6 +56,7 @@ test('role and group cards use lightweight summaries and bounded member previews
     'id',
     'name',
     'word',
+    'manageable',
     'action_summaries',
     'created_at',
     'updated_at'
@@ -65,6 +66,7 @@ test('role and group cards use lightweight summaries and bounded member previews
     'id',
     'name',
     'word',
+    'manageable',
     'action_summaries',
     'member_count',
     'member_preview',
@@ -79,7 +81,7 @@ test('role and group cards use lightweight summaries and bounded member previews
       columns: [{ key: 'users', format: 'users' }, { key: 'action_codes' }],
       visible: ['users']
     }),
-    ['id', 'name', 'word', 'member_count', 'member_preview']
+    ['id', 'name', 'word', 'manageable', 'member_count', 'member_preview']
   )
 })
 
@@ -93,7 +95,7 @@ test('delete controls do not fetch private associations outside the visible list
     canDelete: true,
     canDeleteSelected: true
   })
-  assert.deepEqual(selected, ['id', 'name', 'word'])
+  assert.deepEqual(selected, ['id', 'name', 'word', 'manageable'])
 })
 
 test('dictionary cards keep their values while hidden table values are not fetched', () => {

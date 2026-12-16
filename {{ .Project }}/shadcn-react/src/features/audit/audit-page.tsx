@@ -3,7 +3,9 @@ import { auditListFields } from '@/features/admin/field-selectors';
 import { useStatisticsWarning } from '@/features/admin/statistics-warning';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { Icons } from '@/components/icons';
 import { Fragment, useEffect, useRef, useState } from 'react';
@@ -179,11 +181,15 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
     setExpanded(false);
     a.related(field, value, false);
   }
+  function operationTypeText(operation?: string) {
+    if (!operation) return '—';
+    const key = `audit.operationTypes.${operation}`;
+    const translated = text(key);
+    return translated === key ? operation.replaceAll('_', ' ') : translated;
+  }
   function operationLabel(event: AuditEvent) {
     if (event.module === 'auth') {
-      return text(
-        event.operation ? `audit.operationTypes.${event.operation}` : 'audit.modules.auth'
-      );
+      return event.operation ? operationTypeText(event.operation) : text('audit.modules.auth');
     }
     const action =
       event.method === 'POST' ? 'create' : event.method === 'DELETE' ? 'remove' : 'update';
@@ -237,10 +243,31 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
           </div>
         </div>
         {a.detailLoading ? (
-          <div aria-busy='true' className='h-64 animate-pulse rounded bg-muted' />
+          <div aria-busy='true' className='space-y-4'>
+            <div className='space-y-2'>
+              <div className='flex items-center gap-2'>
+                <Skeleton className='h-5 w-36' />
+                <Skeleton className='h-6 w-16' />
+              </div>
+              <Skeleton className='h-4 w-32' />
+            </div>
+            <div className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-3'>
+              {Array.from({ length: 6 }, (_, index) => (
+                <Fragment key={index}>
+                  <Skeleton className='h-4 w-16' />
+                  <Skeleton className='h-4 w-3/4' />
+                </Fragment>
+              ))}
+            </div>
+            <Skeleton className='h-10 w-full' />
+            <Skeleton className='h-10 w-full' />
+          </div>
         ) : a.detailError ? (
-          <div role='alert'>
-            {text('audit.loadError')}
+          <div
+            role='alert'
+            className='flex items-center gap-3 rounded-lg border border-destructive/40 p-3'
+          >
+            <span>{text('audit.loadError')}</span>
             <AButton onClick={a.retryDetail}>{text('audit.retry')}</AButton>
           </div>
         ) : event ? (
@@ -255,18 +282,20 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                 <span
                   className={
                     event.outcome === 'mfa_challenge'
-                      ? 'rounded bg-amber-500/10 px-2 py-1 text-sm text-amber-600'
+                      ? 'rounded bg-amber-500/10 px-2 py-1 text-sm whitespace-nowrap text-amber-600 dark:text-amber-400'
                       : event.status < 400
-                        ? 'rounded bg-blue-500/10 px-2 py-1 text-sm text-blue-600'
-                        : 'rounded bg-red-500/10 px-2 py-1 text-sm text-red-600'
+                        ? 'rounded bg-primary/10 px-2 py-1 text-sm whitespace-nowrap text-primary'
+                        : 'rounded bg-destructive/10 px-2 py-1 text-sm whitespace-nowrap text-destructive'
                   }
                 >
                   {resultLabel(event)}
                 </span>
               </div>
-              <time className={mutedClass}>{adminDate(event.occurred_at, timezone)}</time>
+              <time className={cn(mutedClass, 'whitespace-nowrap tabular-nums')}>
+                {adminDate(event.occurred_at, timezone)}
+              </time>
             </div>
-            <dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 break-words text-sm'>
+            <dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 break-words text-sm [&_dt]:whitespace-nowrap'>
               {!isLogin && event.step_up_fingerprint && (
                 <>
                   <dt className={mutedClass}>{text('audit.verificationFingerprint')}</dt>
@@ -279,7 +308,9 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                   {event.step_up_verified_at && (
                     <>
                       <dt className={mutedClass}>{text('audit.verifiedAt')}</dt>
-                      <dd>{adminDate(event.step_up_verified_at, timezone)}</dd>
+                      <dd className='whitespace-nowrap tabular-nums'>
+                        {adminDate(event.step_up_verified_at, timezone)}
+                      </dd>
                     </>
                   )}
                 </>
@@ -289,9 +320,9 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
               <dt className={mutedClass}>{text('audit.module')}</dt>
               <dd>{event.module === 'auth' ? 'auth' : text(`audit.modules.${event.module}`)}</dd>
               <dt className={mutedClass}>{text('audit.httpStatus')}</dt>
-              <dd>{event.status}</dd>
+              <dd className='tabular-nums'>{event.status}</dd>
               <dt className={mutedClass}>{text('audit.duration_ms')}</dt>
-              <dd>{event.duration_ms} ms</dd>
+              <dd className='whitespace-nowrap tabular-nums'>{event.duration_ms} ms</dd>
               <dt className={mutedClass}>{text('audit.ip')}</dt>
               <dd>{event.ip || '—'}</dd>
               <dt className={mutedClass}>{text('audit.client')}</dt>
@@ -299,7 +330,7 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
               {!isLogin && (
                 <>
                   <dt className={mutedClass}>{text('audit.operationType')}</dt>
-                  <dd>{event.operation ? text(`audit.operationTypes.${event.operation}`) : '—'}</dd>
+                  <dd>{operationTypeText(event.operation)}</dd>
                   <dt className={mutedClass}>{text('audit.resourceType')}</dt>
                   <dd>
                     {event.resource_type ? text(`audit.modules.${event.resource_type}`) : '—'}
@@ -467,8 +498,8 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
           {exportError && <p role='alert'>{text('audit.exportError')}</p>}
           <section data-testid='audit-metrics' className={panelClass}>
             {showOverviewWarning && (
-              <div role='alert' className='my-3'>
-                {text('audit.loadError')}
+              <div role='alert' className='my-3 flex items-center gap-3'>
+                <span>{text('audit.loadError')}</span>
                 <AButton onClick={a.refresh}>{text('audit.retry')}</AButton>
               </div>
             )}
@@ -499,7 +530,7 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                 <div
                   data-testid='audit-metric'
                   key={label}
-                  className='border-e px-3 py-1 last:border-e-0'
+                  className='px-3 py-1 xl:border-e xl:last:border-e-0'
                 >
                   <span className={mutedClass}>{text(`audit.${label}`)}</span>
                   <strong className='mt-2 block text-2xl tabular-nums'>
@@ -516,9 +547,17 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                           a.setSelectedID(undefined);
                         }}
                       >
-                        {a.overviewLoading || a.overviewError ? '—' : value}
+                        {a.overviewLoading ? (
+                          <Skeleton className='h-8 w-16' />
+                        ) : a.overviewError ? (
+                          '—'
+                        ) : (
+                          value
+                        )}
                       </button>
-                    ) : a.overviewLoading || a.overviewError ? (
+                    ) : a.overviewLoading ? (
+                      <Skeleton className='h-8 w-16' />
+                    ) : a.overviewError ? (
                       '—'
                     ) : (
                       value
@@ -527,12 +566,12 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                   {label === 'successRate' && (
                     <div
                       className={cn(
-                        'mt-2 h-1 max-w-[150px] overflow-hidden rounded bg-red-500/60',
+                        'mt-2 h-1 max-w-[150px] overflow-hidden rounded bg-destructive/50',
                         (a.overviewLoading || a.overviewError || value === '—') && 'invisible'
                       )}
                     >
                       <div
-                        className='h-full bg-blue-500'
+                        className='h-full bg-primary'
                         style={{ width: `${summary?.success_rate ?? 0}%` }}
                       />
                     </div>
@@ -592,15 +631,30 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                 <div
                   aria-label={text('audit.activityLoading')}
                   aria-busy='true'
-                  className='h-64 animate-pulse rounded bg-muted'
-                />
+                  className='flex h-64 flex-col justify-between gap-3 rounded-lg border border-dashed p-4'
+                >
+                  <div className='flex flex-1 items-end gap-2'>
+                    {Array.from({ length: 12 }, (_, index) => (
+                      <Skeleton
+                        key={index}
+                        className='flex-1 rounded-t'
+                        style={{ height: `${25 + ((index * 23) % 65)}%` }}
+                      />
+                    ))}
+                  </div>
+                  <div className='flex justify-between gap-2'>
+                    {Array.from({ length: 6 }, (_, index) => (
+                      <Skeleton key={index} className='h-3 w-12' />
+                    ))}
+                  </div>
+                </div>
               ) : kind === 'login' && view === 'heat' ? (
                 <div
                   ref={heatRoot}
                   role='group'
                   aria-label={text('audit.heatmap')}
                   aria-busy={a.overviewLoading}
-                  className={cn('grid gap-1.5', a.overviewLoading && 'animate-pulse')}
+                  className={cn('grid gap-1.5', a.overviewLoading && 'motion-safe:animate-pulse')}
                   style={{
                     gridTemplateColumns: `repeat(${a.days === 7 ? 24 : 6},minmax(0,1fr))`,
                     minHeight: a.days === 1 ? 420 : 300
@@ -608,10 +662,8 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                 >
                   {a.heatCells.map((cell, index) => {
                     const abnormal = !a.result && cell.failed > cell.count - cell.failed;
-                    const color =
-                      a.result === 'failure' || abnormal
-                        ? 'var(--color-red-700)'
-                        : 'var(--color-blue-700)';
+                    const isFailureTone = a.result === 'failure' || abnormal;
+                    const color = isFailureTone ? 'var(--destructive)' : 'var(--primary)';
                     const intensity = cell.count
                       ? abnormal
                         ? 28 + (cell.failed / cell.count - 0.5) * 120
@@ -646,7 +698,12 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                           className='min-h-6 min-w-0 rounded border text-xs aria-pressed:ring-2 aria-pressed:ring-current disabled:opacity-30'
                           style={{
                             backgroundColor: `color-mix(in srgb, ${color} ${intensity >= 60 ? Math.max(85, intensity) : intensity}%, var(--background))`,
-                            color: intensity >= 60 ? 'var(--color-white)' : 'var(--foreground)'
+                            color:
+                              intensity >= 60
+                                ? isFailureTone
+                                  ? 'var(--destructive-foreground)'
+                                  : 'var(--primary-foreground)'
+                                : 'var(--foreground)'
                           }}
                           onClick={() => a.selectCell(cell)}
                           onKeyDown={(event) => {
@@ -770,55 +827,83 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                   <div>
                     <span className={mutedClass}>{text('audit.loginEvents')}</span>
                     <strong className='mt-2 block text-2xl tabular-nums'>
-                      {context?.total ?? '—'}
+                      {a.scopeLoading || (a.overviewLoading && !context) ? (
+                        <Skeleton className='h-8 w-14' />
+                      ) : (
+                        (context?.total ?? '—')
+                      )}
                     </strong>
                   </div>
                   <div>
                     <span className={mutedClass}>{text('audit.failed')}</span>
                     <strong className='mt-2 block text-2xl tabular-nums'>
-                      {context?.failed ?? '—'}
+                      {a.scopeLoading || (a.overviewLoading && !context) ? (
+                        <Skeleton className='h-8 w-14' />
+                      ) : (
+                        (context?.failed ?? '—')
+                      )}
                     </strong>
                   </div>
                 </div>
-                {ranks.map((rank) => (
-                  <section
-                    key={rank.key}
-                    className='mt-4 grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3'
-                  >
-                    <div className='flex size-8 items-center justify-center rounded-full bg-muted'>
-                      <rank.icon aria-hidden='true' className='size-4' />
-                    </div>
-                    <div>
-                      <h3 className='mb-2 flex items-center justify-between gap-2 text-sm font-semibold'>
-                        {text(`audit.${rank.title}`)}
-                        <small className='text-xs font-normal text-muted-foreground'>
-                          {text('audit.topEntries', { count: 10 })}
-                        </small>
-                      </h3>
-                      <div aria-busy={a.scopeLoading} className='h-24 space-y-1 overflow-y-auto'>
-                        {(rank.rows ?? []).slice(0, 10).map((row) => (
-                          <button
-                            type='button'
-                            key={row.name}
-                            aria-pressed={a.exact[rank.field] === row.name}
-                            className='flex min-h-6 w-full justify-between gap-2 rounded p-1 text-start text-sm hover:bg-muted'
-                            onClick={() => a.related(rank.field, row.name)}
-                          >
-                            <span className='min-w-0 break-words'>
-                              {row.name || text('audit.anonymous')}
-                            </span>
-                            <strong>{rank.key === 'accounts' ? row.failed : row.total}</strong>
-                          </button>
-                        ))}
-                        {!rank.rows?.length && (
-                          <p className={mutedClass}>
-                            {text(rank.key === 'accounts' ? 'audit.noFailures' : 'audit.empty')}
-                          </p>
-                        )}
+                {ranks.map((rank) => {
+                  const rankLoading = a.scopeLoading || (a.overviewLoading && !context);
+                  return (
+                    <section
+                      key={rank.key}
+                      className='mt-4 grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3'
+                    >
+                      <div className='flex size-8 items-center justify-center rounded-full bg-muted'>
+                        <rank.icon aria-hidden='true' className='size-4' />
                       </div>
-                    </div>
-                  </section>
-                ))}
+                      <div>
+                        <h3 className='mb-2 flex items-center justify-between gap-2 text-sm font-semibold'>
+                          {text(`audit.${rank.title}`)}
+                          <small className='text-xs font-normal text-muted-foreground'>
+                            {text('audit.topEntries', { count: 10 })}
+                          </small>
+                        </h3>
+                        <div aria-busy={rankLoading} className='h-24 space-y-1 overflow-y-auto'>
+                          {rankLoading ? (
+                            Array.from({ length: 3 }, (_, index) => (
+                              <div
+                                key={index}
+                                aria-hidden='true'
+                                className='flex items-center justify-between gap-2 p-1'
+                              >
+                                <Skeleton className='h-4 w-28' />
+                                <Skeleton className='h-4 w-8' />
+                              </div>
+                            ))
+                          ) : (
+                            <>
+                              {(rank.rows ?? []).slice(0, 10).map((row) => (
+                                <button
+                                  type='button'
+                                  key={row.name}
+                                  aria-pressed={a.exact[rank.field] === row.name}
+                                  className='flex min-h-6 w-full justify-between gap-2 rounded p-1 text-start text-sm hover:bg-muted'
+                                  onClick={() => a.related(rank.field, row.name)}
+                                >
+                                  <span className='min-w-0 break-words'>
+                                    {row.name || text('audit.anonymous')}
+                                  </span>
+                                  <strong className='shrink-0 tabular-nums'>
+                                    {rank.key === 'accounts' ? row.failed : row.total}
+                                  </strong>
+                                </button>
+                              ))}
+                              {!rank.rows?.length && (
+                                <p className={mutedClass}>
+                                  {text(rank.key === 'accounts' ? 'audit.noFailures' : 'audit.empty')}
+                                </p>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </section>
+                  );
+                })}
               </section>
             )}
           </div>
@@ -861,16 +946,19 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
               }}
             >
               <div className='relative flex w-full items-center gap-2 sm:w-[410px]'>
-                <label htmlFor={'audit-' + kind + '-search'} className={cn(mutedClass, 'shrink-0')}>
+                <label
+                  htmlFor={'audit-' + kind + '-search'}
+                  className={cn(mutedClass, 'shrink-0 whitespace-nowrap')}
+                >
                   {text('audit.search')}
                 </label>
-                <input
+                <Input
                   id={'audit-' + kind + '-search'}
                   aria-controls={'audit-' + kind + '-suggestions'}
                   role='combobox'
                   aria-autocomplete='list'
                   aria-expanded={suggestOpen && (a.suggestions.length > 0 || a.history.length > 0)}
-                  className='h-8 min-w-0 flex-1 rounded-lg border bg-transparent px-2'
+                  className='min-w-0 flex-1'
                   placeholder={text('audit.searchHint')}
                   value={a.draft}
                   onFocus={() => setSuggestOpen(true)}
@@ -943,7 +1031,9 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
               </div>
               {kind === 'operation' && (
                 <label className='flex items-center gap-2'>
-                  <span className={mutedClass}>{text('audit.module')}</span>
+                  <span className={cn(mutedClass, 'shrink-0 whitespace-nowrap')}>
+                    {text('audit.module')}
+                  </span>
                   <ASelect
                     label={text('audit.module')}
                     value={a.module}
@@ -970,7 +1060,9 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                 </label>
               )}
               <label className='flex items-center gap-2'>
-                <span className={mutedClass}>{text('audit.status')}</span>
+                <span className={cn(mutedClass, 'shrink-0 whitespace-nowrap')}>
+                  {text('audit.status')}
+                </span>
                 <ASelect
                   label={text('audit.status')}
                   value={a.result}
@@ -984,10 +1076,14 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                   }))}
                 />
               </label>
-              <div className='ms-auto flex gap-2'>
-                {access.reset && <AButton onClick={a.reset}>{text('audit.reset')}</AButton>}
+              <div className='ms-auto flex items-center gap-2'>
+                {access.reset && (
+                  <Button type='button' variant='outline' onClick={a.reset}>
+                    {text('audit.reset')}
+                  </Button>
+                )}
                 {access.query && (
-                  <Button type='submit' size='sm' aria-busy={a.loading}>
+                  <Button type='submit' aria-busy={a.loading}>
                     {text('audit.search')}
                   </Button>
                 )}
@@ -1015,41 +1111,43 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                     label: text(`audit.${['timeFirst', 'failureFirst', 'byDuration'][index]}`)
                   }))}
                 />
-                <AuditTableTools
-                  columns={optionalColumns.map((key) => ({ key, title: text(`audit.${key}`) }))}
-                  visible={visibleColumns}
-                  onVisible={setVisibleColumns}
-                  density={density}
-                  onDensity={setDensity}
-                  style={tableStyle}
-                  onStyle={setTableStyle}
-                  fullscreen={fullscreen}
-                  onFullscreen={() => setFullscreen((value) => !value)}
-                  canRefresh={access.refresh}
-                  refresh={a.refresh}
-                  loading={a.loading || a.overviewLoading}
-                />
+                <div className='flex items-center gap-1.5'>
+                  <AuditTableTools
+                    columns={optionalColumns.map((key) => ({ key, title: text(`audit.${key}`) }))}
+                    visible={visibleColumns}
+                    onVisible={setVisibleColumns}
+                    density={density}
+                    onDensity={setDensity}
+                    style={tableStyle}
+                    onStyle={setTableStyle}
+                    fullscreen={fullscreen}
+                    onFullscreen={() => setFullscreen((value) => !value)}
+                    canRefresh={access.refresh}
+                    refresh={a.refresh}
+                    loading={a.loading || a.overviewLoading}
+                  />
+                </div>
               </div>
               {a.error && (
-                <p role='alert'>
-                  {text('audit.loadError')}
+                <div role='alert' className='mb-3 flex items-center gap-3'>
+                  <span>{text('audit.loadError')}</span>
                   <AButton onClick={a.refresh}>{text('audit.retry')}</AButton>
-                </p>
+                </div>
               )}
               <div className='min-w-0'>
                 <div
                   className='overflow-auto rounded border'
-                  style={{ height: fullscreen ? 'max(300px, calc(100vh - 320px))' : 660 }}
+                  style={{ maxHeight: fullscreen ? 'max(300px, calc(100vh - 320px))' : 660 }}
                   aria-busy={a.loading}
                 >
                   <table data-testid='audit-record-table' className='w-full text-sm'>
-                    <thead className={tableStyle.sticky ? 'sticky top-0 bg-card' : 'bg-card'}>
+                    <thead className={tableStyle.sticky ? 'sticky top-0 z-10 bg-card' : 'bg-card'}>
                       <tr>
                         {columns.map((key) => (
                           <th
                             className={cn(
                               padding,
-                              'text-start font-medium',
+                              'text-start font-medium whitespace-nowrap',
                               tableStyle.bordered ? 'border' : ''
                             )}
                             key={key}
@@ -1065,7 +1163,7 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                             <tr key={i} aria-hidden='true'>
                               {columns.map((key) => (
                                 <td key={key} className={padding} aria-hidden='true'>
-                                  <div className='h-5 animate-pulse rounded bg-muted' />
+                                  <Skeleton className='h-5 w-full' />
                                 </td>
                               ))}
                             </tr>
@@ -1102,7 +1200,7 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                                   {key === 'occurred_at' ? (
                                     <>
                                       <time
-                                        className='whitespace-nowrap'
+                                        className='whitespace-nowrap tabular-nums'
                                         dateTime={new Date(row.occurred_at).toISOString()}
                                       >
                                         {adminDate(row.occurred_at, timezone)}
@@ -1125,16 +1223,19 @@ export default function AuditPage({ kind }: { kind: 'login' | 'operation' }) {
                                   ) : key === 'client' ? (
                                     clientLabel(row.user_agent) || text('audit.otherClient')
                                   ) : key === 'duration_ms' ? (
-                                    `${row.duration_ms} ms`
+                                    <span className='whitespace-nowrap tabular-nums'>
+                                      {row.duration_ms} ms
+                                    </span>
                                   ) : key === 'status' ? (
                                     <span
-                                      className={
+                                      className={cn(
+                                        'whitespace-nowrap',
                                         row.outcome === 'mfa_challenge'
-                                          ? 'text-amber-600'
+                                          ? 'text-amber-600 dark:text-amber-400'
                                           : row.status < 400
-                                            ? 'text-blue-600'
-                                            : 'text-red-600'
-                                      }
+                                            ? 'text-blue-600 dark:text-blue-400'
+                                            : 'text-red-600 dark:text-red-400'
+                                      )}
                                     >
                                       {resultLabel(row)}
                                     </span>
@@ -1229,7 +1330,7 @@ function Highlight({ value, query }: { value: string; query: string }) {
   ) : (
     <>
       {value.slice(0, index)}
-      <mark className='bg-transparent text-red-600'>
+      <mark className='bg-transparent text-red-600 dark:text-red-400'>
         {value.slice(index, index + query.trim().length)}
       </mark>
       {value.slice(index + query.trim().length)}

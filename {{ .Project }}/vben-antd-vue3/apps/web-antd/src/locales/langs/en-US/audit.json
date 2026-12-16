@@ -64,8 +64,13 @@
     "action": "Actions",
     "user-group": "User groups",
     "dictionary": "Dictionaries",
+    "mail-template": "Mail templates",
+    "metadata": "Metadata",
     "msg": "Messages",
-    "session": "Session"
+    "session": "Session",
+    "catalog": "Catalog",
+    "developer": "Developer",
+    "audit": "Audit"
   },
   "loginActivity": "Login activity",
   "operationActivity": "Operation activity",
@@ -147,6 +152,7 @@
   "operationTypes": {
     "create": "Create",
     "update": "Update",
+    "update_profile": "Update profile",
     "delete": "Delete",
     "register": "Register",
     "request_email_unlink": "Request email unlink message",

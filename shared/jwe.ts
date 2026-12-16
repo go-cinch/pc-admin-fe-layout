@@ -1,5 +1,8 @@
 export type CredentialPurpose =
   | 'email_bind'
+  | 'email_change'
+  | 'email_change_verify'
+  | 'email_recovery'
   | 'email_unbind'
   | 'login'
   | 'password_change'
@@ -22,6 +25,9 @@ export type EncryptedCredentialParams = {
 
 export const CREDENTIAL_TYPES: Record<CredentialPurpose, string> = {
   email_bind: 'email-bind+jwe',
+  email_change: 'email-change+jwe',
+  email_change_verify: 'email-change-verify+jwe',
+  email_recovery: 'email-recovery+jwe',
   email_unbind: 'email-unbind+jwe',
   login: 'login+jwe',
   password_change: 'password+jwe',
@@ -34,7 +40,9 @@ export const CREDENTIAL_TYPES: Record<CredentialPurpose, string> = {
 export function isAuthenticatedCredentialPurpose(
   purpose: CredentialPurpose,
 ): boolean {
-  return purpose !== 'login' && purpose !== 'register';
+  return (
+    purpose !== 'login' && purpose !== 'register' && purpose !== 'email_recovery'
+  );
 }
 
 export function normalizeCredentialPayload(

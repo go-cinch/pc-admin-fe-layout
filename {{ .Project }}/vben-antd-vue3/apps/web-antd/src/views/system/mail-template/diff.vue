@@ -488,6 +488,14 @@ onBeforeUnmount(() => {
   color: #15803d;
 }
 
+:global(.dark .comparison-row .removed .line-sign) {
+  color: #f87171;
+}
+
+:global(.dark .comparison-row .added .line-sign) {
+  color: #4ade80;
+}
+
 .blank {
   background: hsl(var(--muted) / 50%);
 }

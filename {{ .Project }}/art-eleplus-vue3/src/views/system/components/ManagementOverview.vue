@@ -1,5 +1,6 @@
 <script setup lang="ts">
   import { useStatisticsWarning } from '@/utils/admin/statistics-warning'
+  import { vSkeleton } from '@/directives/skeleton'
   import { computed, ref, watch, onBeforeUnmount } from 'vue'
   import { $t, catalogLabel } from '@/locales'
   import { catalogGroupWords } from '@/locales/catalog'
@@ -117,7 +118,7 @@
   const distributionGroups = computed(() => {
     // Catalog refreshes can change names without changing the summary's raw keys.
     void catalogGroupWords()
-    return (summary.value?.groups ?? []).map((group) => ({
+    const mapped = (summary.value?.groups ?? []).map((group) => ({
       ...group,
       label: group.name
         ? props.resource === 'user-group'
@@ -125,6 +126,16 @@
           : catalogLabel('groups', group.name)
         : text('ungrouped')
     }))
+    if (props.resource === 'user-group') return mapped
+    const labelCounts = new Map<string, number>()
+    for (const item of mapped) {
+      labelCounts.set(item.label, (labelCounts.get(item.label) ?? 0) + 1)
+    }
+    return mapped.map((item) =>
+      (labelCounts.get(item.label) ?? 0) > 1 && item.name && item.name !== item.label
+        ? { ...item, label: `${item.label} (${item.name})` }
+        : item
+    )
   })
   const groupKey = computed(() => (props.resource === 'role' ? 'groups_all' : 'groups_exact'))
   const groups = computed<string[]>(() => {
@@ -160,6 +171,13 @@
       : [...groups.value, group.name]
     emit('filter', { [groupKey.value]: next.length ? JSON.stringify(next) : undefined })
   }
+  const showDateTick = (index: number, length: number) => {
+    if (length <= 1 || index === 0 || index === length - 1) return true
+    const step = days.value >= 30 ? 6 : 2
+    const minTailGap = days.value >= 30 ? 4 : 2
+    return index % step === 0 && length - 1 - index >= minTailGap
+  }
+  const trendSkeletonHeights = [34, 62, 48, 78, 52, 86, 40, 68, 58, 74, 44, 82, 50, 64]
   const showWarning = useStatisticsWarning(error)
 </script>
 
@@ -177,10 +195,10 @@
     <div v-else-if="resource === 'user'" class="overview-grid user-grid">
       <ElCard shadow="never" class="overview-panel status-panel">
         <h2>{{ text('accountStatus') }}</h2>
-        <div class="status-layout">
+        <div v-skeleton="loading" class="status-layout">
           <div class="status-donut" :style="{ background: donut }">
             <div class="donut-value">
-              <strong data-testid="management-stat-total">{{ loading ? '—' : total }}</strong>
+              <strong data-testid="management-stat-total">{{ total }}</strong>
               <span>{{ text('userTotal') }}</span>
             </div>
           </div>
@@ -199,9 +217,7 @@
             >
               <i :style="{ background: item.color }" />
               <span>{{ $t('system.status.' + item.key) }}</span>
-              <strong :data-testid="'management-stat-' + item.key">{{
-                loading ? '—' : count(item.key)
-              }}</strong>
+              <strong :data-testid="'management-stat-' + item.key">{{ count(item.key) }}</strong>
               <small>{{ percent(item.key).toFixed(1) }}%</small>
             </button>
           </div>
@@ -219,14 +235,14 @@
             />
           </ElSelect>
         </div>
-        <div class="trend-metrics">
+        <div v-skeleton="loading" class="trend-metrics">
           <div>
-            <strong data-testid="management-stat-new-users">{{ loading ? '—' : newUsers }}</strong>
+            <strong data-testid="management-stat-new-users">{{ newUsers }}</strong>
             <span>{{ text('newUsers') }}</span>
           </div>
           <div>
             <strong data-testid="management-stat-recent-logged-in-users">
-              {{ loading ? '—' : count('recent_logged_in_users') }}
+              {{ count('recent_logged_in_users') }}
             </strong>
             <span>{{ text('recentLoginUsers') }}</span>
           </div>
@@ -249,11 +265,31 @@
             ><span>0</span></div
           >
           <div class="trend-viewport">
-            <div v-if="!summary && loading" class="trend-plot">
-              <ElSkeleton animated :rows="3" />
+            <div
+              v-if="!summary && loading"
+              class="trend-plot trend-plot-skeleton"
+              :style="{ '--trend-days': days }"
+              aria-hidden="true"
+            >
+              <div v-for="idx in days" :key="idx" class="trend-day">
+                <div class="trend-bars">
+                  <span
+                    class="trend-bar-placeholder"
+                    :style="{ height: trendSkeletonHeights[idx % trendSkeletonHeights.length] + '%' }"
+                  />
+                  <span
+                    class="trend-bar-placeholder"
+                    :style="{
+                      height: trendSkeletonHeights[(idx + 5) % trendSkeletonHeights.length] + '%'
+                    }"
+                  />
+                </div>
+                <span class="trend-date">&nbsp;</span>
+              </div>
             </div>
             <div
               v-else
+              v-skeleton="loading"
               class="trend-plot"
               :style="{ '--trend-days': summary?.trend.length || days }"
               data-testid="management-user-trend"
@@ -302,10 +338,7 @@
                 </div>
                 <span class="trend-date">
                   {{
-                    index % (days === 30 ? 5 : 2) === 0 ||
-                    index === (summary?.trend.length ?? 0) - 1
-                      ? day.date.slice(5)
-                      : ''
+                    showDateTick(index, summary?.trend.length ?? 0) ? day.date.slice(5) : ''
                   }}
                 </span>
               </div>
@@ -319,6 +352,7 @@
         <h2>{{ text(resource === 'role' ? 'roleDistribution' : 'membersByGroup') }}</h2>
         <div
           v-if="distributionGroups.length"
+          v-skeleton="loading"
           class="group-bars"
           data-testid="management-group-distribution"
         >
@@ -341,23 +375,31 @@
             :data-testid="resource === 'role' ? 'management-role-group' : undefined"
             @click="groupFilter(group)"
           >
-            <span>{{ group.label }}</span>
+            <span :title="group.label">{{ group.label }}</span>
             <span class="group-track"
               ><i :style="{ width: (100 * group.count) / groupMaximum + '%' }"
             /></span>
             <strong>{{ group.count }}</strong>
           </button>
         </div>
-        <ElSkeleton v-else-if="loading" animated :rows="3" />
+        <div v-else-if="loading" class="group-bars group-bars-skeleton" aria-hidden="true">
+          <div v-for="idx in 4" :key="idx" class="group-bar-skeleton-row">
+            <ElSkeleton animated style="display: contents">
+              <template #template>
+                <ElSkeletonItem variant="text" style="width: 72%; height: 14px" />
+                <ElSkeletonItem variant="rect" style="width: 100%; height: 6px; border-radius: 4px" />
+                <ElSkeletonItem variant="text" style="width: 24px; height: 14px; justify-self: end" />
+              </template>
+            </ElSkeleton>
+          </div>
+        </div>
         <ElEmpty v-else :description="text('noSummary')" :image-size="42" />
       </ElCard>
       <ElCard shadow="never" class="overview-panel">
         <h2>{{ text(resource === 'role' ? 'roleOverview' : 'groupOverview') }}</h2>
-        <div class="summary-metrics">
+        <div v-skeleton="loading" class="summary-metrics">
           <div v-for="metric in roleMetrics" :key="metric.key">
-            <strong :data-testid="'management-stat-' + metric.key">{{
-              loading ? '—' : metric.count
-            }}</strong>
+            <strong :data-testid="'management-stat-' + metric.key">{{ metric.count }}</strong>
             <button
               type="button"
               :disabled="loading || !canQuery"
@@ -370,7 +412,7 @@
           </div>
           <div v-if="resource === 'user-group'">
             <strong data-testid="management-stat-empty-groups">{{
-              loading ? '—' : count('empty_groups')
+              count('empty_groups')
             }}</strong>
             <button
               type="button"
@@ -386,17 +428,15 @@
       </ElCard>
     </div>
     <ElCard v-else-if="resource === 'action'" shadow="never" class="overview-panel">
-      <div class="summary-metrics">
+      <div v-skeleton="loading" class="summary-metrics">
         <div v-for="metric in actionMetrics" :key="metric.key">
           <span>{{ metric.label }}</span>
-          <strong :data-testid="'management-stat-' + metric.key">{{
-            loading ? '—' : metric.count
-          }}</strong>
+          <strong :data-testid="'management-stat-' + metric.key">{{ metric.count }}</strong>
         </div>
       </div>
     </ElCard>
     <ElCard v-else-if="resource === 'whitelist'" shadow="never" class="overview-panel">
-      <div class="summary-metrics">
+      <div v-skeleton="loading" class="summary-metrics">
         <div
           v-for="item in [
             { key: 'all', label: text('all'), count: total, value: undefined },
@@ -410,9 +450,7 @@
           ]"
           :key="item.key"
         >
-          <strong :data-testid="'management-stat-' + item.key">{{
-            loading ? '—' : item.count
-          }}</strong>
+          <strong :data-testid="'management-stat-' + item.key">{{ item.count }}</strong>
           <button
             type="button"
             :aria-pressed="filters.category === item.value"
@@ -539,15 +577,23 @@
     border-radius: 50%;
   }
 
+  .status-legend button > span {
+    white-space: nowrap;
+  }
+
   .status-legend strong {
     margin-inline-start: auto;
     font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
     color: var(--el-text-color-primary);
   }
 
   .status-legend small {
     min-width: 38px;
     font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
     text-align: end;
   }
 
@@ -654,14 +700,38 @@
   .trend-viewport {
     flex: 1;
     min-width: 0;
-    overflow: auto;
+    overflow: hidden;
   }
 
   .trend-plot {
     display: grid;
-    grid-template-columns: repeat(var(--trend-days, 1), minmax(22px, 1fr));
-    gap: 4px;
+    grid-template-columns: repeat(var(--trend-days, 1), minmax(0, 1fr));
+    gap: 2px;
     min-height: 130px;
+  }
+
+  .trend-bar-placeholder {
+    align-self: flex-end;
+    width: min(80%, 10px);
+    background: var(--el-fill-color-darker, rgba(148, 163, 184, 0.28));
+    border-radius: 3px 3px 0 0;
+    animation: overview-pulse 1.5s ease-in-out infinite;
+  }
+
+  @keyframes overview-pulse {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 0.85;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .trend-bar-placeholder {
+      animation: none;
+    }
   }
 
   .trend-day {
@@ -701,7 +771,9 @@
   }
 
   .trend-date {
+    display: block;
     font-size: 10px;
+    line-height: 1.5;
     color: var(--el-text-color-secondary);
     white-space: nowrap;
   }
@@ -713,14 +785,23 @@
     overflow: auto;
   }
 
-  .group-bars button {
+  .group-bars button,
+  .group-bar-skeleton-row {
     display: grid;
     grid-template-columns: minmax(105px, 1fr) minmax(40px, 2fr) minmax(24px, auto);
+    align-items: center;
+    gap: 8px;
     min-width: 0;
   }
 
+  .group-bar-skeleton-row {
+    padding: 6px;
+  }
+
   .group-bars button > span:first-child {
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .group-track,

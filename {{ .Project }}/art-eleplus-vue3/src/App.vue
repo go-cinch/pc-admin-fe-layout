@@ -7,14 +7,45 @@
       shadow: 'never'
     }"
   >
-    <main v-if="userStore.restoreUnavailable" class="session-restore" role="alert">
-      <ElResult icon="warning" :title="$t('gate.restoreUnavailable')">
-        <template #extra
-          ><ElButton type="primary" @click="retryRestore">{{
-            $t('mailTemplate.retry')
-          }}</ElButton></template
-        >
-      </ElResult>
+    <main
+      v-if="userStore.restoreUnavailable"
+      class="session-recovery-shell"
+      role="alert"
+      data-testid="session-recovery"
+    >
+      <div class="session-recovery-brand">
+        <ArtLogo :size="36" />
+        <span>{{ AppConfig.systemInfo.name }}</span>
+      </div>
+      <section class="session-recovery-card">
+        <div class="session-icon session-icon--warn" aria-hidden="true">
+          <ArtSvgIcon icon="lucide:triangle-alert" />
+        </div>
+        <h1 class="session-title">{{ $t('gate.restoreUnavailable') }}</h1>
+        <div class="session-actions">
+          <ElButton
+            type="primary"
+            size="large"
+            class="session-action-btn w-full"
+            data-testid="session-retry"
+            :disabled="loggingOut"
+            :loading="retrying"
+            @click="retryRestore"
+          >
+            {{ $t('mailTemplate.retry') }}
+          </ElButton>
+          <ElButton
+            size="large"
+            class="session-action-btn w-full"
+            data-testid="session-logout"
+            :disabled="retrying"
+            :loading="loggingOut"
+            @click="logoutSession"
+          >
+            {{ $t('gate.logout') }}
+          </ElButton>
+        </div>
+      </section>
     </main>
     <RouterView v-else></RouterView>
     <SensitiveOperation />
@@ -44,9 +75,22 @@
   import { checkStorageCompatibility } from './utils/storage'
   import { initializeTheme } from './hooks/core/useTheme'
   import { useSettingStore } from './store/modules/setting'
+  import AppConfig from './config'
 
+  const retrying = ref(false)
+  const loggingOut = ref(false)
   function retryRestore() {
+    retrying.value = true
     window.location.reload()
+  }
+  async function logoutSession() {
+    if (loggingOut.value) return
+    loggingOut.value = true
+    try {
+      await userStore.logOut(false)
+    } finally {
+      loggingOut.value = false
+    }
   }
   observePreferences()
   const userStore = useUserStore()
@@ -132,9 +176,68 @@
 </script>
 
 <style scoped>
-  .session-restore {
-    min-height: 100dvh;
+  .session-recovery-shell {
+    position: relative;
     display: grid;
     place-items: center;
+    min-height: 100dvh;
+    padding: 24px;
+    background: var(--el-bg-color-page);
+    color: var(--el-text-color-primary);
+  }
+  .session-recovery-brand {
+    position: fixed;
+    top: 20px;
+    left: 24px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    font-size: 16px;
+    font-weight: 600;
+    user-select: none;
+  }
+  .session-recovery-card {
+    width: 100%;
+    max-width: 400px;
+    padding: 36px 32px 32px;
+    text-align: center;
+    background: var(--el-bg-color);
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 14px;
+    box-shadow: 0 12px 36px rgb(15 23 42 / 7%);
+  }
+  .session-icon {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    margin: 0 auto 18px;
+    font-size: 26px;
+    border-radius: 50%;
+  }
+  .session-icon--warn {
+    color: rgb(245 158 11);
+    background: rgb(245 158 11 / 10%);
+    border: 1px solid rgb(245 158 11 / 25%);
+  }
+  .session-title {
+    margin: 0 0 24px;
+    font-size: 20px;
+    font-weight: 650;
+    line-height: 1.4;
+  }
+  .session-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .session-actions :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
+  .session-action-btn {
+    height: 44px;
+    font-size: 14px;
+    font-weight: 550;
+    border-radius: 8px;
   }
 </style>

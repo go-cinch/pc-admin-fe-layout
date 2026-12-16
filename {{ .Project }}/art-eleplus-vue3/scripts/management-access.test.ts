@@ -7,14 +7,13 @@ import {
   type ManagementAccess
 } from '../src/views/system/components/management-access'
 
-function access(resource: string, controls: string[], scopes: string[] = []): ManagementAccess {
+function access(resource: string, controls: string[]): ManagementAccess {
   return {
     hasAllPermissions: false,
     canPublishCatalog: false,
     hasButton: (key, path) =>
       path === `/system/${resource}` &&
-      controls.some((control) => key === `admin:btn:system:${resource}:${control}`),
-    canManagePermission: (target, operation) => scopes.includes(`${target}:${operation}`)
+      controls.some((control) => key === `admin:btn:system:${resource}:${control}`)
   }
 }
 
@@ -31,21 +30,9 @@ test('read features are independent and never inferred from another granted feat
 })
 
 test('action CRUD controls follow their individual catalog grants', () => {
-  for (const [control, operation] of [
-    ['create', 'create'],
-    ['edit', 'update'],
-    ['delete', 'delete'],
-    ['delete-selected', 'delete']
-  ]) {
+  for (const control of ['create', 'edit', 'delete', 'delete-selected']) {
     assert.equal(hasManagementControl('action', control, access('action', [control])), true)
-    assert.equal(
-      hasManagementControl('action', control, access('action', [control], [`action:${operation}`])),
-      true
-    )
-    assert.equal(
-      hasManagementControl('action', control, access('action', [], [`action:${operation}`])),
-      false
-    )
+    assert.equal(hasManagementControl('action', control, access('action', [])), false)
   }
   assert.equal(
     hasManagementControl('action', 'view-detail', access('action', ['view-detail'])),
@@ -66,11 +53,11 @@ test('batch and single deletion follow separate grants, including records with a
   assert.equal(canRemoveManagementRecord('role', assigned, 'delete', groups), false)
 })
 
-test('unknown and reserved action definitions remain protected for scoped managers', () => {
-  const grants = access('action', ['edit', 'delete-selected'], ['action:update', 'action:delete'])
+test('unmanageable and reserved records remain protected for scoped managers', () => {
+  const grants = access('action', ['edit', 'delete-selected'])
   assert.equal(canManageResourceRecord('action', { id: 1 }, grants), false)
   assert.equal(
-    canManageResourceRecord('action', { id: 1, config: { builtin: 'all' } }, grants),
+    canManageResourceRecord('action', { id: 1, manageable: false, config: { bindings: [] } }, grants),
     false
   )
   assert.equal(
@@ -90,6 +77,19 @@ test('unknown and reserved action definitions remain protected for scoped manage
       grants
     ),
     true
+  )
+  assert.equal(
+    canManageResourceRecord('user', { id: 2, manageable: false }, access('user', ['edit'])),
+    false
+  )
+  assert.equal(
+    canRemoveManagementRecord(
+      'role',
+      { id: 3, manageable: false },
+      'delete',
+      access('role', ['delete'])
+    ),
+    false
   )
 })
 

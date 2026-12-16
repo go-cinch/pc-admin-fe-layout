@@ -68,7 +68,7 @@ button.security-method-card:disabled {
   place-items: center;
   width: 32px;
   height: 32px;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 9%);
   border-radius: var(--radius);
 }
@@ -101,6 +101,6 @@ button.security-method-card:disabled {
 
 .method-arrow {
   flex: none;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 </style>

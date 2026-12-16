@@ -1,5 +1,7 @@
+import { memberFields } from '@/features/admin/model';
 import { createPasswordCredential, request } from '@/features/auth/api';
 import { refreshCatalog } from '@/features/permissions/catalog-context';
+import { sanitizeActionPayload } from '@/features/permissions/service';
 import { systemListFields } from './list-fields';
 import type { PageResult, ResourceKind, SystemRecord } from './types';
 
@@ -15,7 +17,7 @@ export async function listRecords(
 }
 
 export async function createRecord(resource: ResourceKind, payload: Record<string, unknown>) {
-  let body = payload;
+  let body = resource === 'action' ? sanitizeActionPayload(payload) : payload;
   if (resource === 'user' && typeof payload.password === 'string') {
     const { password, ...rest } = payload;
     body = {
@@ -25,7 +27,7 @@ export async function createRecord(resource: ResourceKind, payload: Record<strin
     };
   }
   const record = await request<SystemRecord>(
-    `/${resource}${resource === 'user-group' ? '?f=actions,member_count,member_preview' : ''}`,
+    `/${resource}${resource === 'user-group' ? `?f=${memberFields}` : ''}`,
     {
       method: 'POST',
       headers: { 'x-idempotent': crypto.randomUUID() },
@@ -43,11 +45,12 @@ export async function updateRecord(
   id: number,
   payload: Record<string, unknown>
 ) {
+  const body = resource === 'action' ? sanitizeActionPayload(payload) : payload;
   const record = await request<SystemRecord>(
-    `/${resource}/${id}${resource === 'user-group' ? '?f=actions,member_count,member_preview' : ''}`,
+    `/${resource}/${id}${resource === 'user-group' ? `?f=${memberFields}` : ''}`,
     {
       method: 'PATCH',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(body)
     }
   );
   if (resource === 'action' && (payload.names !== undefined || payload.word !== undefined))
@@ -57,11 +60,6 @@ export async function updateRecord(
 
 export const deleteRecords = (resource: ResourceKind, ids: number[]) =>
   request(`/${resource}/${ids.join(',')}`, { method: 'DELETE' });
-
-export async function listActionGroups(keyword = '') {
-  const query = keyword ? `?keyword=${encodeURIComponent(keyword)}` : '';
-  return request<{ items: string[] }>(`/action/group${query}`);
-}
 
 
 export function lockAccount(id: number, lock_expired_at: number) {

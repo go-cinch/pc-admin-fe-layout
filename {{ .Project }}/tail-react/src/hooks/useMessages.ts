@@ -9,10 +9,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/api/client";
 import { msgApi, msgChanged, type Msg } from "@/api/msg";
 import {emptyMessageDraft as emptyDraft,messagePayload,type MessageDraft} from "@/utils/messageDraft";
+const DAY_MS = 24 * 60 * 60 * 1000;
 export function useMessages(
   sent: boolean,
   readable: boolean,
-  tr: (key: string) => string,
+  tr: (key: string, values?: Record<string, string | number>) => string,
   parseExpiry: (value: string) => number,
   listFields = messagePreviewFields,
   previewSize?: number,
@@ -127,6 +128,16 @@ export function useMessages(
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [load]);
+  const configuredDays = auth.options?.msg_broadcast_expiry_days;
+  const broadcastExpiryDays =
+    typeof configuredDays === "number" &&
+    Number.isInteger(configuredDays) &&
+    configuredDays > 0
+      ? configuredDays
+      : 90;
+  const parsedExpiry = expiry ? parseExpiry(expiry) : NaN;
+  const maxBroadcastExpiry =
+    draft.scope === "all" ? now + broadcastExpiryDays * DAY_MS : undefined;
   const issues = {
     scope: draft.scope ? "" : tr("selectAudience"),
     title:
@@ -143,9 +154,14 @@ export function useMessages(
         ? tr("recipientError")
         : invalidRecipients ? tr("replaceRecipients") : "",
     expiry:
-      !unconfirmed && expiry &&
-      (!Number.isFinite(parseExpiry(expiry)) || parseExpiry(expiry) <= now)
-        ? tr("expiryError")
+      !unconfirmed &&
+      expiry &&
+      (!Number.isFinite(parsedExpiry) ||
+        parsedExpiry <= now ||
+        (maxBroadcastExpiry !== undefined && parsedExpiry > maxBroadcastExpiry))
+        ? draft.scope === "all"
+          ? tr("broadcastExpiryError", { days: broadcastExpiryDays })
+          : tr("expiryError")
         : "",
   };
   async function openDetail(row: Msg) {
@@ -196,6 +212,7 @@ export function useMessages(
   }
   function newMessage() {
     if (!permissions.canRead || !permissions.canSend) return;
+    void auth.refreshOptions().catch(() => {});
     setPendingSends(new Map());
     setRejectedRecipients("");
     setDraft(emptyDraft());
@@ -359,6 +376,7 @@ export function useMessages(
     invalidRecipients,
     expiry,
     setExpiry,
+    broadcastExpiryDays,
     attempted,
     sendError,
     issues,

@@ -197,6 +197,8 @@ export function colourBlend(color1: string, color2: string, ratio: number): stri
  * @param isDark 是否为暗色主题
  * @returns 变浅后的颜色
  */
+const DARK_SURFACE_MIX = '#141414'
+
 export function getLightColor(color: string, level: number, isDark: boolean = false): string {
   if (!isValidHexColor(color)) {
     ElMessage.warning('输入错误的hex颜色值')
@@ -204,7 +206,7 @@ export function getLightColor(color: string, level: number, isDark: boolean = fa
   }
 
   if (isDark) {
-    return getDarkColor(color, level)
+    return colourBlend(color, DARK_SURFACE_MIX, level)
   }
 
   const rgb = hexToRgb(color)
@@ -231,26 +233,199 @@ export function getDarkColor(color: string, level: number): string {
   return rgbToHex(darkRgb[0], darkRgb[1], darkRgb[2])
 }
 
+const FALLBACK_THEME_COLOR = '#5D87FF'
+
+function resolveHexThemeColor(color: string): string {
+  const trimmed = (color || '').trim()
+  if (isValidHexColor(trimmed)) {
+    const clean = trimmed.replace(/^#/, '')
+    if (clean.length === 3) {
+      return (
+        '#' +
+        clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+          .toUpperCase()
+      )
+    }
+    return '#' + clean.toUpperCase()
+  }
+  return FALLBACK_THEME_COLOR
+}
+
+function relativeLuminance(rgb: number[]): number {
+  const [r, g, b] = rgb.map((v) => {
+    const x = v / 255
+    return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+export function getContrastRatio(hex1: string, hex2: string): number {
+  const l1 = relativeLuminance(hexToRgb(resolveHexThemeColor(hex1)))
+  const l2 = relativeLuminance(hexToRgb(resolveHexThemeColor(hex2)))
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255
+  const gn = g / 255
+  const bn = b / 255
+  const max = Math.max(rn, gn, bn)
+  const min = Math.min(rn, gn, bn)
+  const l = (max + min) / 2
+  let h = 0
+  let s = 0
+  if (max !== min) {
+    const d = max - min
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+    switch (max) {
+      case rn:
+        h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6
+        break
+      case gn:
+        h = ((bn - rn) / d + 2) / 6
+        break
+      default:
+        h = ((rn - gn) / d + 4) / 6
+        break
+    }
+  }
+  return [h * 360, s, l]
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const hn = (((h % 360) + 360) % 360) / 360
+  if (s === 0) {
+    const v = Math.round(l * 255)
+    return [v, v, v]
+  }
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tn = t
+    if (tn < 0) tn += 1
+    if (tn > 1) tn -= 1
+    if (tn < 1 / 6) return p + (q - p) * 6 * tn
+    if (tn < 1 / 2) return q
+    if (tn < 2 / 3) return p + (q - p) * (2 / 3 - tn) * 6
+    return p
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s
+  const p = 2 * l - q
+  return [
+    Math.round(hue2rgb(p, q, hn + 1 / 3) * 255),
+    Math.round(hue2rgb(p, q, hn) * 255),
+    Math.round(hue2rgb(p, q, hn - 1 / 3) * 255)
+  ]
+}
+
 /**
- * 处理 Element Plus 主题颜色
+ * 保持色相与饱和度，二分调节亮度直至相对背景达到目标对比度
+ */
+export function ensureReadableAccent(color: string, background: string, minContrast = 4.6): string {
+  const safe = resolveHexThemeColor(color)
+  const bg = resolveHexThemeColor(background)
+  if (getContrastRatio(safe, bg) >= minContrast) return safe
+  const [r, g, b] = hexToRgb(safe)
+  const [h, s, l] = rgbToHsl(r, g, b)
+  const bgIsDark = relativeLuminance(hexToRgb(bg)) < 0.2
+  let low = bgIsDark ? l : 0.04
+  let high = bgIsDark ? 0.96 : l
+  let best = rgbToHex(...hslToRgb(h, s, bgIsDark ? 0.92 : 0.08))
+  for (let i = 0; i < 20; i++) {
+    const mid = (low + high) / 2
+    const candidate = rgbToHex(...hslToRgb(h, s, mid))
+    if (getContrastRatio(candidate, bg) >= minContrast) {
+      best = candidate
+      if (bgIsDark) high = mid
+      else low = mid
+    } else if (bgIsDark) {
+      low = mid
+    } else {
+      high = mid
+    }
+  }
+  return best
+}
+
+/**
+ * 为实心主色按钮/控件选择可读前景色（#FFFFFF 或 #18181B）
+ */
+export function pickReadableForeground(background: string, minLightContrast = 3.25): string {
+  const safe = resolveHexThemeColor(background)
+  const whiteRatio = getContrastRatio('#FFFFFF', safe)
+  const darkRatio = getContrastRatio('#18181B', safe)
+  if (whiteRatio >= minLightContrast || whiteRatio >= darkRatio) {
+    return '#FFFFFF'
+  }
+  return '#18181B'
+}
+
+/**
+ * 判断主色是否落入红色危险语义冲突区间（如玫瑰红 #F43F5E）
+ */
+export function isRedSemanticCollision(color: string): boolean {
+  const [r, g, b] = hexToRgb(resolveHexThemeColor(color))
+  const [h, s] = rgbToHsl(r, g, b)
+  return s >= 0.35 && (h <= 14 || h >= 338)
+}
+
+/**
+ * 处理 Element Plus 主题颜色（含明暗自适应对比度抬升、前景反色与语义防撞色）
  * @param theme 主题颜色
  * @param isDark 是否为暗色主题
  */
 export function handleElementThemeColor(theme: string, isDark: boolean = false): void {
-  document.documentElement.style.setProperty('--el-color-primary', theme)
+  const rawTheme = resolveHexThemeColor(theme)
+  const surfaceBg = isDark ? '#161618' : '#FFFFFF'
+  const tintReferenceBg = isDark ? '#20222A' : '#EEF3FF'
+
+  // 暗黑模式下对极暗/低对比主题色（如 #18181B）自动抬升明度，避免“黑底黑字/图表消失”
+  // 浅色模式下对极亮近白色适当压深以保证边框与图表可见
+  const safeTheme = isDark
+    ? ensureReadableAccent(rawTheme, surfaceBg, 5.0)
+    : getContrastRatio(rawTheme, '#FFFFFF') < 1.35
+      ? ensureReadableAccent(rawTheme, '#FFFFFF', 2.4)
+      : rawTheme
+
+  const primaryFg = pickReadableForeground(safeTheme)
+  const primaryText = ensureReadableAccent(safeTheme, tintReferenceBg, 4.6)
+  const redCollision = isRedSemanticCollision(rawTheme)
+  const actionText = redCollision ? (isDark ? '#CBD5E1' : '#334155') : primaryText
+  const heatmapPrimary = redCollision ? (isDark ? '#60A5FA' : '#3B82F6') : safeTheme
+  const heatmapFg = pickReadableForeground(heatmapPrimary)
+
+  const root = document.documentElement
+  const style = root.style
+
+  root.dataset.primaryRedCollision = redCollision ? 'true' : 'false'
+  root.dataset.primaryFg = primaryFg === '#18181B' ? 'dark' : 'light'
+
+  style.setProperty('--el-color-primary', safeTheme)
+  style.setProperty('--art-primary-raw', rawTheme)
+  style.setProperty('--art-primary-fg', primaryFg)
+  style.setProperty('--art-primary-text', primaryText)
+  style.setProperty('--art-primary-action-text', actionText)
+  style.setProperty('--art-heatmap-primary', heatmapPrimary)
+  style.setProperty('--art-heatmap-fg', heatmapFg)
 
   for (let i = 1; i <= 9; i++) {
-    document.documentElement.style.setProperty(
-      `--el-color-primary-light-${i}`,
-      getLightColor(theme, i / 10, isDark)
-    )
+    style.setProperty(`--el-color-primary-light-${i}`, getLightColor(safeTheme, i / 10, isDark))
   }
 
   for (let i = 1; i <= 9; i++) {
-    document.documentElement.style.setProperty(
-      `--el-color-primary-dark-${i}`,
-      getDarkColor(theme, i / 10)
-    )
+    const darkMix = isDark
+      ? primaryFg === '#18181B'
+        ? getDarkColor(safeTheme, i / 10)
+        : colourBlend(safeTheme, '#FFFFFF', i / 10)
+      : getDarkColor(safeTheme, i / 10)
+    style.setProperty(`--el-color-primary-dark-${i}`, darkMix)
+  }
+
+  try {
+    localStorage.setItem('art-theme-color', rawTheme)
+  } catch {
+    /* ignore storage errors */
   }
 }
 
@@ -259,15 +434,16 @@ export function handleElementThemeColor(theme: string, isDark: boolean = false):
  * @param color 主题颜色
  */
 export function setElementThemeColor(color: string): void {
-  const mixColor = '#ffffff'
+  const safeColor = resolveHexThemeColor(color)
+  const mixColor = '#FFFFFF'
   const elStyle = document.documentElement.style
 
-  elStyle.setProperty('--el-color-primary', color)
-  handleElementThemeColor(color, useSettingStore().isDark)
+  handleElementThemeColor(safeColor, useSettingStore().isDark)
+  const activePrimary = elStyle.getPropertyValue('--el-color-primary').trim() || safeColor
 
   // 生成更淡一点的颜色
   for (let i = 1; i < 16; i++) {
-    const itemColor = colourBlend(color, mixColor, i / 16)
+    const itemColor = colourBlend(activePrimary, mixColor, i / 16)
     elStyle.setProperty(`--el-color-primary-custom-${i}`, itemColor)
   }
 }

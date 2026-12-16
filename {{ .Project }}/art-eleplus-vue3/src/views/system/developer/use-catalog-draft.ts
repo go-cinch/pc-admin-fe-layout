@@ -2,22 +2,25 @@ import { isAxiosError } from 'axios'
 import { computed, nextTick, onBeforeUnmount, reactive, watch } from 'vue'
 import { useUserStore } from '@/components/catalog/runtime'
 import { usePermissions } from '@/composables/use-permissions'
-import { listDictionaries, publishDictionaryCatalog } from '@/api/permission-catalog'
-import type { DictionaryRecord } from '@/api/permission-catalog'
+import { getSystemMetadata, publishSystemMetadata } from '@/api/permission-catalog'
+import type { MetadataRecord } from '@/api/permission-catalog'
 import { refreshI18nCatalog } from '@/locales'
 import {
   assign,
   clone,
   differences,
+  enabledScopes,
   equal,
   initialUI,
   isCatalog,
+  menuPathConflicts,
   normalizeCatalog,
   merge,
   validate
 } from './catalog-model'
 import type { Catalog, Draft } from './catalog-model'
 import { DraftStorage } from './draft-storage'
+import { buildMetadataPatch } from './metadata-patch'
 import { createResourceEditor } from './resource-editor-model'
 import {
   harmonizeResourceModelDraft,
@@ -27,6 +30,13 @@ import {
 } from './resource-preview'
 import { pendingGroupRenames } from '../components/action-group-model'
 import { pendingResourceRenames } from './resource-renames'
+import {
+  expandedCacheKey,
+  mergeScopeExpanded,
+  readScopeExpandedCache,
+  resolveScopeExpanded,
+  writeScopeExpandedCache
+} from './resource-tree-expanded-cache'
 
 export function useCatalogDraft() {
   const user = useUserStore()
@@ -35,8 +45,9 @@ export function useCatalogDraft() {
     draft: null as Draft | null,
     online: null as Catalog | null,
     record: null as
-      | (Pick<DictionaryRecord, 'id' | 'key' | 'value' | 'enabled' | 'updated_at'> & {
-          rawValue?: unknown
+      | (Pick<MetadataRecord, 'revision' | 'revisions' | 'scope_access' | 'updated_at'> & {
+          rawCatalog: Catalog
+          value: Catalog
         })
       | null,
     fetchedAt: 0,
@@ -79,18 +90,21 @@ export function useCatalogDraft() {
     () => !!state.draft && !!state.online && differences(state.draft.base, state.online).length > 0
   )
 
-  async function fetchOnline() {
-    // Lists read the authoritative database. The ordinary detail endpoint may
-    // serve the ten-minute dictionary cache and cannot be used for live diff.
-    const result = await listDictionaries({
-      key: 'I18N_CATALOG',
-      p: 1,
-      s: 100,
-      f: 'id,key,value,enabled,updated_at'
-    })
-    const record = result.items.find((item) => item.key === 'I18N_CATALOG')
+  function decodeMetadataRecord(record: MetadataRecord) {
     if (!record || !isCatalog(record.value)) throw new Error('catalogMissing')
-    return { ...record, rawValue: clone(record.value), value: normalizeCatalog(record.value) }
+    const rawCatalog = clone(record.value)
+    return {
+      revision: record.revision,
+      revisions: record.revisions,
+      scope_access: record.scope_access,
+      updated_at: record.updated_at,
+      rawCatalog,
+      value: normalizeCatalog(rawCatalog)
+    }
+  }
+  async function fetchOnline() {
+    const record = await getSystemMetadata()
+    return decodeMetadataRecord(record)
   }
   function syncUnchangedEditor(previous: Catalog, next: Catalog) {
     const editor = state.draft?.ui.resourceEditor
@@ -162,8 +176,8 @@ export function useCatalogDraft() {
       const environment = `${location.origin}|${
         import.meta.env.VITE_GLOB_AUTH_API_URL ?? '/api/auth'
       }`
-      const key = `go-cinch:catalog-draft:v1:${encodeURIComponent(
-        `${environment}|${owner.value}|I18N_CATALOG`
+      const key = `go-cinch:metadata-draft:v1:${encodeURIComponent(
+        `${environment}|${owner.value}|METADATA`
       )}`
       try {
         repository = new DraftStorage(localStorage, key)
@@ -205,7 +219,9 @@ export function useCatalogDraft() {
           const directories = Object.entries(record.value.resource_catalog.resources)
             .filter(
               ([key, node]) =>
-                node.kind === 'directory' && !state.draft!.base.resource_catalog.resources[key]
+                node.kind === 'directory' &&
+                !node.parent &&
+                !state.draft!.base.resource_catalog.resources[key]
             )
             .map(([key]) => key)
           state.draft.ui.expanded = [...new Set([...state.draft.ui.expanded, ...directories])]
@@ -238,9 +254,30 @@ export function useCatalogDraft() {
         state.draft.ui.resource = record.value.resource_catalog.resources['admin:system:user']
           ? 'admin:system:user'
           : ''
-        state.draft.ui.expanded = Object.entries(record.value.resource_catalog.resources)
-          .filter(([key, node]) => key.startsWith('admin:') && node.kind === 'directory')
-          .map(([key]) => key)
+        state.draft.ui.scope = enabledScopes(record.value)[0] ?? 'admin'
+      }
+      const cacheKey = expandedCacheKey(owner.value, environment)
+      const expandedCache = readScopeExpandedCache(localStorage, cacheKey)
+      const activeScope =
+        state.draft.ui.scope && enabledScopes(state.draft.document).includes(state.draft.ui.scope)
+          ? state.draft.ui.scope
+          : (enabledScopes(state.draft.document)[0] ?? 'admin')
+      state.draft.ui.scope = activeScope
+      const resolvedScope = resolveScopeExpanded(
+        expandedCache,
+        state.draft.document.resource_catalog.resources,
+        activeScope
+      )
+      state.draft.ui.expanded = mergeScopeExpanded(
+        state.draft.ui.expanded,
+        activeScope,
+        resolvedScope.keys
+      )
+      if (!resolvedScope.hit) {
+        writeScopeExpandedCache(localStorage, cacheKey, {
+          ...expandedCache,
+          [activeScope]: resolvedScope.keys
+        })
       }
       if (import.meta.env.DEV && state.draft.ui.resourcePreviewVersion < 1) {
         const seeded = seedResourceCatalog(state.draft.document)
@@ -250,7 +287,7 @@ export function useCatalogDraft() {
             ...new Set([
               ...state.draft.ui.expanded,
               ...Object.entries(seeded.resource_catalog.resources)
-                .filter(([, node]) => node.kind === 'directory')
+                .filter(([, node]) => node.kind === 'directory' && !node.parent)
                 .map(([key]) => key)
             ])
           ]
@@ -374,12 +411,12 @@ export function useCatalogDraft() {
     submittedCatalog = undefined
     if (!equal(state.online, submitted)) {
       state.draft.ui.tab = 'diff'
-      state.error = 'submitFailed'
+      state.error = 'publicationDifferent'
       return false
     }
     finishPublication(state.online)
     await refreshI18nCatalog()
-    return current === run
+    return current === run ? 'matched' : false
   }
   async function publish() {
     if (
@@ -392,10 +429,6 @@ export function useCatalogDraft() {
       !(await refresh())
     )
       return false
-    if (!state.record?.enabled) {
-      state.error = 'catalogDisabled'
-      return false
-    }
     if (conflicts.value.length > 0) {
       state.draft.ui.tab = 'diff'
       return false
@@ -419,9 +452,9 @@ export function useCatalogDraft() {
         state.draft.ui.resourceRenames,
         state.draft.ui.featureRenames
       )
-      const response = await publishDictionaryCatalog({
-        value: submitted,
-        expected_value: clone(state.record.rawValue ?? state.draft.base),
+      const patch = buildMetadataPatch(state.record?.rawCatalog ?? state.draft.base, submitted, {
+        ...(state.record?.revision ? { expected_revision: state.record.revision } : {}),
+        ...(state.record?.revisions ? { expected_revisions: state.record.revisions } : {}),
         group_renames: pendingGroupRenames(
           state.draft.base,
           state.draft.document,
@@ -430,11 +463,13 @@ export function useCatalogDraft() {
         resource_renames: renames.resources,
         feature_renames: renames.features
       })
+      const response = await publishSystemMetadata(patch)
       if (current !== run) return false
-      state.record = response
-      state.online = clone(response.value as Catalog)
+      const decoded = decodeMetadataRecord(response)
+      state.record = decoded
+      state.online = clone(decoded.value)
       state.fetchedAt = Date.now()
-      finishPublication(response.value as Catalog)
+      finishPublication(decoded.value)
       return true
     } catch (error) {
       if (current !== run) return false
@@ -448,8 +483,12 @@ export function useCatalogDraft() {
       }
       const loaded = await refresh()
       if (current === run && state.draft) {
-        if (loaded) state.error = 'submitFailed'
         state.draft.ui.tab = 'diff'
+        if (loaded) {
+          const candidate = merged.value?.document ?? state.draft.document
+          state.error =
+            menuPathConflicts(candidate).size > 0 ? 'duplicateMenuPath' : 'submitFailed'
+        }
       }
       return false
     } finally {
@@ -463,7 +502,7 @@ export function useCatalogDraft() {
     const url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = 'I18N_CATALOG-draft.json'
+    link.download = 'metadata-draft.json'
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }

@@ -18,7 +18,9 @@ import { useMsgLocale } from './locale';
 import { AdminDrawer } from '@/features/system/components/admin-ui';
 import { Icons } from '@/components/icons';
 import { useLocale } from '@/features/i18n/locale-context';
-import { parseDateTime } from './date-time';
+import { usePublicOptions } from '@/features/auth/public-options';
+import { formatDateTime, parseDateTime } from './date-time';
+const DAY_MS = 24 * 60 * 60 * 1000;
 export default function ComposeMessage({
   close,
   saved
@@ -28,7 +30,16 @@ export default function ComposeMessage({
 }) {
   const tr = useMsgLocale(),
     { locale, timezone } = useLocale(),
-    zone = timezone === 'local' ? new Intl.DateTimeFormat().resolvedOptions().timeZone : timezone;
+    options = usePublicOptions(),
+    zone = timezone === 'local' ? new Intl.DateTimeFormat().resolvedOptions().timeZone : timezone,
+    configuredDays = options?.msg_broadcast_expiry_days,
+    broadcastExpiryDays =
+      typeof configuredDays === 'number' &&
+      Number.isInteger(configuredDays) &&
+      configuredDays > 0
+        ? configuredDays
+        : 90,
+    [openedAt] = useState(() => Date.now());
   const [error, setError] = useState(''),
     [discard, setDiscard] = useState(false),
     [attempted, setAttempted] = useState(false);
@@ -191,6 +202,7 @@ export default function ComposeMessage({
               {(field) => (
                 <field.SelectField
                   label={tr('scope')}
+                  placeholder={locale === 'zh-CN' ? '请选择发送范围' : 'Select an audience'}
                   required
                   options={['all', 'targeted'].map((value) => ({
                     value,
@@ -234,15 +246,41 @@ export default function ComposeMessage({
             <form.AppField
               name='expiry'
               validators={{
-                onSubmit: ({ value }) =>
-                  value &&
-                  (!Number.isFinite(parseDateTime(value, zone)) ||
-                    parseDateTime(value, zone) <= Date.now())
-                    ? { message: tr('expiryError') }
-                    : undefined
+                onSubmit: ({ value }) => {
+                  if (!value) return undefined;
+                  const parsed = parseDateTime(value, zone);
+                  const now = Date.now();
+                  const max = scope === 'all' ? now + broadcastExpiryDays * DAY_MS : undefined;
+                  if (!Number.isFinite(parsed) || parsed <= now || (max !== undefined && parsed > max)) {
+                    return {
+                      message:
+                        scope === 'all'
+                          ? tr('broadcastExpiryError', { days: broadcastExpiryDays })
+                          : tr('expiryError')
+                    };
+                  }
+                  return undefined;
+                }
               }}
             >
-              {(field) => <field.TextField type='datetime-local' label={tr('expiry')} />}
+              {(field) => (
+                <field.TextField
+                  type='datetime-local'
+                  step={1}
+                  min={formatDateTime(openedAt + 1000, zone).replace(' ', 'T')}
+                  max={
+                    scope === 'all'
+                      ? formatDateTime(openedAt + broadcastExpiryDays * DAY_MS, zone).replace(' ', 'T')
+                      : undefined
+                  }
+                  description={
+                    scope === 'all'
+                      ? tr('broadcastExpiryPlaceholder', { days: broadcastExpiryDays })
+                      : undefined
+                  }
+                  label={tr('expiry')}
+                />
+              )}
             </form.AppField>
             {error && (
               <p role='alert' className='text-destructive'>

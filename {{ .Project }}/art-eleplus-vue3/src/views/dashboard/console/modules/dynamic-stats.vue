@@ -10,7 +10,7 @@
     <div class="h-9/10 mt-2 overflow-hidden">
       <ElScrollbar>
         <div
-          class="h-17.5 leading-17.5 border-b border-g-300 text-sm overflow-hidden last:border-b-0"
+          class="min-h-17.5 py-4 leading-6 border-b border-g-300 text-sm last:border-b-0"
           v-for="(item, index) in list"
           :key="index"
         >

@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
+import { useEmailClock } from "@/hooks/useEmailClock";
 import {
   subscribeVerification,
   type VerificationRequest,
@@ -19,6 +21,7 @@ import {
 } from "@/icons";
 import AuthMethodCard from "./AuthMethodCard";
 import AuthVerificationCodeInput from "./AuthVerificationCodeInput";
+import { waitVerificationSuccessCue } from "./verificationCodeFeedback";
 
 export default function VerificationDialog() {
   const [request, setRequest] = useState<VerificationRequest | null>(null);
@@ -27,20 +30,32 @@ export default function VerificationDialog() {
 }
 function Prompt({ request }: { request: VerificationRequest }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [byEmail, setByEmail] = useState(!request.methods.totp),
     [ticket, setTicket] = useState<EmailTicket>();
   const [helpOpen, setHelpOpen] = useState(false);
   const [code, setCode] = useState(""),
     [busy, setBusy] = useState(false),
     [checking, setChecking] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [codeError, setCodeError] = useState(""),
+    [codeFailures, setCodeFailures] = useState(0),
+    [codeVerified, setCodeVerified] = useState(false);
+  const cueAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => cueAbort.current?.abort(), []);
   const [until, setUntil] = useState(0),
-    [now, setNow] = useState(Date.now);
+    [expiresAt, setExpiresAt] = useState(0);
+  const now = useEmailClock(until, expiresAt);
+  const expired = Boolean(ticket?.verification_id && expiresAt > 0 && expiresAt <= now);
   const title = t("security.stepUp");
   function apply(state: EmailTicket) {
-    const now = Date.now();
-    setNow(now);
-    setUntil(emailRetryDeadline(state.server_time, state.retry_at, now));
+    const current = Date.now();
+    setUntil(emailRetryDeadline(state.server_time, state.retry_at, current));
+    setExpiresAt(
+      state.verification_id
+        ? emailRetryDeadline(state.server_time, state.expired_at, current)
+        : 0,
+    );
     setTicket(
       state.verification_id &&
         (!state.expired_at || state.expired_at > state.server_time)
@@ -73,14 +88,6 @@ function Prompt({ request }: { request: VerificationRequest }) {
       });
     return () => signal.abort();
   }, [byEmail]);
-  useEffect(() => {
-    if (until <= Date.now()) return;
-    const clock = window.setInterval(() => {
-      setNow(Date.now());
-      if (Date.now() >= until) clearInterval(clock);
-    }, 250);
-    return () => clearInterval(clock);
-  }, [until]);
   const address = request.methods.address ?? "";
   const at = address.lastIndexOf("@");
   const maskedAddress =
@@ -105,6 +112,9 @@ function Prompt({ request }: { request: VerificationRequest }) {
         }),
       );
       setCode("");
+      setCodeError("");
+      setCodeFailures(0);
+      setCodeVerified(false);
     } catch (err) {
       if (
         err instanceof ApiError &&
@@ -127,6 +137,9 @@ function Prompt({ request }: { request: VerificationRequest }) {
     setHelpOpen(false);
     setCode("");
     setError("");
+    setCodeError("");
+    setCodeFailures(0);
+    setCodeVerified(false);
   }
   return (
     <Modal
@@ -139,14 +152,34 @@ function Prompt({ request }: { request: VerificationRequest }) {
       showCloseButton={false}
     >
       <form
+        noValidate
         aria-busy={busy}
         onSubmit={async (e) => {
           e.preventDefault();
           if (confirmSend) return send();
-          if (busy || !/^\d{6}$/.test(code)) return;
+          if (busy) return;
+          if (byEmail && (!ticket?.verification_id || expired)) {
+            setError("");
+            setCodeError(t("security.codeExpired"));
+            setCodeFailures((n) => n + 1);
+            return;
+          }
+          if (!/^\d{6}$/.test(code)) {
+            setError("");
+            setCodeError(t("security.codeRequired"));
+            setCodeFailures((n) => n + 1);
+            return;
+          }
           setBusy(true);
           setError("");
+          setCodeError("");
           try {
+            const onVerified = async () => {
+              setCodeVerified(true);
+              const controller = new AbortController();
+              cueAbort.current = controller;
+              await waitVerificationSuccessCue(controller.signal);
+            };
             if (byEmail) {
               if (!ticket?.verification_id) return;
               const proof = await encryptedCredential("sensitive", {
@@ -155,19 +188,26 @@ function Prompt({ request }: { request: VerificationRequest }) {
                 verification_id: ticket.verification_id,
                 verification_code: code,
               });
-              await request.confirm({
-                "X-Step-Up-Challenge": proof.challenge_id,
-                "X-Step-Up-Credential": proof.credential,
-              });
-            } else await request.confirm({ "X-TOTP-Code": code });
+              await request.confirm(
+                {
+                  "X-Step-Up-Challenge": proof.challenge_id,
+                  "X-Step-Up-Credential": proof.credential,
+                },
+                onVerified,
+              );
+            } else await request.confirm({ "X-TOTP-Code": code }, onVerified);
           } catch (err) {
-            setError(err instanceof Error ? err.message : t("errors.network"));
+            setCodeVerified(false);
+            setCodeError(
+              err instanceof Error ? err.message : t("errors.network"),
+            );
+            setCodeFailures((n) => n + 1);
           } finally {
             setBusy(false);
           }
         }}
       >
-        <div className="flex items-center justify-between gap-3 px-6 pt-4 pb-3">
+        <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-4">
           <h2 className="text-lg font-semibold text-gray-800 dark:text-white">
             {title}
           </h2>
@@ -196,32 +236,46 @@ function Prompt({ request }: { request: VerificationRequest }) {
             />
           ) : (
             <div>
-              <Label htmlFor="sensitive-code" className="mb-2.5">
-                {t("security.code")}
-              </Label>
+              {byEmail ? (
+                <div className="code-label-row mb-2.5 flex items-baseline justify-between gap-4">
+                  <Label htmlFor="sensitive-code" className="mb-0 shrink-0">
+                    {t("security.code")}
+                  </Label>
+                  {maskedAddress && (
+                    <span className="min-w-0 text-[13px] font-medium wrap-anywhere text-gray-500 dark:text-gray-400">
+                      {maskedAddress}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <Label htmlFor="sensitive-code" className="mb-2.5">
+                  {t("security.code")}
+                </Label>
+              )}
               <AuthVerificationCodeInput
                 id="sensitive-code"
                 autoFocus
-                disabled={busy}
-                error={!!error}
+                disabled={busy || codeVerified || (byEmail && expired)}
+                error={!!codeError || (byEmail && expired)}
+                success={codeVerified}
+                animationAttempt={codeFailures}
+                hiddenHint
+                hint={
+                  byEmail && expired ? t("security.codeExpired") : codeError
+                }
                 value={code}
                 onChange={(next) => {
                   setCode(next);
+                  setCodeError("");
+                  setCodeFailures(0);
+                  setCodeVerified(false);
                   setError("");
                 }}
               />
               {byEmail && (
-                <div className="mt-2 flex items-baseline justify-between gap-2 text-sm text-gray-500 dark:text-gray-400">
-                  <span>
-                    {maskedAddress
-                      ? t("security.sentToRecoveryEmail", {
-                          email: maskedAddress,
-                        })
-                      : t("security.sentToLinkedEmail")}
-                  </span>
+                <div className="mt-2 flex justify-end text-sm">
                   <button
                     type="button"
-                    aria-label={t("security.confirmSend")}
                     className="shrink-0 text-brand-500 hover:text-brand-600 disabled:text-gray-400 dark:hover:text-brand-400"
                     disabled={busy || checking || until > now}
                     onClick={() => void send()}
@@ -234,19 +288,33 @@ function Prompt({ request }: { request: VerificationRequest }) {
           )}
           {helpOpen && (
             <div id="sensitive-methods" className="mt-4">
-              <AuthMethodCard
-                title={t("security.email")}
-                description={
-                  maskedAddress
-                    ? t("security.sendToRecoveryEmail", {
-                        email: maskedAddress,
-                      })
-                    : t("security.sendToLinkedEmail")
-                }
-                icon={<MailIcon aria-hidden="true" className="size-5" />}
-                disabled={busy}
-                onClick={() => selectChannel(true)}
-              />
+              {request.methods.email ? (
+                <AuthMethodCard
+                  title={t("security.email")}
+                  description={
+                    maskedAddress
+                      ? t("security.sendToRecoveryEmail", {
+                          email: maskedAddress,
+                        })
+                      : t("security.sendToLinkedEmail")
+                  }
+                  icon={<MailIcon aria-hidden="true" className="size-5" />}
+                  disabled={busy}
+                  onClick={() => selectChannel(true)}
+                />
+              ) : (
+                <AuthMethodCard
+                  data-testid="totp-restart-recovery"
+                  title={t("security.goToReset")}
+                  description={t("security.goToResetHelp")}
+                  icon={<ShieldCheckIcon aria-hidden="true" className="size-5" />}
+                  disabled={busy}
+                  onClick={() => {
+                    request.cancel();
+                    navigate("/profile?tab=security&recover=totp");
+                  }}
+                />
+              )}
             </div>
           )}
           {error && (
@@ -260,7 +328,6 @@ function Prompt({ request }: { request: VerificationRequest }) {
         </div>
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-6 py-4 dark:border-gray-700">
           {request.methods.totp &&
-            request.methods.email &&
             (byEmail ? (
               <button
                 type="button"
@@ -289,7 +356,8 @@ function Prompt({ request }: { request: VerificationRequest }) {
             ))}
           <div className="ms-auto flex items-center gap-2">
             <Button
-              className="h-9 rounded-sm!"
+              size="compact"
+              className="h-9! rounded-sm!"
               data-testid="sensitive-cancel"
               type="button"
               variant="outline"
@@ -299,12 +367,15 @@ function Prompt({ request }: { request: VerificationRequest }) {
               {t("common.cancel")}
             </Button>
             <Button
+              size="compact"
               aria-label={confirmSend ? t("security.confirmSend") : undefined}
-              className="h-9 min-w-30 rounded-sm!"
+              className="h-9! min-w-30 rounded-sm!"
               data-testid="sensitive-submit"
               disabled={
                 busy ||
-                (confirmSend ? checking || until > now : code.length !== 6)
+                (confirmSend
+                  ? checking || until > now
+                  : code.length !== 6 || (byEmail && expired))
               }
               type="submit"
             >

@@ -21,7 +21,8 @@ import {
 } from "./admin-ui";
 import { createPortal } from "react-dom";
 import Checkbox from "@/components/form/input/Checkbox";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { scrollPaginationToTop } from "@/utils/scrollToTop";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/context/AuthContext";
@@ -31,6 +32,7 @@ import { Modal } from "@/components/ui/modal";
 import Button from "@/components/ui/button/Button";
 import Label from "@/components/form/Label";
 import Input from "@/components/form/input/InputField";
+import DateTimeInput from "@/components/form/DateTimeInput";
 import TextArea from "@/components/form/input/TextArea";
 import Badge from "@/components/ui/badge/Badge";
 import SimpleSelect from "./SimpleSelect";
@@ -59,7 +61,8 @@ function LegacyMessagePage({
   const { t } = useTranslation(),
     auth = useAuth(),
     navigate = useNavigate(),
-    tr = (key: string) => t(`msg.${key}`);
+    tr = (key: string, values?: Record<string, string | number>) =>
+      t(`msg.${key}`, values);
   const closeHistory = () =>
     onClose ? onClose() : navigate("/dashboard/overview");
   const {
@@ -109,8 +112,11 @@ function LegacyMessagePage({
     if (m.dirty) setDiscard(true);
     else m.setCompose(false);
   }
+  const pageContainerRef = useRef<HTMLDivElement>(null);
   const body = (
     <div
+      ref={pageContainerRef}
+      data-fullscreen-scroll={fullscreen ? "true" : undefined}
       className={
         fullscreen
           ? "fixed inset-0 z-[10000] overflow-auto bg-gray-50 p-6 dark:bg-gray-950"
@@ -338,13 +344,13 @@ function LegacyMessagePage({
                 <thead
                   className={
                     settings.sticky
-                      ? "sticky top-0 bg-gray-50 dark:bg-gray-800"
-                      : ""
+                      ? "sticky top-0 z-10 bg-gray-50 dark:bg-gray-800"
+                      : "bg-gray-50 dark:bg-gray-800"
                   }
                 >
                   <tr>
                     {selectionVisible && (
-                      <th className="px-4 py-3">
+                      <th className="px-4 py-3 whitespace-nowrap">
                         <Checkbox
                           ariaLabel={tr("selectAll")}
                           checked={allChecked}
@@ -364,7 +370,7 @@ function LegacyMessagePage({
                       ...(!sent ? ["read_at"] : []),
                       "actions",
                     ].map((key) => (
-                      <th key={key} className="px-4 py-3 text-start">
+                      <th key={key} className="px-4 py-3 text-start whitespace-nowrap">
                         {key === "read_at"
                           ? tr("read")
                           : key === "published_at"
@@ -375,7 +381,39 @@ function LegacyMessagePage({
                   </tr>
                 </thead>
                 <tbody>
-                  {m.rows.map((row, index) => (
+                  {m.loading ? (
+                    Array.from({ length: 6 }, (_, index) => (
+                      <tr
+                        key={`skeleton-${index}`}
+                        className={`${settings.striped && index % 2 ? "bg-gray-50 dark:bg-gray-800/50" : ""} ${settings.bordered ? "border-b border-gray-200 dark:border-gray-700" : ""}`}
+                      >
+                        {selectionVisible && (
+                          <td className="px-4 py-3">
+                            <div className="size-5 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                          </td>
+                        )}
+                        <td className="px-4 py-3">
+                          <div className="h-4 w-48 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                        </td>
+                        {visible.map((key) => (
+                          <td key={key} className="px-4 py-3">
+                            <div className={`${key === "published_at" ? "w-32" : "w-16 rounded-full"} h-5 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800`} />
+                          </td>
+                        ))}
+                        {!sent && (
+                          <td className="px-4 py-3">
+                            <div className="h-5 w-14 rounded-full bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                          </td>
+                        )}
+                        <td className="px-4 py-3">
+                          <div className="flex gap-3">
+                            <div className="h-4 w-10 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                            <div className="h-4 w-10 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  ) : m.rows.map((row, index) => (
                     <tr
                       key={row.id}
                       className={`${settings.striped && index % 2 ? "bg-gray-50 dark:bg-gray-800" : ""} ${settings.bordered ? "border-b border-gray-200 dark:border-gray-700" : ""}`}
@@ -411,9 +449,9 @@ function LegacyMessagePage({
                         )}
                       </td>
                       {visible.map((key) => (
-                        <td key={key} className="px-4 py-3">
+                        <td key={key} className="px-4 py-3 whitespace-nowrap">
                           {key === "published_at" ? (
-                            date(row.published_at)
+                            <span className="whitespace-nowrap tabular-nums">{date(row.published_at)}</span>
                           ) : (
                             <Badge color={key === "type" ? "primary" : "info"}>
                               {tr(key === "type" ? row.type : row.scope)}
@@ -422,16 +460,16 @@ function LegacyMessagePage({
                         </td>
                       ))}
                       {!sent && (
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3 whitespace-nowrap">
                           <Badge color={row.read_at ? "light" : "primary"}>
                             {tr(row.read_at ? "read" : "unread")}
                           </Badge>
                         </td>
                       )}
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap gap-3">
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <div className="flex flex-wrap items-center gap-3 whitespace-nowrap">
                           <button
-                            className="text-brand-500"
+                            className="whitespace-nowrap text-brand-500"
                             disabled={!canControl("view-detail")}
                             onClick={() => void m.openDetail(row)}
                           >
@@ -439,7 +477,7 @@ function LegacyMessagePage({
                           </button>
                           {!sent && !row.read_at && canControl("mark-read") && (
                             <button
-                              className="text-brand-500"
+                              className="whitespace-nowrap text-brand-500"
                               disabled={m.busy}
                               onClick={() => void m.mark(row)}
                             >
@@ -448,7 +486,7 @@ function LegacyMessagePage({
                           )}
                           {deletable && (
                             <button
-                              className="text-error-500"
+                              className="whitespace-nowrap text-error-500"
                               onClick={() => m.remove(row)}
                             >
                               {tr(sent ? "deleteGlobal" : "delete")}
@@ -458,7 +496,7 @@ function LegacyMessagePage({
                       </td>
                     </tr>
                   ))}
-                  {!m.rows.length && (
+                  {!m.loading && !m.rows.length && (
                     <tr>
                       <td
                         className="p-8 text-center"
@@ -469,7 +507,7 @@ function LegacyMessagePage({
                           Number(!sent)
                         }
                       >
-                        {m.loading ? t("common.loading") : tr("empty")}
+                        {tr("empty")}
                       </td>
                     </tr>
                   )}
@@ -479,14 +517,17 @@ function LegacyMessagePage({
           )}
           {readable && (
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-              <span>{t("table.total", { count: m.total })}</span>
-              <div className="flex items-center gap-3">
+              <span className="text-sm text-gray-500 dark:text-gray-400">{t("table.total", { count: m.total })}</span>
+              <div className="flex items-center gap-2">
                 <SimpleSelect
                   ariaLabel={t("table.pageSize")}
+                  className="w-24"
+                  compact
                   value={m.size}
                   onChange={(v) => {
                     m.setSize(Number(v));
                     m.setPage(1);
+                    scrollPaginationToTop(pageContainerRef.current);
                   }}
                   options={[10, 20, 50, 100].map((value) => ({
                     value,
@@ -495,22 +536,28 @@ function LegacyMessagePage({
                 />
                 <Button
                   type="button"
-                  size="sm"
+                  size="compact"
                   variant="outline"
                   disabled={m.page === 1 || m.loading}
-                  onClick={() => m.setPage(m.page - 1)}
+                  onClick={() => {
+                    m.setPage(m.page - 1);
+                    scrollPaginationToTop(pageContainerRef.current);
+                  }}
                 >
                   {t("common.previous")}
                 </Button>
-                <span>
+                <span className="text-sm tabular-nums">
                   {m.page} / {Math.max(1, Math.ceil(m.total / m.size))}
                 </span>
                 <Button
                   type="button"
-                  size="sm"
+                  size="compact"
                   variant="outline"
                   disabled={m.page * m.size >= m.total || m.loading}
-                  onClick={() => m.setPage(m.page + 1)}
+                  onClick={() => {
+                    m.setPage(m.page + 1);
+                    scrollPaginationToTop(pageContainerRef.current);
+                  }}
                 >
                   {t("common.next")}
                 </Button>
@@ -570,7 +617,32 @@ function LegacyMessagePage({
         }
       >
         {m.detailLoading ? (
-          <p>{t("common.loading")}</p>
+          <div aria-busy="true" aria-label={t("common.loading")} className="space-y-6">
+            <div className="space-y-3 border-b border-gray-200 pb-6 dark:border-gray-800">
+              <div className="h-4 w-24 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              <div className="h-5 w-16 rounded-full bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              <div className="h-6 w-3/4 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              <div className="space-y-2 pt-1">
+                <div className="h-4 w-full rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                <div className="h-4 w-5/6 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                <div className="h-4 w-2/3 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              </div>
+            </div>
+            <div className="space-y-3 border-b border-gray-200 pb-6 dark:border-gray-800">
+              <div className="h-4 w-28 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              <div className="h-5 w-20 rounded-full bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              <div className="h-4 w-40 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+            </div>
+            <div className="space-y-2.5">
+              <div className="h-4 w-24 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+              {[1, 2, 3].map((item) => (
+                <div key={item} className="flex justify-between gap-3">
+                  <div className="h-4 w-20 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                  <div className="h-4 w-32 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                </div>
+              ))}
+            </div>
+          </div>
         ) : (
           m.selected && (
             <article className="grid gap-4">
@@ -819,14 +891,29 @@ function LegacyMessagePage({
               </div>
               <div>
                 <Label htmlFor="msg-expiry">{tr("expiry")}</Label>
-                <Input
+                <DateTimeInput
                   id="msg-expiry"
-                  type="datetime-local"
-                  step={1}
+                  min={adminDate(now + 1000, timezone).replace(" ", "T")}
+                  max={
+                    m.draft.scope === "all"
+                      ? adminDate(
+                          now + m.broadcastExpiryDays * 86_400_000,
+                          timezone,
+                        ).replace(" ", "T")
+                      : undefined
+                  }
                   value={m.expiry}
-                  onChange={(e) => m.setExpiry(e.target.value)}
+                  onChange={(next) => m.setExpiry(next)}
                   error={m.attempted && !!m.issues.expiry}
-                  hint={m.attempted ? m.issues.expiry : ""}
+                  hint={
+                    m.attempted && m.issues.expiry
+                      ? m.issues.expiry
+                      : m.draft.scope === "all"
+                        ? tr("broadcastExpiryPlaceholder", {
+                            days: m.broadcastExpiryDays,
+                          })
+                        : ""
+                  }
                 />
               </div>
               {m.draft.scope === "all" && (

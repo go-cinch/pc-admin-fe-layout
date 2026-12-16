@@ -54,7 +54,7 @@ const normalizedPagination = computed<TableProps['pagination']>(() => {
     :data-source="initial ? placeholderRows : dataSource"
     :loading="false"
     :pagination="normalizedPagination"
-    :scroll="{ ...scroll, y: scroll?.y ?? 'clamp(360px, 52vh, 620px)' }"
+    :scroll="{ ...scroll, y: scroll?.y ?? 'clamp(392px, 54.5vh, 588px)' }"
   >
     <template v-for="(_, name) in $slots" :key="name" #[name]="scope">
       <slot :name="name" v-bind="scope || {}"></slot>
@@ -71,9 +71,13 @@ const normalizedPagination = computed<TableProps['pagination']>(() => {
 <style scoped>
 /* Keep the result viewport and pagination in the same position for initial
    requests, refreshes, empty results and pages with fewer records. */
+.skeleton-table :deep(.ant-table-container) {
+  border-bottom: 1px solid hsl(var(--border));
+}
+
 .skeleton-table :deep(.ant-table-body) {
   /* stylelint-disable-next-line declaration-property-value-no-unknown -- Vue SFC CSS binding. */
-  height: v-bind("scroll?.y ?? 'clamp(360px, 52vh, 620px)'");
+  height: v-bind("scroll?.y ?? 'clamp(392px, 54.5vh, 588px)'");
   overflow-y: auto !important;
   scrollbar-gutter: stable;
 }

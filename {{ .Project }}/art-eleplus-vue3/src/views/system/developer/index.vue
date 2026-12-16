@@ -126,13 +126,13 @@
       onOk: draft.discard
     })
   }
-  async function reportPublication(result: boolean) {
+  async function reportPublication(result: 'matched' | boolean) {
     if (!result) return
-    message.success(t('submitSuccess'))
+    message.success(t(result === 'matched' ? 'publicationMatched' : 'submitSuccess'))
     await useAuthStore().fetchUserInfo({ fresh: true })
   }
   async function recheckPublication() {
-    await reportPublication(await draft.checkPublication())
+    if (await draft.checkPublication()) await reportPublication('matched')
   }
   async function submit() {
     if (!canEdit.value) return
@@ -309,32 +309,36 @@
         </div>
       </div>
       <Alert
-        v-if="state.restored"
-        type="success"
-        show-icon
-        closable
-        :message="t('restored')"
-        @close="state.restored = false"
-      />
-      <Alert
         v-if="state.publicationCheck"
         type="warning"
         show-icon
         :message="
-          $t(
+          t(
             state.publicationCheck === 'checking'
-              ? 'mailTemplate.publicationChecking'
-              : 'mailTemplate.publicationUnknown'
+              ? 'publicationChecking'
+              : 'publicationUnknown'
           )
         "
       >
         <template v-if="state.publicationCheck === 'unknown'" #action>
           <Button @click="recheckPublication">
-            {{ $t('mailTemplate.publicationRecheck') }}
+            {{ t('publicationRecheck') }}
           </Button>
         </template>
       </Alert>
-      <Alert v-else-if="state.error" type="error" show-icon :message="t(state.error)"
+      <Alert
+        v-else-if="state.error"
+        type="error"
+        show-icon
+        :message="
+          t(
+            ['gateway', 'loadFailed'].includes(state.error)
+              ? state.draft
+                ? 'loadFailed'
+                : 'initialLoadFailed'
+              : state.error
+          )
+        "
         ><template #action
           ><Button
             :loading="state.loading"
@@ -361,7 +365,14 @@
           }}</Button></template
         ></Alert
       >
-      <Skeleton v-if="state.loading && !state.draft" active :paragraph="{ rows: 12 }" />
+      <div
+        v-if="state.loading && !state.draft"
+        class="catalog-content catalog-page-skeleton"
+        data-testid="catalog-page-skeleton"
+        aria-hidden="true"
+      >
+        <Skeleton active :paragraph="{ rows: 12 }" />
+      </div>
       <div
         v-if="state.draft"
         ref="content"
@@ -392,6 +403,7 @@
               :catalog="state.draft.document"
               :ui="state.draft.ui"
               :disabled="!canEdit"
+              :scope-access="state.record?.scope_access"
             />
           </TabPane>
           <TabPane tab-key="resources">
@@ -442,7 +454,7 @@
               ></template
             >
             <CatalogDiff
-              v-if="state.online"
+              v-if="state.online || state.loading"
               :base="state.draft.base"
               :document="state.draft.document"
               :online="state.online"
@@ -453,6 +465,7 @@
               :fetched-at="state.fetchedAt"
               :disabled="!canEdit"
               :loading="state.loading"
+              :active="state.draft.ui.tab === 'diff'"
               @refresh="draft.refresh"
               @rebase="draft.rebase"
               @export="draft.exportDraft"
@@ -484,7 +497,7 @@
       </div>
       <Drawer :open="draftInfo" :title="t('localDraft')" :width="480" @close="draftInfo = false">
         <div class="catalog-editor">
-          <div class="catalog-actions"> <Tag>I18N_CATALOG</Tag><Tag>schema v2</Tag> </div>
+          <div class="catalog-actions"> <Tag>METADATA</Tag><Tag>schema v2</Tag> </div>
           <Alert
             :type="state.storageError ? 'error' : 'success'"
             show-icon

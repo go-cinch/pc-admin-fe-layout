@@ -57,7 +57,7 @@ export function PieGraph() {
   return (
     <Card className='flex h-full flex-col'>
       <CardHeader className='items-center pb-0'>
-        <CardTitle>
+        <CardTitle className='flex items-center gap-2'>
           {pick('Traffic sources', '流量来源')}
           <Badge variant='outline'>
             <Icons.trendingUp />

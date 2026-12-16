@@ -250,7 +250,9 @@ function selectAllCards(checked: boolean) {
             :disabled="loading"
             :aria-label="$t('system-insights.selectAllPage')"
             @change="selectAllCards($event.target.checked)"
-          />
+          >
+            {{ $t('system-insights.selectAllPage') }}
+          </Checkbox>
           <span v-if="selectedRowKeys.length">{{
             $t('system-insights.selected', {
               count: selectedRowKeys.length,

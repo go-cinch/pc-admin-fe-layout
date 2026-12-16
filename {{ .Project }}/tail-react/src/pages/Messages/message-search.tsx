@@ -48,14 +48,17 @@ export default function MessageSearch({
       );
     onSearch(next);
   }
+  const items = [...new Set([...history, ...suggestions])].filter((item) =>
+    item.toLocaleLowerCase().includes(draft.toLocaleLowerCase()),
+  );
   return (
     <div className="relative flex w-full items-center gap-2 sm:w-auto" data-testid="message-search">
       <label aria-hidden="true" className="shrink-0 text-sm after:content-[':']">{text("msg.keyword")}</label>
       <input
-        role="combobox" aria-autocomplete="list" aria-expanded={open && (history.length > 0 || suggestions.length > 0)} aria-controls="sent-message-options"
+        role="combobox" aria-autocomplete="list" aria-expanded={open && items.length > 0} aria-controls="sent-message-options"
         aria-label={text("msg.searchMessages")}
         placeholder={text("msg.searchMessages")}
-        className="h-8 min-w-0 flex-1 rounded-md border border-gray-300 bg-transparent px-2.5 text-sm sm:w-70 dark:border-gray-700"
+        className="h-8 min-w-0 flex-1 rounded-md border border-gray-300 bg-transparent px-2.5 text-sm text-gray-800 focus:border-brand-300 focus:ring-3 focus:ring-brand-500/10 focus:outline-hidden sm:w-70 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
         value={draft}
         onChange={(event) => {
           setDraft(event.target.value);
@@ -78,28 +81,24 @@ export default function MessageSearch({
           }
         }}
       />
-      {open && (
-        <div role="listbox" id="sent-message-options" className="absolute end-0 top-full z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border bg-white p-2 shadow-lg sm:w-70 dark:bg-gray-900">
-          {[...new Set([...history, ...suggestions])]
-            .filter((value) =>
-              value.toLocaleLowerCase().includes(draft.toLocaleLowerCase()),
-            )
-            .map((value) => (
-              <button
-                role="option" aria-selected={false} type="button"
-                key={value}
-                className="block w-full p-2 text-start text-sm break-words hover:bg-gray-100 dark:bg-gray-800"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => search(value)}
-              >
-                {value}
-                {history.includes(value) && (
-                  <span className="ms-2 text-xs opacity-60">
-                    {text("msg.searchHistory")}
-                  </span>
-                )}
-              </button>
-            ))}
+      {open && items.length > 0 && (
+        <div role="listbox" id="sent-message-options" className="absolute end-0 top-full z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg sm:w-70 dark:border-gray-700 dark:bg-gray-900">
+          {items.map((item) => (
+            <button
+              role="option" aria-selected={false} type="button"
+              key={item}
+              className="block w-full rounded p-2 text-start text-sm break-words hover:bg-gray-100 dark:hover:bg-gray-800"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => search(item)}
+            >
+              {item}
+              {history.includes(item) && (
+                <span className="ms-2 text-xs opacity-60">
+                  {text("msg.searchHistory")}
+                </span>
+              )}
+            </button>
+          ))}
         </div>
       )}
     </div>

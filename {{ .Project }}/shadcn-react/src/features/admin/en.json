@@ -304,9 +304,19 @@
       "update": "Update",
       "delete": "Delete",
       "register": "Register",
+      "request_email_unlink": "Request email unlink message",
+      "bind_email": "Link email",
+      "change_email": "Change email",
+      "unlink_email": "Unlink email",
+      "confirm_email_unlink": "Unlink email via confirmation link",
+      "confirm_email_recovery": "Restore email via recovery link",
+      "view_email_unlink_result": "View email unlink result",
+      "bind_totp": "Link authenticator",
+      "reset_totp": "Reset authenticator",
       "change_password": "Change password",
       "reset_password": "Reset password",
       "logout": "Log out",
+      "update_profile": "Update profile",
       "read": "Mark as read",
       "read_all": "Mark all as read",
       "delete_personal": "Delete from inbox"
@@ -334,10 +344,13 @@
     "loginFailure": "Failed login",
     "noActivity": "No recent activity",
     "noActivityAccess": "Audit access not granted",
-    "viewAudit": "View audit records",
     "passwordNotice": "Changing your password signs you out on all devices, including this one.",
     "openInbox": "Open inbox",
-    "activityRange": "Last 30 days · Latest {count} records"
+    "activityRange": "Last 30 days · Latest {count} records",
+    "activityShownRange": "Last 30 days · Showing {shown} of {total}",
+    "activityTotalRange": "Last 30 days · {total} records",
+    "loadMore": "Load more",
+    "loadMoreFailed": "Failed to load more records. Existing items are kept."
   },
   "msg": {
     "select": "Select",
@@ -359,6 +372,8 @@
     "recipients": "Recipients",
     "expiry": "Expires at",
     "noExpiry": "No expiry",
+    "broadcastExpiryPlaceholder": "Expires in {days} days by default",
+    "broadcastExpiryError": "Choose a future time within {days} days",
     "published": "Published at",
     "read": "Read",
     "unread": "Unread",
@@ -596,8 +611,7 @@
       "passwordUnlocked": "Self-service password change unlocked"
     },
     "confirm": {
-      "deleteSelected": "Delete selected records?",
-      "deleteDescription": "The selected {count} records will be deleted.",
+      "deleteSelected": "Delete the selected {count} records?",
       "unlock": "Unlock “{name}”?",
       "unlockPassword": "Unlock self-service password changes for “{name}”?",
       "delete": "Delete “{name}”?"
@@ -624,7 +638,9 @@
   },
   "developer": {
     "frontendVisible": "Show in navigation",
-    "frontendVisibleHint": "Show this root directory and its children in the sidebar. Page permissions remain unchanged. Takes effect after publishing.",
+    "frontendVisibleHint": "Show or hide this directory or resource in sidebar navigation without changing permissions. Hiding a directory hides all nested resources.",
+    "hideNode": "Hide",
+    "showNode": "Show",
     "frontendShown": "Shown",
     "frontendHidden": "Hidden",
     "title": "Developer",
@@ -784,10 +800,9 @@
     "savedLocally": "Draft saved locally",
     "compareOnline": "Compare online",
     "submit": "Submit online",
-    "restored": "Your unsubmitted draft has been restored. Continue editing.",
-    "catalogMissing": "No valid I18N_CATALOG was found. Configure it in Dictionary Management first.",
+    "catalogMissing": "No valid system metadata was found. Check the server configuration first.",
     "loadFailed": "Could not fetch online data. Your local draft is preserved; retry when ready.",
-    "catalogDisabled": "I18N_CATALOG is disabled. Enable it in Dictionary Management first.",
+    "catalogDisabled": "System metadata is currently unavailable. Retry later.",
     "validationFailed": "Fix catalog validation errors before submitting.",
     "submitFailed": "Submission failed. Your draft is preserved; compare the latest online data before retrying.",
     "retry": "Retry",
@@ -804,7 +819,7 @@
     "restoreFields": "Field content, including incomplete or invalid input",
     "restoreNavigation": "Tab, selected resource, searches and expanded nodes",
     "restoreEditor": "Open form and page scroll position",
-    "storageIsolation": "Drafts are isolated by environment, account and dictionary in this browser.",
+    "storageIsolation": "Drafts are isolated by environment and account in this browser.",
     "import": "Import draft",
     "discardDraft": "Discard local draft",
     "discardConfirm": "Discard the local draft?",
@@ -818,7 +833,10 @@
     "invalidParent": "Parent directory is missing, cross-scope or cyclic",
     "languagesDescription": "Manage available languages, display names, and the default language.",
     "defaultLocaleHint": "Used when the user’s language is unavailable.",
-    "scopesHint": "Edit scope names in both languages and adjust their display order.",
+    "scopesHint": "Set scope names, enabled status, and order. Disabled scopes are hidden in permission editors while keeping existing permissions.",
+    "atLeastOneEnabledScope": "Keep at least one scope enabled",
+    "scopeAdminRequired": "Catalog administration permission for this scope is required",
+    "addScopeAdminRequired": "Global catalog administration permission is required to add a scope",
     "subdirectory": "Subdirectory",
     "newDirectory": "Unsaved directory",
     "newSubdirectory": "Unsaved subdirectory",
@@ -939,10 +957,19 @@
     "confirmAddReference": "Confirm addition",
     "referenceChooseOperations": "Select at least one operation",
     "referenceNoOperations": "This node has no operations to reference",
-    "directoryCannotGrant": "Directories cannot define page entries or operations. Configure permissions on resources or reference resources from the directory."
+    "directoryCannotGrant": "Directories cannot define page entries or operations. Configure permissions on resources or reference resources from the directory.",
+    "publicationChecking": "Checking publication status…",
+    "publicationUnknown": "Publication status is unknown.",
+    "publicationRecheck": "Check publication status",
+    "publicationMatched": "The live catalog matches the submitted changes.",
+    "publicationDifferent": "The live catalog differs from the submission. Review the changes before publishing again.",
+    "duplicateMenuPath": "Menu paths must be unique within a scope.",
+    "menuPathConflictOwner": "This path is already used in this scope by {key}.",
+    "translationRefreshFailed": "Catalog saved. Reload the page to refresh translations.",
+    "initialLoadFailed": "Could not load the online catalog. Retry to create a local draft."
   },
   "action-editor": {
-    "editTitle": "Edit permission: {name}",
+    "editTitle": "Edit permission",
     "names": "Permission names (all languages)",
     "wordPlaceholder": "e.g. admin:read:system:user",
     "wordHint": "Changing the identifier preserves the selected resource, operation and features.",
@@ -1012,7 +1039,7 @@
     "invalidGroupWord": "Enter a valid group identifier, such as admin:business:custom, with the same scope as the permission",
     "groupExists": "This group identifier already exists",
     "groupCreated": "Business group created",
-    "groupCatalogUnavailable": "The language catalog is unavailable. Check the language configuration in I18N_CATALOG",
+    "groupCatalogUnavailable": "Language metadata is unavailable. Check the language configuration",
     "groupCreateFailed": "Could not create the group. Please retry",
     "groupNames": "Group names (multilingual)",
     "groupNamePlaceholder": "Enter the group name in this language",
@@ -1039,7 +1066,8 @@
     "groupIsDefault": "Default permissions",
     "groupDefaultYes": "Yes",
     "groupDefaultNo": "No",
-    "groupDefaultHint": "Automatically assign every action in this group when an administrator creates a user or a user registers. Administrators do not need to select these permissions and can remove them in later edits. Changing this switch does not affect existing users."
+    "groupDefaultHint": "Automatically grants this group’s permissions to newly created or registered users without affecting existing users.",
+    "editGroupName": "Edit group {name}"
   },
   "permission-assignment": {
     "sectionTitle": "Permission settings",
@@ -1113,5 +1141,17 @@
     "unselected": "Not selected",
     "noFeatures": "No features configured",
     "allMenus": "All menus"
+  },
+  "operations": {
+    "read": "View",
+    "create": "Create",
+    "update": "Edit",
+    "delete": "Delete"
+  },
+  "scopes": {
+    "admin": "Admin Console",
+    "app": "Application",
+    "h5": "Mobile H5",
+    "mini": "Mini Program"
   }
 }

@@ -39,7 +39,7 @@ export default function RecordOperationConfirm({
   });
   const dismiss = useDismiss(context, { enabled: !busy });
   const { getFloatingProps } = useInteractions([dismiss]);
-  const buttonClass = "h-6 rounded px-2 text-sm disabled:opacity-50";
+  const buttonClass = "h-6 rounded px-2 text-sm whitespace-nowrap disabled:opacity-50";
   return (
     <FloatingPortal>
       <FloatingFocusManager context={context} initialFocus={0} modal={false}>
@@ -49,7 +49,7 @@ export default function RecordOperationConfirm({
             "aria-label": title,
             "aria-busy": busy,
           })}
-          className="z-150 w-max max-w-72 rounded-lg border border-gray-200 bg-white p-3 text-sm text-gray-800 shadow-theme-lg dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
+          className="z-999999 w-max max-w-72 rounded-lg border border-gray-200 bg-white p-3 text-sm text-gray-800 shadow-theme-lg dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
           ref={refs.setFloating}
           style={floatingStyles}
         >

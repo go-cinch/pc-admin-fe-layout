@@ -75,11 +75,23 @@ export default function SentSummary({
       <section className={panelClass}>
         <h2 className={mutedClass}>{text("msg.publishedCount")}</h2>
         <strong className="my-2 block text-3xl tabular-nums">
-          {loading || error ? "—" : (data?.total ?? 0)}
+          {loading ? (
+            <span className="inline-block h-8 w-16 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+          ) : error ? (
+            "—"
+          ) : (
+            (data?.total ?? 0)
+          )}
         </strong>
         <p className={mutedClass}>
           {text("msg.latestPublished")}:{" "}
-          {adminDate(data?.counts.latest_published_at, zone)}
+          {loading ? (
+            <span className="inline-block h-3.5 w-28 align-middle rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+          ) : (
+            <span className="whitespace-nowrap tabular-nums">
+              {adminDate(data?.counts.latest_published_at, zone)}
+            </span>
+          )}
         </p>
       </section>
       {[
@@ -93,15 +105,28 @@ export default function SentSummary({
             <h2 className={mutedClass}>{text(`msg.${label}`)}</h2>
             <div className="my-2 flex items-baseline gap-3">
               <strong className="text-3xl tabular-nums">
-                {loading || error ? "—" : (counts?.[first] ?? 0)}
+                {loading ? (
+                  <span className="inline-block h-8 w-14 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                ) : error ? (
+                  "—"
+                ) : (
+                  (counts?.[first] ?? 0)
+                )}
               </strong>
               <span className={mutedClass}>
-                {text(`msg.${first}`)} / {error ? "—" : (counts?.[second] ?? 0)}{" "}
+                {text(`msg.${first}`)} /{" "}
+                {loading ? (
+                  <span className="inline-block h-4 w-8 align-middle rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                ) : error ? (
+                  "—"
+                ) : (
+                  (counts?.[second] ?? 0)
+                )}{" "}
                 {text(`msg.${second}`)}
               </span>
             </div>
             <div
-              className="mt-4 flex h-2 overflow-hidden rounded bg-gray-100 dark:bg-gray-800"
+              className={`mt-4 flex h-2 overflow-hidden rounded bg-gray-100 dark:bg-gray-800 ${loading ? "motion-safe:animate-pulse" : ""}`}
               role="img"
               aria-label={text(
                 label === "type"
@@ -109,7 +134,7 @@ export default function SentSummary({
                   : "msg.scopeDistribution",
                 {
                   [first]: counts?.[first] ?? 0,
-                  [second]: error ? "—" : (counts?.[second] ?? 0),
+                  [second]: loading || error ? "—" : (counts?.[second] ?? 0),
                 },
               )}
             >
@@ -120,7 +145,7 @@ export default function SentSummary({
                 }}
               />
               <span
-                className="bg-purple-500"
+                className="bg-brand-300 dark:bg-brand-400/60"
                 style={{
                   width: `${data?.total ? (100 * Number(counts?.[second] ?? 0)) / data.total : 0}%`,
                 }}

@@ -353,7 +353,7 @@ onBeforeUnmount(() => {
 
 .member-row :deep(.ant-avatar) {
   flex: none;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 10%);
 }
 
@@ -369,7 +369,7 @@ onBeforeUnmount(() => {
 
 .matched {
   font-weight: 600;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
 }
 
 p {

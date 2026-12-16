@@ -1,7 +1,7 @@
 'use client';
 
 import PageContainer from '@/components/layout/page-container';
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { IconBell, IconCake, IconCreditCard, IconDownload } from '@tabler/icons-react';
 import { useLocale } from '@/features/i18n/locale-context';
@@ -75,22 +75,18 @@ export default function OverviewLayout({
             </Card>
           ))}
         </div>
-        <Card>
-          <CardContent>
-            <Tabs defaultValue='trends'>
-              <TabsList>
-                <TabsTrigger value='trends'>{pick('Traffic trends', '流量趋势')}</TabsTrigger>
-                <TabsTrigger value='visits'>{pick('Monthly visits', '月访问量')}</TabsTrigger>
-              </TabsList>
-              <TabsContent value='trends' className='mt-4'>
-                {area_stats}
-              </TabsContent>
-              <TabsContent value='visits' className='mt-4'>
-                {bar_stats}
-              </TabsContent>
-            </Tabs>
-          </CardContent>
-        </Card>
+        <Tabs defaultValue='trends'>
+          <TabsList>
+            <TabsTrigger value='trends'>{pick('Traffic trends', '流量趋势')}</TabsTrigger>
+            <TabsTrigger value='visits'>{pick('Monthly visits', '月访问量')}</TabsTrigger>
+          </TabsList>
+          <TabsContent value='trends' className='mt-3'>
+            {area_stats}
+          </TabsContent>
+          <TabsContent value='visits' className='mt-3'>
+            {bar_stats}
+          </TabsContent>
+        </Tabs>
         <div className='grid grid-cols-1 gap-4 md:grid-cols-3'>
           <VisitOverviewCard />
           <div className='min-w-0'>{pie_stats}</div>

@@ -71,18 +71,22 @@ describe('email template content', () => {
     });
     expect(content['zh-CN'].preview_values.removed).toBe('c');
   });
-  it('renders embedded logo images while blocking remote and SVG sources', () => {
+  it('renders embedded logo images and the configured brand logo while blocking untrusted remote and SVG sources', () => {
     const item = emptyContent()['zh-CN'];
     const png = 'data:image/png;base64,iVBORw0KGgo=';
-    item.html = `<img src="${png}" alt="Brand" width="36" height="36"><img src="data:image/svg+xml;base64,PHN2Zz4=" alt="svg"><img src="https://example.test/logo.png" alt="remote"><div src="${png}">Text</div>`;
+    const brandLogo = '[[scaffold .Computed.email_logo_url_final scaffold]]';
+    item.html = `<img src="${png}" alt="Brand" width="36" height="36"><img src="${brandLogo}" alt="Logo" width="32" height="32"><img src="data:image/svg+xml;base64,PHN2Zz4=" alt="svg"><img src="https://example.test/logo.png" alt="remote"><div src="${png}">Text</div>`;
     const result = previewDocument(item, 'zh-CN');
     expect(result).toContain(
       `<img src="${png}" alt="Brand" width="36" height="36">`,
     );
+    expect(result).toContain(
+      `<img src="${brandLogo}" alt="Logo" width="32" height="32">`,
+    );
     expect(result).not.toContain('data:image/svg+xml');
     expect(result).not.toContain('https://example.test');
     expect(result).toContain('<div>Text</div>');
-    expect(result).toContain('img-src data:');
+    expect(result).toContain(`img-src data: ${brandLogo}`);
   });
   it('opens only absolute HTTP links in an isolated new tab', () => {
     const item = emptyContent()['zh-CN'];

@@ -186,7 +186,7 @@
     --enter-x: -30px;
 
     border-radius: 8px;
-    box-shadow: 0 8px 24px rgb(64 87 167 / 12%);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--el-color-primary) 16%, transparent);
   }
 
   .square-upper {

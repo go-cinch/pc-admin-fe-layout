@@ -17,15 +17,20 @@ import {
   WorkbenchTodo,
   WorkbenchTrends,
 } from '@vben/common-ui';
-import { preferences } from '@vben/preferences';
+import { preferences, usePreferences } from '@vben/preferences';
 import { useUserStore } from '@vben/stores';
-import { openWindow } from '@vben/utils';
+import { ensureReadableAccent, openWindow } from '@vben/utils';
 
 import { $t } from '#/locales';
 
 import AnalyticsVisitsSource from '../analytics/analytics-visits-source.vue';
 
 const userStore = useUserStore();
+const { isDark } = usePreferences();
+
+function iconColor(hex: string) {
+  return ensureReadableAccent(hex, isDark.value ? '#1d1f23' : '#ffffff', 3.4);
+}
 
 // 这是一个示例数据，实际项目中需要根据实际情况进行调整
 // url 也可以是内部路由，在 navTo 方法中识别处理，进行内部跳转
@@ -41,7 +46,7 @@ const projectItems = computed<WorkbenchProjectItem[]>(() => [
     url: 'https://github.com',
   },
   {
-    color: '#3fb27f',
+    color: iconColor('#3fb27f'),
     content: $t('page.dashboard.workspacePage.projects.vueQuote'),
     date: '2021-04-01',
     group: $t('page.dashboard.workspacePage.groups.algorithm'),
@@ -50,7 +55,7 @@ const projectItems = computed<WorkbenchProjectItem[]>(() => [
     url: 'https://vuejs.org',
   },
   {
-    color: '#e18525',
+    color: iconColor('#e18525'),
     content: $t('page.dashboard.workspacePage.projects.htmlQuote'),
     date: '2021-04-01',
     group: $t('page.dashboard.workspacePage.groups.web'),
@@ -59,7 +64,7 @@ const projectItems = computed<WorkbenchProjectItem[]>(() => [
     url: 'https://developer.mozilla.org/zh-CN/docs/Web/HTML',
   },
   {
-    color: '#bf0c2c',
+    color: iconColor('#bf0c2c'),
     content: $t('page.dashboard.workspacePage.projects.angularQuote'),
     date: '2021-04-01',
     group: 'UI',
@@ -68,7 +73,7 @@ const projectItems = computed<WorkbenchProjectItem[]>(() => [
     url: 'https://angular.io',
   },
   {
-    color: '#00d8ff',
+    color: iconColor('#00d8ff'),
     content: $t('page.dashboard.workspacePage.projects.reactQuote'),
     date: '2021-04-01',
     group: $t('page.dashboard.workspacePage.groups.technology'),
@@ -77,7 +82,7 @@ const projectItems = computed<WorkbenchProjectItem[]>(() => [
     url: 'https://reactjs.org',
   },
   {
-    color: '#EBD94E',
+    color: iconColor('#EBD94E'),
     content: $t('page.dashboard.workspacePage.projects.javascriptQuote'),
     date: '2021-04-01',
     group: $t('page.dashboard.workspacePage.groups.architecture'),
@@ -90,37 +95,37 @@ const projectItems = computed<WorkbenchProjectItem[]>(() => [
 // 同样，这里的 url 也可以使用以 http 开头的外部链接
 const quickNavItems = computed<WorkbenchQuickNavItem[]>(() => [
   {
-    color: '#1fdaca',
+    color: iconColor('#1fdaca'),
     icon: 'ion:home-outline',
     title: $t('page.dashboard.workspacePage.navigation.home'),
     url: '/',
   },
   {
-    color: '#bf0c2c',
+    color: iconColor('#bf0c2c'),
     icon: 'ion:grid-outline',
     title: $t('page.dashboard.workspacePage.navigation.dashboard'),
     url: '/dashboard',
   },
   {
-    color: '#e18525',
+    color: iconColor('#e18525'),
     icon: 'ion:layers-outline',
     title: $t('page.dashboard.workspacePage.navigation.components'),
     url: '/demos/features/icons',
   },
   {
-    color: '#3fb27f',
+    color: iconColor('#3fb27f'),
     icon: 'ion:settings-outline',
     title: $t('page.dashboard.workspacePage.navigation.systemManagement'),
     url: '/demos/features/login-expired', // 这里的 URL 是示例，实际项目中需要根据实际情况进行调整
   },
   {
-    color: '#4daf1bc9',
+    color: iconColor('#4daf1b'),
     icon: 'ion:key-outline',
     title: $t('page.dashboard.workspacePage.navigation.accessManagement'),
     url: '/demos/access/page-control',
   },
   {
-    color: '#00d8ff',
+    color: iconColor('#00d8ff'),
     icon: 'ion:bar-chart-outline',
     title: $t('page.dashboard.workspacePage.navigation.charts'),
     url: '/analytics',

@@ -93,6 +93,8 @@ declare namespace Api {
       userName: string
       email: string
       emailVerifiedAt?: number
+      emailBindingRequired?: boolean
+      securityFrozenUntil?: number
       avatar?: string
     }
   }

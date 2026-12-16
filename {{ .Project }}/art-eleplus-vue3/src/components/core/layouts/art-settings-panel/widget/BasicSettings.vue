@@ -17,14 +17,10 @@
     </div>
     <TimezonePicker v-if="group === 'general'" settings />
     <div v-for="item in desktopChoices[group]" :key="item.key" class="flex-cb mb-4 gap-3">
-      <span>{{ $t(item.label) }}</span>
-      <button
-        type="button"
-        role="switch"
-        class="desktop-choice"
+      <span class="text-sm">{{ $t(item.label) }}</span>
+      <ElSwitch
+        v-model="desktopOptions[item.key]"
         :aria-label="$t(item.label)"
-        :aria-checked="desktopOptions[item.key]"
-        @click="desktopOptions[item.key] = !desktopOptions[item.key]"
       />
     </div>
     <SettingItem
@@ -138,33 +134,3 @@
     }
   }
 </script>
-
-<style scoped>
-  .desktop-choice {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    width: 40px;
-    height: 22px;
-    padding: 2px;
-    border: 0;
-    border-radius: 11px;
-    background: var(--el-border-color);
-    cursor: pointer;
-  }
-  .desktop-choice::before {
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: var(--el-color-white);
-    content: '';
-  }
-  .desktop-choice[aria-checked='true'] {
-    justify-content: end;
-    background: var(--el-color-primary);
-  }
-  .desktop-choice:focus-visible {
-    outline: 2px solid var(--el-color-primary);
-    outline-offset: 2px;
-  }
-</style>

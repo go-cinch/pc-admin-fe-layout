@@ -6,23 +6,24 @@
     'white': #ffffff,
     'black': #000000,
     'success': (
-      'base': #13deb9
+      'base': #16a34a
     ),
     'warning': (
-      'base': #ffae1f
+      'base': #d97706
     ),
     'danger': (
-      'base': #ff4d4f
+      'base': #ef4444
     ),
     'error': (
-      'base': #fa896b
+      'base': #ef4444
     )
   ),
   $button: (
     'hover-bg-color': var(--el-color-primary-light-9),
-    'hover-border-color': var(--el-color-primary),
-    'border-color': var(--el-color-primary),
-    'text-color': var(--el-color-primary)
+    'hover-border-color': var(--el-color-primary-light-7),
+    'hover-text-color': var(--el-color-primary),
+    'active-border-color': var(--el-color-primary),
+    'active-text-color': var(--el-color-primary)
   ),
   $messagebox: (
     'border-radius': '12px'

@@ -9,7 +9,7 @@ import { ref } from 'vue';
 
 import { LOGIN_PATH } from '@vben/constants';
 import { loadLocaleMessages } from '@vben/locales';
-import { preferences } from '@vben/preferences';
+import { preferences, updatePreferences } from '@vben/preferences';
 import { resetAllStores, useAccessStore, useUserStore } from '@vben/stores';
 import { browserSession } from '@vben/stores/session';
 import { userCache } from '@vben/utils/cache';
@@ -94,6 +94,7 @@ export const useAuthStore = defineStore('auth', () => {
   const loginFailureCode = ref('');
   const emailBindingRequired = ref(false);
   const loginEntering = ref(false);
+  const postLoginLoading = ref(false);
   const emailOnboardingHidden = ref(false);
   const passwordResetRequired = ref(false);
   const passwordResetSkipAllowed = ref(false);
@@ -258,6 +259,7 @@ export const useAuthStore = defineStore('auth', () => {
 
       // 如果成功获取到 accessToken
       if (result.access_token) {
+        if (!accessStore.loginExpired) postLoginLoading.value = true;
         languageLoginAt = Date.now();
         const accepting = acceptSession(result, false, undefined, true);
         setTOTPEnrollmentSource(
@@ -317,6 +319,7 @@ export const useAuthStore = defineStore('auth', () => {
       if (loginEpoch === sessionEpoch) {
         loginLoading.value = false;
         loginEntering.value = false;
+        postLoginLoading.value = false;
       }
     }
 
@@ -721,8 +724,19 @@ export const useAuthStore = defineStore('auth', () => {
     onboardingReady = false;
     browserSession.save(result.refresh_token, newLogin);
     if (newLogin && accessStore.isLockScreen) accessStore.unlockScreen();
+    const previousLocale = preferences.app.locale;
     bindSessionCache(result.access_token);
     if (!refreshCurrentSession && !sameTokens) {
+      // Preserve the active login-page locale synchronously across cache switching so
+      // the UI never flashes to the default fallback locale while /info is still loading.
+      if (
+        newLogin &&
+        previousLocale &&
+        preferences.app.locale !== previousLocale
+      ) {
+        updatePreferences({ app: { locale: previousLocale } });
+        void loadLocaleMessages(previousLocale).catch(() => {});
+      }
       // Binding the account restores its cached preferences, which can reset login-page
       // choices (layout, theme, timezone, locale) before onboarding or profile sync runs.
       uiPreferences.applyPendingSelection(languageLoginAt);
@@ -827,6 +841,8 @@ export const useAuthStore = defineStore('auth', () => {
       return info;
     }
     loginEntering.value = true;
+    const ownsPostLoginLoading = !postLoginLoading.value && !wasExpired;
+    if (ownsPostLoginLoading) postLoginLoading.value = true;
     try {
       if (!wasExpired) await playLoginTransition();
       if (!isCurrent()) return null;
@@ -837,6 +853,7 @@ export const useAuthStore = defineStore('auth', () => {
       if (isCurrent()) accessStore.setLoginExpired(false);
     } finally {
       loginEntering.value = false;
+      if (ownsPostLoginLoading) postLoginLoading.value = false;
     }
     return info;
   }
@@ -908,6 +925,7 @@ export const useAuthStore = defineStore('auth', () => {
     loginFailureCode.value = '';
     emailBindingRequired.value = false;
     loginEntering.value = false;
+    postLoginLoading.value = false;
     resetLoginVerification();
   }
 
@@ -946,6 +964,7 @@ export const useAuthStore = defineStore('auth', () => {
     loginCaptcha,
     loginLoading,
     loginEntering,
+    postLoginLoading,
     logout,
     openTOTPRecovery,
     refreshLoginCaptcha,

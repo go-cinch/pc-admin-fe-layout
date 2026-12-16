@@ -8,7 +8,14 @@
   } from '@/api/mail-template'
   import { publicOptions } from '@/api/onboarding'
   import { $t } from '@/locales'
-  import { emptyContent, firstTranslationError, parameterNames } from './content'
+  import {
+    emptyContent,
+    emptyTranslation,
+    enabledMailLanguages,
+    firstTranslationError,
+    mailLanguageLabel,
+    parameterNames
+  } from './content'
 
   const props = defineProps<{ record: MailTemplate; locale: MailLocale }>()
   const open = defineModel<boolean>({ required: true }),
@@ -21,25 +28,28 @@
     accountError = ref(false),
     attempted = ref(false)
   const snapshot = ref<MailContent>(emptyContent())
-  const source = computed(() => snapshot.value[selected.value])
+  const source = computed(() => {
+    snapshot.value[selected.value] ??= emptyTranslation()
+    return snapshot.value[selected.value]!
+  })
   const values = computed(() => source.value.preview_values)
   const invalidContent = computed(() =>
-    firstTranslationError(
-      {
-        'zh-CN': source.value,
-        'en-US': source.value
-      },
-      true
-    )
+    firstTranslationError({ [selected.value]: source.value }, true, [selected.value])
   )
   const names = computed(() =>
     parameterNames([source.value.subject, source.value.html, source.value.text].join('\n'))
   )
   const t = (key: string) => $t('mailTemplate.' + key)
-  const languageOptions = [
-    { value: 'zh-CN', label: '中文' },
-    { value: 'en-US', label: 'English' }
-  ]
+  const languageOptions = computed(() => {
+    const configured = enabledMailLanguages()
+    const tags = [
+      ...new Set([...configured.map((item) => item.tag), ...Object.keys(snapshot.value)])
+    ]
+    return tags.map((tag) => ({
+      value: tag,
+      label: mailLanguageLabel(tag, configured)
+    }))
+  })
   let generation = 0,
     pending: { input: string; key: string } | undefined
   function clearFailure() {
@@ -145,7 +155,11 @@
         <ElSegmented v-model="selected" :options="languageOptions" />
       </ElFormItem>
       <ElFormItem :label="t('recipient')">
-        <ElSkeleton v-if="loading" animated :rows="0" />
+        <ElSkeleton v-if="loading" animated style="width: 100%">
+          <template #template>
+            <ElSkeletonItem variant="text" style="width: 220px; height: 18px" />
+          </template>
+        </ElSkeleton>
         <ElAlert v-else-if="accountError" type="error" :title="t('loadFailed')" :closable="false">
           <ElButton size="small" @click="loadRecipient">{{ t('retry') }}</ElButton>
         </ElAlert>

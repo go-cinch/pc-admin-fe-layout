@@ -40,19 +40,12 @@
   }
 }
 
-:root[data-accent="purple"] {
-  --color-brand-25: #fafaff;
-  --color-brand-50: #f4f3ff;
-  --color-brand-100: #ebe9fe;
-  --color-brand-200: #d9d6fe;
-  --color-brand-300: #bdb4fe;
-  --color-brand-400: #9b8afb;
-  --color-brand-500: #7a5af8;
-  --color-brand-600: #6938ef;
-  --color-brand-700: #5925dc;
-  --color-brand-800: #4a1fb8;
-  --color-brand-900: #3e1c96;
-  --color-brand-950: #27115f;
+:root.grayscale-mode {
+  filter: grayscale(100%);
+}
+
+:root.invert-mode {
+  filter: invert(80%);
 }
 
 @theme {
@@ -201,7 +194,7 @@
     0px 20px 24px -4px rgba(16, 24, 40, 0.08),
     0px 8px 8px -4px rgba(16, 24, 40, 0.03);
   --shadow-datepicker: -5px 0 0 #262d3c, 5px 0 0 #262d3c;
-  --shadow-focus-ring: 0px 0px 0px 4px rgba(70, 95, 255, 0.12);
+  --shadow-focus-ring: 0px 0px 0px 4px color-mix(in srgb, var(--color-brand-500) 14%, transparent);
   --shadow-slider-navigation:
     0px 1px 2px 0px rgba(16, 24, 40, 0.1), 0px 1px 3px 0px rgba(16, 24, 40, 0.1);
   --shadow-tooltip:
@@ -229,12 +222,20 @@
   color utility to any element that depends on these defaults.
 */
 @layer base {
+  :root {
+    --tail-default-border: var(--color-gray-200, currentColor);
+  }
+
+  :root.dark {
+    --tail-default-border: var(--color-gray-800, currentColor);
+  }
+
   *,
   ::after,
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: var(--color-gray-200, currentColor);
+    border-color: var(--tail-default-border);
   }
 
   button:not(:disabled),
@@ -244,6 +245,68 @@
 
   body {
     @apply relative z-1 bg-gray-50 font-outfit font-normal text-gray-800 dark:text-gray-200;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background-color: transparent;
+  }
+
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  :root[data-scrolling="true"],
+  *[data-scrolling="true"] {
+    scrollbar-color: rgba(148, 163, 184, 0.48) transparent;
+  }
+
+  :root[data-scrolling="true"]::-webkit-scrollbar-thumb,
+  *[data-scrolling="true"]::-webkit-scrollbar-thumb,
+  *::-webkit-scrollbar-thumb:hover,
+  *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(148, 163, 184, 0.48);
+  }
+
+  :root[data-scrolling="true"]::-webkit-scrollbar-thumb:hover,
+  *[data-scrolling="true"]::-webkit-scrollbar-thumb:hover,
+  *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(100, 116, 139, 0.72);
+  }
+
+  .dark:root[data-scrolling="true"],
+  .dark *[data-scrolling="true"] {
+    scrollbar-color: rgba(148, 163, 184, 0.36) transparent;
+  }
+
+  .dark:root[data-scrolling="true"]::-webkit-scrollbar-thumb,
+  .dark *[data-scrolling="true"]::-webkit-scrollbar-thumb,
+  .dark *::-webkit-scrollbar-thumb:hover,
+  .dark *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(148, 163, 184, 0.36);
+  }
+
+  .dark:root[data-scrolling="true"]::-webkit-scrollbar-thumb:hover,
+  .dark *[data-scrolling="true"]::-webkit-scrollbar-thumb:hover,
+  .dark *::-webkit-scrollbar-thumb:active {
+    background-color: rgba(148, 163, 184, 0.6);
   }
 }
 
@@ -330,21 +393,38 @@
 }
 
 @utility custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+
+  &[data-scrolling="true"] {
+    scrollbar-color: rgba(148, 163, 184, 0.48) transparent;
+  }
+
   &::-webkit-scrollbar {
     @apply size-1.5;
   }
 
   &::-webkit-scrollbar-track {
-    @apply rounded-full;
+    background: transparent;
   }
 
   &::-webkit-scrollbar-thumb {
-    @apply rounded-full bg-gray-200 dark:bg-gray-700;
+    @apply rounded-full bg-transparent;
+  }
+
+  &[data-scrolling="true"]::-webkit-scrollbar-thumb,
+  &::-webkit-scrollbar-thumb:hover,
+  &::-webkit-scrollbar-thumb:active {
+    @apply bg-gray-400/60 dark:bg-gray-500/50;
   }
 }
 
-.dark .custom-scrollbar::-webkit-scrollbar-thumb {
-  background-color: #344054;
+.dark .custom-scrollbar:hover {
+  scrollbar-color: #344054 transparent;
+}
+
+.dark .custom-scrollbar:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(52, 64, 84, 0.8);
 }
 
 @layer utilities {
@@ -470,15 +550,15 @@
 }
 
 .simplebar-scrollbar:before {
-  @apply rounded-full! bg-gray-200! opacity-100! dark:bg-gray-700!;
+  @apply rounded-full! bg-gray-300/75! dark:bg-gray-700/80!;
 }
 
 .dark .simplebar-scrollbar:before {
-  @apply bg-gray-700!;
+  @apply bg-gray-700/80!;
 }
 
 .simplebar-scrollbar.simplebar-visible:before {
-  @apply opacity-100;
+  @apply opacity-75!;
 }
 
 [dir="rtl"] .simplebar-track.simplebar-vertical {
@@ -636,14 +716,14 @@ span.flatpickr-weekday,
 .flatpickr-day.selected.nextMonthDay,
 .flatpickr-day.startRange.nextMonthDay,
 .flatpickr-day.endRange.nextMonthDay {
-  background: #465fff;
+  background: var(--color-brand-500);
   @apply !border-brand-500 !bg-brand-500 hover:!border-brand-500 hover:!bg-brand-500;
 }
 
 .flatpickr-day.selected.startRange + .endRange:not(:nth-child(7n + 1)),
 .flatpickr-day.startRange.startRange + .endRange:not(:nth-child(7n + 1)),
 .flatpickr-day.endRange.startRange + .endRange:not(:nth-child(7n + 1)) {
-  box-shadow: -10px 0 0 #465fff;
+  box-shadow: -10px 0 0 var(--color-brand-500);
 }
 
 .flatpickr-months .flatpickr-prev-month svg,
@@ -1103,4 +1183,169 @@ html[data-tail-preferences="true"] {
   --radius-lg: var(--tail-radius);
   --radius-xl: calc(var(--tail-radius) * 1.25);
   --radius-2xl: calc(var(--tail-radius) * 1.5);
+}
+
+.verification-code-control.is-compact {
+  width: min(100%, 12.5rem);
+  container-type: inline-size;
+}
+
+.verification-code-control.is-compact input {
+  --digit-gap: clamp(0px, calc((100cqi - 6ch - 12px) / 7), 12px);
+  padding-inline-start: calc(6px + var(--digit-gap)) !important;
+  padding-inline-end: 6px !important;
+  letter-spacing: var(--digit-gap) !important;
+}
+
+.verification-code-control.is-pulsing {
+  animation: verification-code-success 720ms ease-out both;
+}
+
+.verification-code-control.is-shaking,
+.recovery-code-control.is-shaking {
+  animation: verification-code-failure 400ms ease-in-out both;
+}
+
+@keyframes verification-code-success {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+
+  35% {
+    transform: scale(1.008);
+  }
+}
+
+@keyframes verification-code-failure {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  25%,
+  75% {
+    transform: translateX(-3px);
+  }
+
+  50% {
+    transform: translateX(3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .verification-code-control.is-shaking,
+  .verification-code-control.is-pulsing,
+  .recovery-code-control.is-shaking {
+    animation: none;
+  }
+}
+
+/* ==========================================================================
+   PC-050: WCAG Contrast-Safe Brand & Semantic Token Overrides (Light + Dark)
+   ========================================================================== */
+.text-brand-500,
+.text-brand-600,
+.text-brand-700,
+.aria-pressed\:text-brand-500[aria-pressed="true"],
+.aria-pressed\:text-brand-600[aria-pressed="true"],
+.aria-selected\:text-brand-600[aria-selected="true"],
+.aria-pressed\:text-brand-700[aria-pressed="true"],
+.\[\&_a\]\:text-brand-500 a,
+.\[\&_a\]\:text-brand-600 a,
+.dark .text-brand-500,
+.dark .text-brand-600,
+.dark .text-brand-700,
+.dark .dark\:text-brand-300,
+.dark .dark\:text-brand-400,
+.dark .dark\:aria-pressed\:text-brand-300[aria-pressed="true"],
+.dark .dark\:aria-selected\:text-brand-300[aria-selected="true"],
+.dark .dark\:\[\&_a\]\:text-brand-400 a {
+  color: var(--color-brand-text, var(--color-brand-500));
+}
+
+.bg-brand-500,
+.aria-pressed\:bg-brand-500[aria-pressed="true"],
+.aria-selected\:bg-brand-500[aria-selected="true"] {
+  background-color: var(--color-brand-solid, var(--color-brand-500));
+}
+
+.bg-brand-500.text-white,
+.bg-brand-500 .text-white,
+.aria-pressed\:bg-brand-500.aria-pressed\:text-white[aria-pressed="true"],
+.aria-selected\:bg-brand-500.aria-selected\:text-white[aria-selected="true"] {
+  color: var(--color-brand-fg, #ffffff);
+}
+
+.bg-brand-50,
+.aria-pressed\:bg-brand-50[aria-pressed="true"],
+.aria-selected\:bg-brand-50[aria-selected="true"],
+.dark .dark\:bg-brand-500\/10,
+.dark .dark\:bg-brand-500\/15,
+.dark .dark\:bg-brand-500\/20,
+.dark .dark\:bg-brand-500\/\[0\.12\],
+.dark .dark\:aria-pressed\:bg-brand-500\/15[aria-pressed="true"],
+.dark .dark\:aria-selected\:bg-brand-500\/15[aria-selected="true"] {
+  background-color: var(--color-brand-tint-bg, var(--color-brand-50));
+}
+
+.menu-item-active {
+  background-color: var(--color-brand-tint-bg, var(--color-brand-50));
+  color: var(--color-brand-text, var(--color-brand-500));
+}
+
+.border-brand-500,
+.border-b-brand-500,
+.aria-pressed\:border-brand-500[aria-pressed="true"] {
+  border-color: var(--color-brand-text, var(--color-brand-500));
+}
+
+/* Light-mode semantic action text contrast >= 4.5:1 on white and zebra #f9fafb */
+:root:not(.dark) .text-warning-600 {
+  color: #b54708;
+}
+:root:not(.dark) .text-error-500 {
+  color: #d92d20;
+}
+
+/* Distinguish warning table actions from primary yellow/orange themes */
+:root[data-accent="yellow"] button.text-warning-600,
+:root[data-accent="orange"] button.text-warning-600 {
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+}
+
+/* Suppress non-keyboard focus rings on modal/drawer root containers (DEF-06) */
+.modal [tabindex="-1"]:focus:not(:focus-visible),
+.modal [data-testid="management-drawer-body"]:focus:not(:focus-visible),
+[role="dialog"]:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Light-mode input/textarea placeholder contrast >= 4.5:1 on white (DEF-10) */
+:root:not(.dark) input::placeholder,
+:root:not(.dark) textarea::placeholder {
+  color: #667085;
+  opacity: 1;
+}
+
+/* Dark-mode semantic error text contrast >= 4.5:1 on #101828 / #161e2e (DEF-07) */
+:root.dark .text-error-500,
+:root.dark .text-error-600 {
+  color: #f97066;
+}
+
+/* Sync ApexCharts toolbar active zoom/pan icon color with current theme accent (DEF-07) */
+.apexcharts-toolbar .apexcharts-selected,
+.apexcharts-toolbar .apexcharts-selected:hover {
+  background: var(--color-brand-tint-bg, rgba(70, 95, 255, 0.12)) !important;
+  border-radius: 4px;
+}
+.apexcharts-toolbar .apexcharts-selected svg,
+.apexcharts-toolbar .apexcharts-zoom-icon.apexcharts-selected svg,
+.apexcharts-toolbar .apexcharts-pan-icon.apexcharts-selected svg,
+.apexcharts-toolbar .apexcharts-selection-icon.apexcharts-selected svg {
+  fill: var(--color-brand-text, var(--color-brand-500)) !important;
+  stroke: var(--color-brand-text, var(--color-brand-500)) !important;
 }

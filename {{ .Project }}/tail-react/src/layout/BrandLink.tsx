@@ -5,22 +5,30 @@ import { useAuth } from "@/context/AuthContext";
 import { destination } from "@/utils/authNavigation";
 import { cn } from "@/utils";
 
-export default function BrandLink({ iconOnly = false, short = false, className }: {
+export default function BrandLink({
+  iconOnly = false,
+  textOnly = false,
+  className,
+}: {
   iconOnly?: boolean;
-  short?: boolean;
+  textOnly?: boolean;
   className?: string;
 }) {
   const { user } = useAuth();
   const { t } = useTranslation();
-  const name = t(short ? "app.shortName" : "app.name");
+  const name = t("app.shortName");
   return (
     <Link
       aria-label={name}
       className={cn("flex min-w-0 items-center gap-2.5", className)}
       to={user ? destination(user.permission) : "/"}
     >
-      <TintedLogo className="size-7 shrink-0" />
-      {!iconOnly && <span className="text-base leading-tight font-semibold text-gray-800 dark:text-white">{name}</span>}
+      {!textOnly && <TintedLogo className="size-7 shrink-0" />}
+      {!iconOnly && (
+        <span className="truncate text-base leading-tight font-semibold text-gray-800 dark:text-white">
+          {name}
+        </span>
+      )}
     </Link>
   );
 }

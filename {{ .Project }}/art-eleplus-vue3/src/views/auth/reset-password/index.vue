@@ -11,26 +11,21 @@
   const formRef = ref<FormInstance>()
   const store = useUserStore()
   const router = useRouter()
-  const description = computed(() => {
-    const state = requirements.value
-    if (state?.password_reset_reason === 'admin_reset')
-      return state.password_reset_skip_allowed ? 'adminOptional' : 'adminRequired'
-    return state?.password_reset_skip_allowed ? 'optionalDescription' : 'description'
-  })
   const route = useRoute()
   const loading = ref(false)
+  const skipping = ref(false)
   async function advance() {
     invalidateOnboarding()
     await router.replace(localDestination(route.query.redirect))
   }
   async function skip() {
-    if (!requirements.value?.password_reset_skip_allowed || loading.value) return
-    loading.value = true
+    if (!requirements.value?.password_reset_skip_allowed || loading.value || skipping.value) return
+    skipping.value = true
     try {
       await skipStep('password')
       await advance()
     } finally {
-      loading.value = false
+      skipping.value = false
     }
   }
   const form = reactive({ password: '', confirmPassword: '' })
@@ -73,7 +68,7 @@
       ><AuthTopBar /><div class="auth-right-wrap"
         ><div class="form password-reset">
           <h1 class="password-reset-heading">{{ $t('auth.resetTitle') }}</h1>
-          <p class="sub-title">{{ $t('passwordGate.' + description) }}</p>
+          <p class="sub-title">{{ $t('passwordGate.hint') }}</p>
           <ElForm
             ref="formRef"
             :model="form"
@@ -102,6 +97,7 @@
               type="primary"
               size="large"
               :loading="loading"
+              :disabled="skipping"
               native-type="submit"
               >{{ $t('gate.resetContinue') }}</ElButton
             >
@@ -109,13 +105,14 @@
               v-if="requirements?.password_reset_skip_allowed"
               class="password-reset-skip w-full"
               link
+              :loading="skipping"
               :disabled="loading"
               @click="skip"
               >{{ $t('gate.skip') }}</ElButton
             >
           </ElForm>
           <div class="password-reset-sign-out">
-            <ElButton text :disabled="loading" @click="store.logOut()">{{
+            <ElButton text :disabled="loading || skipping" @click="store.logOut()">{{
               $t('gate.logout')
             }}</ElButton>
           </div>

@@ -12,10 +12,26 @@ export function AreaGraphSkeleton() {
         <Skeleton className='h-4 w-[250px]' />
       </CardHeader>
       <CardContent>
-        <div className='relative aspect-auto h-[280px] w-full'>
-          <div className='from-primary/5 to-primary/20 absolute inset-0 rounded-lg bg-linear-to-t' />
-          <Skeleton className='absolute right-0 bottom-0 left-0 h-[1px]' />
-          <Skeleton className='absolute top-0 bottom-0 left-0 w-[1px]' />
+        <div className='flex h-[280px] w-full flex-col justify-between pt-4 pb-1'>
+          <div className='relative flex-1'>
+            <div className='pointer-events-none absolute inset-0 flex flex-col justify-between'>
+              {Array.from({ length: 4 }, (_, i) => (
+                <div key={i} className='w-full border-b border-dashed border-border/60' />
+              ))}
+            </div>
+            <div className='relative flex h-full items-end justify-between gap-3 px-4 pt-6'>
+              {[42, 74, 54, 65, 52, 72, 46, 86, 62, 58, 76, 38].map((pct, i) => (
+                <div key={i} className='flex h-full flex-1 flex-col justify-end gap-1.5'>
+                  <Skeleton className='w-full rounded-t-sm opacity-45' style={{ height: `${pct}%` }} />
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className='mt-3 flex items-center justify-between px-4'>
+            {Array.from({ length: 11 }, (_, i) => (
+              <Skeleton key={i} className='h-3 w-7' />
+            ))}
+          </div>
         </div>
       </CardContent>
     </Card>

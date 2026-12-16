@@ -1,8 +1,14 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type MailContent, type MailLocale } from "@/api/mailTemplates";
+import { usePublicCatalog } from "@/i18n/catalog";
 import { MailDialog } from "./Dialog";
-import { correspondingRange, parameterNamePattern } from "./content";
+import {
+  correspondingRange,
+  emptyTranslation,
+  enabledMailLanguages,
+  parameterNamePattern,
+} from "./content";
 import Input from "@/components/form/input/InputField";
 import Button from "@/components/ui/button/Button";
 
@@ -11,6 +17,7 @@ export type Slot = {
   start: number;
   end: number;
 };
+
 export function Parameters({
   content,
   locale,
@@ -27,48 +34,79 @@ export function Parameters({
   close: () => void;
 }) {
   const { t } = useTranslation();
+  const publicCatalog = usePublicCatalog();
+  const languages = useMemo(
+    () => enabledMailLanguages(publicCatalog?.locales),
+    [publicCatalog?.locales],
+  );
   const [name, setName] = useState(original);
-  const [zh, setZh] = useState(content["zh-CN"].preview_values[original] ?? "");
-  const [en, setEn] = useState(content["en-US"].preview_values[original] ?? "");
+  const [samples, setSamples] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      languages.map((lang) => [
+        lang.tag,
+        content[lang.tag]?.preview_values?.[original] ?? "",
+      ]),
+    ),
+  );
   const [error, setError] = useState("");
+
+  function labelFor(tag: string, languageName: string) {
+    if (tag === "zh-CN") return t("mail.previewValueZh");
+    if (tag === "en-US") return t("mail.previewValueEn");
+    return t("mail.previewValueFor", { language: languageName });
+  }
+
   function apply() {
     const key = name.trim();
     if (!parameterNamePattern.test(key)) {
       setError(t("mail.parameterNameInvalid"));
       return;
     }
-    if (!zh.trim() || !en.trim()) {
+    if (languages.some((lang) => !(samples[lang.tag] ?? "").trim())) {
       setError(t("mail.previewValueRequired"));
       return;
     }
     const next = structuredClone(content);
+    for (const lang of languages) {
+      if (!next[lang.tag]) next[lang.tag] = emptyTranslation();
+    }
     if (!original) {
-      const other = locale === "zh-CN" ? "en-US" : "zh-CN";
-      const current = content[locale][slot.field],
-        target = content[other][slot.field];
-      const range = correspondingRange(
-        current,
-        target,
-        slot.start,
-        slot.end,
-        locale === "zh-CN" ? zh : en,
-        locale === "zh-CN" ? en : zh,
-      );
-      if (!range) {
-        setError(t("mail.parameterPositionMismatch"));
-        return;
+      const current = next[locale][slot.field];
+      const sourceSample = samples[locale] ?? "";
+      const mapped = new Map<string, { start: number; end: number }>();
+      for (const lang of languages) {
+        if (lang.tag === locale) continue;
+        const target = next[lang.tag][slot.field];
+        const range = correspondingRange(
+          current,
+          target,
+          slot.start,
+          slot.end,
+          sourceSample,
+          samples[lang.tag] ?? "",
+        );
+        if (!range) {
+          setError(t("mail.parameterPositionMismatch"));
+          return;
+        }
+        mapped.set(lang.tag, range);
       }
       const tag = "{{" + key + "}}";
       next[locale][slot.field] =
         current.slice(0, slot.start) + tag + current.slice(slot.end);
-      next[other][slot.field] =
-        target.slice(0, range.start) + tag + target.slice(range.end);
+      for (const [otherTag, range] of mapped.entries()) {
+        const target = next[otherTag][slot.field];
+        next[otherTag][slot.field] =
+          target.slice(0, range.start) + tag + target.slice(range.end);
+      }
     }
-    next["zh-CN"].preview_values[key] = zh;
-    next["en-US"].preview_values[key] = en;
+    for (const lang of languages) {
+      next[lang.tag].preview_values[key] = samples[lang.tag] ?? "";
+    }
     save(next);
     close();
   }
+
   return (
     <MailDialog
       title={t(original ? "mail.setPreview" : "mail.insertParameter")}
@@ -92,14 +130,17 @@ export function Parameters({
           onChange={(e) => setName(e.target.value)}
         />
       </label>
-      <label>
-        {t("mail.previewValueZh")}
-        <Input value={zh} onChange={(e) => setZh(e.target.value)} />
-      </label>
-      <label>
-        {t("mail.previewValueEn")}
-        <Input value={en} onChange={(e) => setEn(e.target.value)} />
-      </label>
+      {languages.map((lang) => (
+        <label key={lang.tag}>
+          {labelFor(lang.tag, lang.name)}
+          <Input
+            value={samples[lang.tag] ?? ""}
+            onChange={(e) =>
+              setSamples((prev) => ({ ...prev, [lang.tag]: e.target.value }))
+            }
+          />
+        </label>
+      ))}
       {error && (
         <p role="alert" className="text-error-600">
           {error}

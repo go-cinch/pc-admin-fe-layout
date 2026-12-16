@@ -149,6 +149,7 @@ export default function AppHeader({
           className={classes}
           authenticated
           caption={menu}
+          onTriggerClick={menu ? close : undefined}
         />
       );
     if (id === "notification")

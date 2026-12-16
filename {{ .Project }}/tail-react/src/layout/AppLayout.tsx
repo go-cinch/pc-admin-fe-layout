@@ -141,9 +141,9 @@ function LayoutContent() {
           )}
           <div className="flex min-h-screen min-w-0 flex-col">
             {layoutError && <p role="alert" className="px-4 py-2 text-sm text-error-500">{layoutError}</p>}
-            <div className={cn("z-999", (headerSpans || ui?.header.mode !== "static") && "sticky top-0")}>
+            <div className={cn("pointer-events-none z-999", (headerSpans || ui?.header.mode !== "static") ? "sticky top-0" : "relative")}>
               {header && (
-                <div className={cn(!headerSpans && offset)}>
+                <div className={cn("pointer-events-auto", !headerSpans && offset)}>
                   <AppHeader
                     showSidebar={sidebarEnabled && layout !== "sidebar-mixed-nav" && layout !== "mixed-nav"}
                     sidebarVisible={sidebar}
@@ -167,7 +167,7 @@ function LayoutContent() {
                 </div>
               )}
               {ui?.tabbar.enable !== false && !full && (
-                <div className={offset}>
+                <div className={cn("pointer-events-auto", offset)}>
                   <PageTabs
                     maximized={contentMaximized}
                     onMaximize={() => setContentMaximized((value) => !value)}

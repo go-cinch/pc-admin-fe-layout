@@ -1,11 +1,17 @@
 <script setup lang="ts">
-  import { computed } from 'vue'
+  import { computed, ref } from 'vue'
   import { useLocale } from 'element-plus'
+  import { scrollPaginationToTop } from '@/utils/ui/scroll-to-top'
 
   const props = defineProps<{ total: number }>()
   const page = defineModel<number>('page', { required: true })
   const size = defineModel<number>('size', { required: true })
   const emit = defineEmits<{ change: [] }>()
+  const hostRef = ref<HTMLElement>()
+  function handleChange() {
+    scrollPaginationToTop(hostRef.value)
+    emit('change')
+  }
 
   const { locale: elementLocale, t } = useLocale()
   const paginationLocale = computed(() => {
@@ -53,16 +59,17 @@
 </script>
 
 <template>
-  <ElConfigProvider :locale="paginationLocale">
-    <ElPagination
-      v-model:current-page="page"
-      v-model:page-size="size"
-      :total="total"
-      :page-sizes="[10, 20, 50, 100, 200]"
-      layout="total, ->, prev, slot, next, sizes"
-      @size-change="page = 1"
-      @change="emit('change')"
-    >
+  <div ref="hostRef">
+    <ElConfigProvider :locale="paginationLocale">
+      <ElPagination
+        v-model:current-page="page"
+        v-model:page-size="size"
+        :total="total"
+        :page-sizes="[10, 20, 50, 100, 200]"
+        layout="total, ->, prev, slot, next, sizes"
+        @size-change="page = 1"
+        @change="handleChange"
+      >
       <div class="audit-page-buttons">
         <button
           v-for="item in visiblePages"
@@ -76,8 +83,9 @@
           {{ typeof item === 'number' ? item : '…' }}
         </button>
       </div>
-    </ElPagination>
-  </ElConfigProvider>
+      </ElPagination>
+    </ElConfigProvider>
+  </div>
 </template>
 
 <style scoped>

@@ -600,7 +600,7 @@ onBeforeUnmount(() => {
   height: 30px;
   font-size: 13px;
   font-weight: 650;
-  color: hsl(var(--primary));
+  color: hsl(var(--primary-text, var(--primary)));
   background: hsl(var(--primary) / 14%);
   border-radius: 50%;
 }

@@ -148,9 +148,12 @@ export default function SignInViewPage() {
     if (version !== attempt.current || submitting.current) return;
     submitting.current = true;
     setBusy(true);
+    let navigated = false;
     try {
       await login({ username: username.trim(), password, ...proof });
-      await auth.synchronize();
+      if (version !== attempt.current) return;
+      const next = await auth.synchronize();
+      navigated = next !== 'error';
     } catch (error) {
       if (version !== attempt.current) return;
       const failure = error as Error & {
@@ -168,7 +171,7 @@ export default function SignInViewPage() {
         setErrors({ verification: failure.message });
       }
     } finally {
-      if (version === attempt.current) cancelChallenge();
+      if (version === attempt.current && !navigated) cancelChallenge();
     }
   }
   async function checkPoints(points: CaptchaPoint[]) {
@@ -300,7 +303,7 @@ export default function SignInViewPage() {
             kind='login'
             email={username}
             onCodeStageChange={setEmailCodeStage}
-            onConfirm={async (verification_id, verification_code) => {
+            onConfirm={async (verification_id, verification_code, onVerified) => {
               try {
                 await login({
                   username,
@@ -317,6 +320,7 @@ export default function SignInViewPage() {
                 }
                 throw error;
               }
+              await onVerified();
               await auth.synchronize();
             }}
           />
@@ -369,6 +373,7 @@ export default function SignInViewPage() {
                 disabled={busy}
                 type='submit'
               >
+                {busy && <Icons.spinner className='size-4 animate-spin' aria-hidden='true' />}
                 {busy ? pick('Signing in…', '登录中…') : pick('Login', '登录')}
               </Button>
             )}
@@ -428,7 +433,7 @@ export function AuthShell({
   titleClassName,
   children
 }: {
-  title: string;
+  title?: string;
   description?: string;
   beforeTitle?: React.ReactNode;
   contentClassName?: string;
@@ -470,8 +475,8 @@ export function AuthShell({
         </div>
       )}
       <div className='absolute top-4 right-2 z-20 flex items-center rounded-lg border bg-background/85 px-1 py-1 shadow-sm backdrop-blur md:px-3'>
+        <ThemeSelector compact />
         <div className='hidden items-center md:flex'>
-          <ThemeSelector compact />
           <DropdownMenu>
             <DropdownMenuTrigger
               render={<Button type='button' variant='ghost' size='icon' />}
@@ -507,15 +512,17 @@ export function AuthShell({
       >
         <div className={cn('w-full max-w-md', contentClassName)}>
           {beforeTitle}
-          <h1
-            className={cn(
-              'text-[30px] leading-[1.4] font-semibold tracking-[-0.5px]',
-              description ? 'mb-3' : 'mb-[34px]',
-              titleClassName
-            )}
-          >
-            {title}
-          </h1>
+          {title && (
+            <h1
+              className={cn(
+                'text-[30px] leading-[1.4] font-semibold tracking-[-0.5px]',
+                description ? 'mb-3' : 'mb-[34px]',
+                titleClassName
+              )}
+            >
+              {title}
+            </h1>
+          )}
           {description && <p className='mb-6 text-sm text-muted-foreground'>{description}</p>}
           {children}
         </div>
