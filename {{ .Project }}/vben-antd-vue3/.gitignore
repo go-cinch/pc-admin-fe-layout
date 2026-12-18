@@ -61,3 +61,4 @@ skills-lock.json
 .atomcode
 datalog
 .playwright-mcp
+__debug_bin*

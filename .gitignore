@@ -24,3 +24,4 @@ coverage/
 out/
 build/
 *.tsbuildinfo
+__debug_bin*
